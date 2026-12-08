@@ -179,6 +179,9 @@ def _lookup_youtube(parsed: ParsedInput) -> AccountInfo:
 def _lookup_twitter(parsed: ParsedInput) -> AccountInfo:
     try:
         user = cli_api.get_user_details(parsed.value, strict=True)
+    except APINetworkError as e:
+        # rettiwt 上游暫時失敗（如 Twitter 5xx）
+        raise LookupFailure("platform_unavailable") from e
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError, json.JSONDecodeError) as e:
         raise LookupFailure("platform_unavailable") from e
     if user is None:

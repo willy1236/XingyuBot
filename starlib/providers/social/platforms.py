@@ -615,6 +615,19 @@ class RssHub(APICaller):
 
 _TWITTER_ID_RE = re.compile(r"\d{1,25}")
 _TWITTER_NAME_RE = re.compile(r"\w{1,15}")
+# rettiwt 失敗時仍以 exit code 0 輸出錯誤物件，例如
+# {"message": "Request failed with status code 503", "name": "TWITTER_ERROR", "status": 503}
+_RETTIWT_ERROR_NAME_RE = re.compile(r"[A-Z][A-Z_]*_ERROR")
+
+
+def _rettiwt_error_name(data: object) -> str | None:
+    """回傳 rettiwt 錯誤物件的名稱（TWITTER_ERROR、VALIDATION_ERROR 等），不是錯誤物件則回 None"""
+    if not isinstance(data, dict):
+        return None
+    name = data.get("name")
+    if isinstance(name, str) and _RETTIWT_ERROR_NAME_RE.fullmatch(name):
+        return name
+    return None
 
 
 class CLIInterface:
@@ -657,6 +670,10 @@ class CLIInterface:
             # rettiwt 不穩定，偶爾會回傳空物件，視為暫時性失敗等下次輪詢
             log.warning("Rettiwt回傳空結果：user_id=%s", user_id)
             return None
+        if error_name := _rettiwt_error_name(data):
+            # 上游暫時性失敗（如 Twitter 503），下一輪再試；不可丟給 pydantic，否則會被記成解析錯誤
+            log.warning("Rettiwt回傳錯誤：user_id=%s name=%s message=%s", user_id, error_name, data.get("message"))
+            return None
 
         try:
             results = RettiwtTweetTimeLineResponse(**data)
@@ -688,7 +705,15 @@ class CLIInterface:
                 raise
             return None
 
-        if not data or data.get("name") == "VALIDATION_ERROR":
+        if not data or _rettiwt_error_name(data) == "VALIDATION_ERROR":
+            return None
+        if error_name := _rettiwt_error_name(data):
+            # 上游暫時性失敗（如 Twitter 503），strict 時讓呼叫端回報平台暫時無法查詢
+            log.warning(
+                "Rettiwt回傳錯誤：target=%s name=%s message=%s", user_id_or_name, error_name, data.get("message")
+            )
+            if strict:
+                raise APINetworkError(f"rettiwt {error_name}: {data.get('message')}")
             return None
 
         return RettiwtTweetUser(**data)
@@ -699,7 +724,10 @@ class CLIInterface:
         r = self._run("tweet", "details", tweet_id)
         data = json.loads(r.stdout)
 
-        if data.get("name") == "VALIDATION_ERROR":
+        if _rettiwt_error_name(data) == "VALIDATION_ERROR":
             return None
+        if error_name := _rettiwt_error_name(data):
+            log.warning("Rettiwt回傳錯誤：tweet_id=%s name=%s message=%s", tweet_id, error_name, data.get("message"))
+            raise APINetworkError(f"rettiwt {error_name}: {data.get('message')}")
 
         return RettiwtTweetItem(**data)
