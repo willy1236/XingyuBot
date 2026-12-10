@@ -501,3 +501,29 @@ def test_safety_block_on_the_retried_request_is_still_safety(bot, scene, usage, 
     report.assert_awaited_once()
     assert [e.outcome for e in exchanges] == ["safety_blocked"]
     assert usage() == 1
+
+
+def test_drain_background_returns_when_task_just_finished(monkeypatch):
+    """task 結束到 done callback 執行之間呼叫 `drain_background` 要能返回，不能在不讓出 loop 的迴圈裡空轉。"""
+    from starDiscord.ai_chat import pipeline
+
+    gather = asyncio.gather
+    calls = []
+
+    def bounded_gather(*args, **kwargs):
+        # 空轉時不讓出 loop，`wait_for` 逾時不了；用呼叫次數讓測試失敗而不是掛住
+        calls.append(1)
+        assert len(calls) < 5, "drain_background 沒讓出 loop 就重複 gather"
+        return gather(*args, **kwargs)
+
+    async def noop():
+        pass
+
+    async def go():
+        task = pipeline._spawn(noop())
+        await asyncio.sleep(0)  # task 跑完，done callback 還排在 ready queue
+        assert task.done() and task in pipeline._background
+        monkeypatch.setattr(pipeline.asyncio, "gather", bounded_gather)
+        await pipeline.drain_background()
+
+    asyncio.run(go())

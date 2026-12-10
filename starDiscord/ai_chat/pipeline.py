@@ -219,8 +219,10 @@ def _spawn[R](coro: Coroutine[Any, Any, R]) -> asyncio.Task[R]:
 
 async def drain_background() -> None:
     """等管線開出的背景 task（記憶抽取、補提示）全部結束；測試與關機前用。"""
-    while _background:
-        await asyncio.gather(*_background, return_exceptions=True)
+    # 只等還沒結束的：task 結束到 `discard` 執行之間仍在集合裡，對全部已結束的 task `gather` 不會讓出 loop，
+    # 以集合是否為空當結束條件就永遠空轉
+    while pending := [task for task in _background if not task.done()]:
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: str | None) -> bool:
