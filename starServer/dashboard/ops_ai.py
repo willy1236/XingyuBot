@@ -37,6 +37,8 @@ from .ops_discord import _parse_id
 router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(require_bot_owner)])
 
 NOTE_MAX = 200
+# `_parse_id` 放行到 2^64-1，但 `ai_blocked_user.user_id` 是 signed bigint
+BIGINT_MAX = 2**63 - 1
 
 # AI 觸發的頻道（`agent.ChatChannel`）本身或其討論串的父頻道可能是這些類型；公告頻道算文字頻道
 CHANNEL_TYPES: dict[discord.ChannelType, str] = {
@@ -166,6 +168,8 @@ async def list_blocks():
 @router.put("/blocks/{user_id}")
 async def block(user_id: str, body: BlockBody):
     uid = _parse_id(user_id)
+    if uid > BIGINT_MAX:
+        raise DashboardError(400, "invalid_id")
     note = (body.note or "").strip() or None
     if note is not None and len(note) > NOTE_MAX:
         raise DashboardError(400, "invalid_field", field="note", reason=f"備註不可超過 {NOTE_MAX} 字")
@@ -183,5 +187,6 @@ async def block(user_id: str, body: BlockBody):
 @router.delete("/blocks/{user_id}", status_code=204)
 async def unblock(user_id: str):
     uid = _parse_id(user_id)
-    await run_db(lambda: access.set_blocked(uid, False))
+    if uid <= BIGINT_MAX:
+        await run_db(lambda: access.set_blocked(uid, False))
     return Response(status_code=204)
