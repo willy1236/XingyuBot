@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+
 from starlib.ai_chat import access, proactive_channels, quota
 
 from . import off_loop
 
+_log = logging.getLogger(__name__)
+
 
 async def on_ready() -> None:
     for load in (access.load, quota.load, proactive_channels.load):
-        await off_loop(load)
+        try:
+            await off_loop(load)
+        except Exception:
+            _log.exception("AI chat state load failed: %s", load.__module__)
