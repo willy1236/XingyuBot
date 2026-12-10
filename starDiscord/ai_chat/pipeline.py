@@ -168,7 +168,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         await _react(message, "❌")
         return True
 
-    notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention"})
+    notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention", "analysis_retention"})
     content = compose(output, notice_texts)
     items = list(deps.proposal)
     try:
