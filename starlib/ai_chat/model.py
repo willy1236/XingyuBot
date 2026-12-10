@@ -1,4 +1,8 @@
-"""AI 對話共用的 Gemini 模型與設定；所有 agent 都經這裡取得模型，不在別處建 `GoogleModel`。"""
+"""AI 對話共用的 Gemini 模型與設定；所有 agent 都經這裡取得模型，不在別處建 `GoogleModel`。
+
+主回覆與主動插話用 `chat_model()`，記憶抽取用 `memory_model()`。Google 的每日次數以 project、模型分開計算，
+抽取若用主回覆的模型，每次對話會佔兩次 3.5 Flash Lite 的額度；Gemma 4 的免費額度另計（30 RPM、14.4K RPD）。
+"""
 
 from __future__ import annotations
 
@@ -15,6 +19,8 @@ from starlib.database import APIType, sqldb
 
 # 免費方案每日額度：3.5 Flash Lite 500 次，其他 Flash 只有 20 次
 MODEL_NAME = "gemini-3.5-flash-lite"
+#: 實測回應要 18～55 秒以上，偶爾 503；只能用在不擋回覆的背景抽取。只支援 tool output（NativeOutput 會在 JSON 後多吐 ```）
+MEMORY_MODEL_NAME = "gemma-4-31b-it"
 CREDENTIAL_SEQ = 6
 
 _SAFETY_CATEGORIES = (
@@ -24,19 +30,28 @@ _SAFETY_CATEGORIES = (
     HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
 )
 
-_model: GoogleModel | None = None
+_models: dict[str, GoogleModel] = {}
 
 
 def chat_model() -> GoogleModel:
     """第一次呼叫才讀 key 建立，之後回同一個物件；import 時不查 DB。會讀 DB，第一次要在 thread 或 bot 啟動前呼叫。"""
-    global _model
-    if _model is None:
+    return _cached(MODEL_NAME)
+
+
+def memory_model() -> GoogleModel:
+    """記憶抽取用的模型，與主回覆同一把 key；建立規則同 `chat_model()`。"""
+    return _cached(MEMORY_MODEL_NAME)
+
+
+def _cached(name: str) -> GoogleModel:
+    model = _models.get(name)
+    if model is None:
         try:
             key = sqldb.get_access_token(APIType.Google, CREDENTIAL_SEQ).access_token
         finally:
             sqldb.release_session()
-        _model = GoogleModel(MODEL_NAME, provider=GoogleProvider(api_key=key))
-    return _model
+        model = _models[name] = GoogleModel(name, provider=GoogleProvider(api_key=key))
+    return model
 
 
 def model_settings() -> GoogleModelSettings:
