@@ -1,11 +1,12 @@
 """A-06：用量上限與 rate limit——`starlib.ai_chat.quota` 與管線的 ⏳。
 
 儲存層把 `quota` 的 `sqldb` 換成 `repo`（外層交易，測完 rollback），並在交易內清空 `ai_usage_daily`、
-`ai_runtime_config`，讓全域呼叫數不受其他測試寫入的資料影響；結束時用真的測試資料庫重新 `load()`。
+`ai_key_usage_daily`、`ai_runtime_config`，讓全域呼叫數不受其他測試寫入的資料影響；結束時用真的測試資料庫重新 `load()`。
 「被擋時 limited 加一」在 thread 寫 DB，與管線測試一樣走真的測試資料庫，結束時刪掉寫入的列。
 
-日期與時間以 `quota` 模組裡的 `nowtz` 為準（卡上：以 `nowtz().date()` 為鍵）；60 秒視窗的測試另外凍結
-`time.monotonic`／`time.time`，實作用其中任一種時鐘都可以。
+日期與時間以 `quota` 模組裡的 `nowtz` 為準：用量依台灣日期（`nowtz().date()`），整把 key 的每日呼叫上限依
+`nowtz()` 換算的太平洋日期（`America/Los_Angeles`，與 Google RPD 同步換日，記在 `ai_key_usage_daily`）；
+60 秒視窗的測試另外凍結 `time.monotonic`／`time.time`，實作用其中任一種時鐘都可以。
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -20,6 +22,9 @@ from sqlalchemy import text
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_message, next_guild_id, next_id
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+TAIWAN = nowtz().tzinfo
 
 DEFAULTS = {
     "daily_token_limit": 200000,
@@ -82,6 +87,7 @@ def quota_db(repo, monkeypatch, real_quota):
 
     monkeypatch.setattr(quota, "sqldb", repo, raising=False)
     repo.session.execute(text("DELETE FROM ai_chat.ai_usage_daily"))
+    repo.session.execute(text("DELETE FROM ai_chat.ai_key_usage_daily"))
     repo.session.execute(text("DELETE FROM ai_chat.ai_runtime_config"))
     repo.session.flush()
     quota.load()
@@ -296,11 +302,14 @@ class TestDailyCalls:
 
         assert check(next_guild_id(), next_id()) == "ok"
 
-    def test_recovers_after_taiwan_midnight(self, quota_db, monkeypatch):
+    # 夏令（PDT）、標準時間（PST），以及切換日當天（3/8 少一小時、11/1 多一小時）
+    @pytest.mark.parametrize("day", ["2026-07-15", "2026-12-15", "2026-03-08", "2026-11-01"])
+    def test_recovers_after_pacific_midnight(self, quota_db, monkeypatch, day):
         from starlib.ai_chat import quota
 
         quota.set_config(**config(daily_call_limit=1))
-        clock = Clock(monkeypatch, nowtz().replace(hour=23, minute=59, second=0, microsecond=0))
+        pacific_2359 = datetime.fromisoformat(day).replace(hour=23, minute=59, tzinfo=PACIFIC)
+        clock = Clock(monkeypatch, pacific_2359.astimezone(TAIWAN))
         quota.record(next_guild_id(), next_id(), 10, count_call=True)
         assert check(next_guild_id(), next_id()) == "limited"
 
@@ -308,6 +317,19 @@ class TestDailyCalls:
 
         assert check(next_guild_id(), next_id()) == "ok"
         assert check_guild(next_guild_id()) == "ok"
+
+    def test_taiwan_midnight_does_not_reset_call_limit(self, quota_db, monkeypatch):
+        from starlib.ai_chat import quota
+
+        quota.set_config(**config(daily_call_limit=1))
+        clock = Clock(monkeypatch, datetime(2026, 7, 15, 23, 59, tzinfo=TAIWAN))
+        quota.record(next_guild_id(), next_id(), 10, count_call=True)
+        assert check(next_guild_id(), next_id()) == "limited"
+
+        clock.advance(120)  # 台灣已是 7/16，太平洋仍是 7/15
+
+        assert check(next_guild_id(), next_id()) == "limited"
+        assert check_guild(next_guild_id()) == "limited"
 
 
 # ── record 與 load ────────────────────────────────────────
@@ -388,12 +410,10 @@ class TestRecordAndLoad:
         from starlib.ai_chat import quota
 
         quota.set_config(**config(daily_call_limit=3))
+        pacific_today = nowtz().astimezone(PACIFIC).date()
         quota_db.session.execute(
-            text(
-                "INSERT INTO ai_chat.ai_usage_daily (day, guild_id, user_id, calls, tokens, limited) "
-                "VALUES (:day, :g1, 0, 2, 10, 0), (:day, :g2, :u, 1, 10, 0)"
-            ),
-            {"day": nowtz().date(), "g1": next_guild_id(), "g2": next_guild_id(), "u": next_id()},
+            text("INSERT INTO ai_chat.ai_key_usage_daily (day, calls) VALUES (:yesterday, 99), (:today, 3)"),
+            {"today": pacific_today, "yesterday": pacific_today - timedelta(days=1)},
         )
         quota_db.session.flush()
 
