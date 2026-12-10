@@ -247,7 +247,7 @@ graph LR
 - 錯誤碼：ID 格式錯誤 400 `invalid_id`（沿用 `ops_discord._parse_id`）；頻道不存在、不屬於該伺服器或類型不可選 404 `channel_not_found`；note 超過 200 字 400 `invalid_field`（`field: "note"`、`reason`）；bot 未 ready 503 `bot_unavailable`，但 `GET /blocks` 不回 503，名稱改回 null。權限檢查掛在 router 的 dependency，非 owner 一律先得到 403，不看 ID 格式。
 - 重複封鎖同一個使用者只更新 note、保留原本的 `blocked_at`；note 前後空白去掉，空字串存 null；解除未封鎖的使用者也回 204。
 - 已刪除頻道留下的 `ai_channel_disabled` 列不列出也不清除，不影響任何行為；`GET /guilds` 的已關閉頻道取自 bot 快取中仍存在的頻道。
-- 回應欄位：伺服器 `{id, name, icon_url, enabled, disabled_channels}`、頻道 `{id, name, type, enabled}`、封鎖 `{id, name, note, blocked_at}`，ID 一律字串；清單包在 `{"guilds": [...]}`、`{"channels": [...]}`、`{"blocks": [...]}`。`PUT /guilds/{id}` 回該伺服器、`PUT .../channels/{id}` 回該頻道、`PUT /blocks/{id}` 回該筆封鎖。
+- 回應欄位：伺服器 `{id, name, icon_url, enabled, disabled_channels: [{id, name}]}`、頻道 `{id, name, type, enabled}`、封鎖 `{user_id, name, note, blocked_at}`，ID 一律字串；清單包在 `{"guilds": [...]}`、`{"channels": [...]}`、`{"blocks": [...]}`。`PUT /guilds/{id}` 回該伺服器、`PUT .../channels/{id}` 回該頻道、`PUT /blocks/{id}` 回該筆封鎖。
 
 **進度**：進行中（2026-12-10）
 - commit：24003e94 起（後端端點與邊界測試已完成）

@@ -76,7 +76,9 @@ def _guild_json(guild: discord.Guild) -> dict[str, Any]:
         "name": guild.name,
         "icon_url": guild.icon.url if guild.icon else None,
         "enabled": access.guild_enabled(guild.id),
-        "disabled_channels": [_channel_json(c) for c in _selectable(guild) if not access.channel_enabled(c.id)],
+        "disabled_channels": [
+            {"id": str(c.id), "name": c.name} for c in _selectable(guild) if not access.channel_enabled(c.id)
+        ],
     }
 
 
@@ -147,7 +149,7 @@ async def _user_names(user_ids: list[int]) -> dict[int, str]:
 
 def _block_json(row: AIBlockedUser, names: dict[int, str]) -> dict[str, Any]:
     return {
-        "id": str(row.user_id),
+        "user_id": str(row.user_id),
         "name": names.get(row.user_id),
         "note": row.note,
         "blocked_at": row.blocked_at.isoformat(),

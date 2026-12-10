@@ -120,7 +120,7 @@ def test_guilds_sorted_with_disabled_channels(owner):
         "name": "乙",
         "icon_url": None,
         "enabled": True,
-        "disabled_channels": [{"id": str(FORUM), "name": "論壇", "type": "forum", "enabled": False}],
+        "disabled_channels": [{"id": str(FORUM), "name": "論壇"}],
     }
     assert by_id[str(GUILD + 1)]["enabled"] is False
 
@@ -188,7 +188,7 @@ def test_channel_of_other_guild_is_404(owner, bot):
 
 def test_block_update_note_keeps_blocked_at_and_unblock(owner, repo):
     first = owner.put(f"{BASE}/blocks/{USER}", json={"note": " 洗版 "}).json()
-    assert (first["id"], first["name"], first["note"]) == (str(USER), "小明", "洗版")
+    assert (first["user_id"], first["name"], first["note"]) == (str(USER), "小明", "洗版")
     assert access.user_blocked(USER)
     second = owner.put(f"{BASE}/blocks/{USER}", json={"note": ""}).json()
     assert (second["note"], second["blocked_at"]) == (None, first["blocked_at"])
@@ -196,7 +196,7 @@ def test_block_update_note_keeps_blocked_at_and_unblock(owner, repo):
     unknown = USER + 1
     owner.put(f"{BASE}/blocks/{unknown}", json={})
     blocks = owner.get(f"{BASE}/blocks").json()["blocks"]
-    assert {b["id"]: b["name"] for b in blocks} == {str(USER): "小明", str(unknown): None}
+    assert {b["user_id"]: b["name"] for b in blocks} == {str(USER): "小明", str(unknown): None}
 
     assert owner.delete(f"{BASE}/blocks/{USER}").status_code == 204
     assert owner.delete(f"{BASE}/blocks/{USER}").status_code == 204, "未封鎖也回 204"
