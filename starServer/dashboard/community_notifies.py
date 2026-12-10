@@ -17,14 +17,14 @@ from pydantic import BaseModel
 from starlib import notify_settings, sqldb
 from starlib.database import NotifyCommunityType, PlatformType
 from starlib.exceptions import NotifyCommunityExistsError
+from starlib.notify_fields import NotifySpec, field_names, parse_key
 from starlib.notify_settings import AccountInfo, LookupFailure
 
 from .access import require_guild_access
 from .conflict import Conflict
 from .db import run_db
 from .errors import DashboardError
-from .notify_fields import NotifySpec, parse_key
-from .notify_input import field_names, parse_fields, validate_fields
+from .notify_input import parse_fields, validate_fields
 
 router = APIRouter(prefix="/dashboard")
 

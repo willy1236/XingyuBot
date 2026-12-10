@@ -35,7 +35,7 @@
 
 | # | 卡號 | 進度 | 標題 | 依賴 | 並行組 | 備註 |
 |---|---|---|---|---|---|---|
-| 1 | A-01 | 未完成 | [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台 | 無 | — | A-02、A-07、A-11～A-14 依賴 |
+| 1 | A-01 | 全部完成 | [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台 | 無 | — | A-02、A-07、A-11～A-14 依賴 |
 | 2 | A-02 | 未完成 | 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話 | A-01 | — | 骨架切片；定義 AI 管線的各個接縫 |
 | 3 | A-03 | 未完成 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
 | 4 | A-04 | 未完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
@@ -82,10 +82,10 @@ graph LR
 - 不包含：各設定的寫入流程抽取（A-11～A-14 各自處理）。
 
 **驗收條件**
-- [ ] `starlib/guild_validity.py` 提供 `channel_invalid_reason`、`role_invalid_reason`，`starlib/notify_fields.py` 提供 `NotifySpec`、`CHANNEL_SPECS`、`COMMUNITY_SPECS`、`parse_key`、`channel_spec`、`community_spec`、`field_names`、`Fields`、`fields_problem`、`MESSAGE_MAX_LENGTH`，行為與搬移前相同。
-- [ ] `starServer/dashboard/validity.py`、`notify_fields.py` 刪除，所有 import 改到新位置；`notify_input.py` 留下 `to_id`、`parse_fields`、`validate_fields` 等 HTTP 輸入轉換，底層改呼叫 starlib。
-- [ ] `starDiscord/setting_changes/errors.py` 的三個錯誤型別有單元測試覆蓋屬性與 `deleted` 判斷。
-- [ ] 既有呼叫端行為不變：`uv run pytest tests/dashboard tests/notifies tests/dynamic_voice` 全數通過，測試只改 import 路徑；`e2e/scenarios/api.py` 的 import 改到新位置。
+- [x] `starlib/guild_validity.py` 提供 `channel_invalid_reason`、`role_invalid_reason`，`starlib/notify_fields.py` 提供 `NotifySpec`、`CHANNEL_SPECS`、`COMMUNITY_SPECS`、`parse_key`、`channel_spec`、`community_spec`、`field_names`、`Fields`、`fields_problem`、`MESSAGE_MAX_LENGTH`，行為與搬移前相同。
+- [x] `starServer/dashboard/validity.py`、`notify_fields.py` 刪除，所有 import 改到新位置；`notify_input.py` 留下 `to_id`、`parse_fields`、`validate_fields` 等 HTTP 輸入轉換，底層改呼叫 starlib。
+- [x] `starDiscord/setting_changes/errors.py` 的三個錯誤型別有單元測試覆蓋屬性與 `deleted` 判斷。
+- [x] 既有呼叫端行為不變：`uv run pytest tests/dashboard tests/notifies tests/dynamic_voice` 全數通過，測試只改 import 路徑；`e2e/scenarios/api.py` 的 import 改到新位置。
 
 **實作設計**
 - 後端：
@@ -103,8 +103,12 @@ graph LR
 **依賴**：無
 
 **風險 / 實作注意**：`tests/dashboard/test_preview.py` 開頭 import `notify_fields`，要改到新位置；它讀原始碼比對的是 `task.py`、`bot_event.py`、`bot.py`，不受搬檔影響。
+- `validate_fields` 先單獨檢查自訂文字長度，再 `on_guild(fields_problem)`：長度檢查留在 `on_guild` 之前，bot 未 ready 或不在伺服器時訊息過長仍回 400 `invalid_field`，後台行為完全不變。長度規則抽成 `starlib/notify_fields.py` 的 `message_problem(fields)`，`fields_problem` 與 `validate_fields` 共用。
+- `channel_notifies.py`、`community_notifies.py`、`test_notify.py` 直接從 `starlib.notify_fields` import `field_names`，`notify_input` 不 re-export。
 
-**進度**：未完成
+**進度**：全部完成（2026-12-10）
+- commit：0ffad796..daafa290
+- 未驗：獨立審查；完整 CI 待合併回 main 前；`tests/setting_changes` 兩檔有 ruff I001（驗收測試檔，交寫測試的 agent 修）
 
 ### A-02 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話
 
