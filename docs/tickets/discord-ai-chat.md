@@ -51,7 +51,7 @@
 | 14 | A-14 | 未完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
 | 15 | A-15 | 實作完成 | 成員能用 `/memory` 查看、刪除、關閉自己的記憶 | A-08 | D | |
 | 16 | A-16 | 未完成 | 管理員能指定插話頻道，bot 在那裡有理由時主動插話 | A-06、A-07、A-08 | D | |
-| 17 | A-17 | 未完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
+| 17 | A-17 | 部分完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
 
 並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
 
@@ -741,16 +741,24 @@ graph LR
 
 **驗收條件**
 - [ ] 「成員記憶」頁輸入使用者 ID：列出該成員的所有記憶、來源伺服器、建立時間，以及是否已關閉記憶。
-- [ ] 刪除單條或全部後，該成員用 `/memory view` 已查不到。
-- [ ] 非 bot owner 得到 403 `not_bot_owner`；ID 格式錯誤得到 400。
+- [x] 刪除單條或全部後，該成員用 `/memory view` 已查不到。
+- [x] 非 bot owner 得到 403 `not_bot_owner`；ID 格式錯誤得到 400。
 
 **實作設計**
 - 後端：`starServer/dashboard/ops_ai_memory.py`：`GET /memories?user_id=`、`DELETE /memories/{user_id}/{memory_id}`、`DELETE /memories/{user_id}`，呼叫 A-15 的 `list_for`、`delete`、`delete_all`、`is_disabled`；來源伺服器名稱經 `bot.submit` 讀快取。
+- 回應格式（ID 一律字串）：
+  - `GET /memories?user_id=` → 200 `{"disabled", "memories": [{"id", "content", "source_guild_id", "source_guild_name", "created_at"}]}`，新到舊，最多 100 筆不分頁；沒有記憶回空陣列；名稱查不到或 bot 未 ready 為 null，不回 503。
+  - `DELETE /memories/{user_id}/{memory_id}` → 204；不存在或不屬於該成員 404 `memory_not_found`。
+  - `DELETE /memories/{user_id}` → 204；本來就沒有也是 204。
+  - 錯誤：403 `not_bot_owner`；400 `invalid_id`；缺 `user_id` 400 `invalid_request`。超過 signed bigint 的 ID 視同查無。
 - 前端：`app/dashboard/ops/ai/memories/page.tsx`、`components/dashboard/ops/ops-ai-memories.tsx`、`lib/dashboard-ops-ai-memories.ts`＋`.test.ts`。
 
 **依賴**：A-03（AI 分頁）、A-15（刪除與查詢函式）
 
-**進度**：未完成
+**進度**：部分完成（2026-12-10）
+- commit：本分支的 A-17 後端 commit
+- 續做：前端 `app/dashboard/ops/ai/memories/` 照上列回應格式實作
+- 未驗：前端頁面與串接（驗收條件 1）；獨立審查；完整 CI 待合併回 main 前
 
 ## 開工前待決
 
