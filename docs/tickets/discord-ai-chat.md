@@ -691,6 +691,7 @@ graph LR
 - 部署：`ai_chat.ai_memory_pref` 由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
 **進度**：實作完成（2026-12-10）
+- commit：e7a39a0a
 - 未驗：真 Discord 的手動驗證（DM 裡指令是否出現、中文用戶端顯示）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-16 管理員能指定插話頻道，bot 在那裡有理由時主動插話
@@ -756,7 +757,7 @@ graph LR
 **依賴**：A-03（AI 分頁）、A-15（刪除與查詢函式）
 
 **進度**：部分完成（2026-12-10）
-- commit：本分支的 A-17 後端 commit
+- commit：d6310448（後端）
 - 續做：前端 `app/dashboard/ops/ai/memories/` 照上列回應格式實作
 - 未驗：前端頁面與串接（驗收條件 1）；獨立審查；完整 CI 待合併回 main 前
 
