@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 from starlib import sqldb
 from starlib.database import NotifyChannel, NotifyChannelType
@@ -99,3 +99,30 @@ def block_user():
     yield _block
     for user_id in blocked:
         access.set_blocked(user_id, False)
+
+
+# ── A-04：告知 ────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _notices_off(request, monkeypatch):
+    """A-04 實作 `take_notices` 後，每位新成員的第一次回覆都會附告知；A-02 的測試比對完整回覆文字，
+    所以預設把告知關掉。要測真的告知時請求 `real_notices`。"""
+    if "real_notices" in request.fixturenames:
+        return
+    from starlib.ai_chat import notices
+
+    monkeypatch.setattr(notices, "take_notices", lambda user_id, candidates: [])
+
+
+@pytest.fixture
+def real_notices():
+    """用真的 `take_notices`（真的測試資料庫）；把用到的成員 ID 加進回傳的串列，測試結束刪掉他們的告知紀錄。"""
+    users: list[int] = []
+    yield users
+    if users:
+        with sqldb.engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM ai_chat.ai_member_notice WHERE user_id = ANY(:ids)"),
+                {"ids": users},
+            )
