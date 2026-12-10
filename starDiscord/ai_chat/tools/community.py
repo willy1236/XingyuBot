@@ -17,7 +17,7 @@ from starlib.notify_settings import AccountInfo, LookupFailure
 from .. import off_loop
 from ..deps import ChatDeps
 from ..preview import preview
-from ..proposal import ChangeItem, Permission, permission_denied, propose
+from ..proposal import ChangeItem, Permission, has_permission, permission_denied, propose
 
 # 不用 `type` 敘述：那會讓 tool schema 的 enum 變成 $ref
 Platform = Literal["twitch", "youtube", "twitter"]
@@ -120,7 +120,7 @@ async def propose_community_notify(
         message: 通知的自訂文字，Twitter 不支援。修改時 None 表示不變，空字串表示清除。
     """
     # 沒權限就不用花時間查平台；`propose` 仍會再檢查一次
-    if not ctx.deps.speaker.guild_permissions.manage_channels:
+    if not await has_permission(ctx.deps.speaker, "manage_channels"):
         return permission_denied("manage_channels")
 
     specs = tuple(parse_key(key) for key in dict.fromkeys(types))

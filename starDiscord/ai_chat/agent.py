@@ -17,8 +17,9 @@ from starlib.ai_chat import memory, persona
 
 from . import off_loop, tools
 from .deps import ChatChannel, ChatDeps
+from .tools.mcserver import serves_mcserver
 
-__all__ = ["SETTING_RULES", "ChatChannel", "ChatDeps", "reply_agent", "situation"]
+__all__ = ["MCSERVER_RULES", "NO_MCSERVER_RULE", "SETTING_RULES", "ChatChannel", "ChatDeps", "reply_agent", "situation"]
 
 #: 模型暫時不可用（503）時，隔這麼久重試一次。執行時讀取，測試會 monkeypatch
 RETRY_DELAY_SECONDS = 3.0
@@ -35,6 +36,23 @@ SETTING_RULES = "\n".join(
         "- 工具回覆發話者沒有某項權限時，告訴對方這項變更需要那個權限（例如 Manage Server），不要換個方式再提一次。",
         "- 工具因為其他原因沒有加入提案時，照工具給的原因向對方說明。",
     ]
+)
+
+#: 提供 Minecraft 伺服器查詢與操作的伺服器（`mcserver_guilds`）才附上
+MCSERVER_RULES = "\n".join(
+    [
+        "# Minecraft 伺服器",
+        "",
+        "- 被問到伺服器開了沒、有誰在線時，一律呼叫 query_mcserver_status 重新查詢，不要沿用對話紀錄裡的狀態。",
+        "- 狀態是「啟動中」時（包含程序已在執行、Minecraft 還連不上），告訴對方還在啟動，不要說已經開好。",
+        "- 只能查這裡登記的伺服器；被要求查某個 IP 或沒登記的伺服器時，說明只能查已登記的伺服器。",
+        "- 啟動、停止、更新用 propose_mcserver_action 提出，要等提出的人按「確認」才會執行，不要說已經開好或關好。",
+        "- 同一台要做多件事時（例如更新完再開），依成員要的順序逐一呼叫，每件一個呼叫。",
+    ]
+)
+#: 其他伺服器附上這一句，模型被問到時照實說，不猜狀態
+NO_MCSERVER_RULE = (
+    "# Minecraft 伺服器\n\n- 這裡沒有提供 Minecraft 伺服器的查詢與操作；被問到時照實說，不要猜或編造任何伺服器狀態。"
 )
 
 
@@ -98,7 +116,12 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     deps = ctx.deps
     # 情境說明放在記憶之前：記憶講的是「這位成員」，要先說清楚成員是誰
     # system_prompt 會查伺服器的補充說明（DB），放 thread
-    parts = [await off_loop(persona.system_prompt, deps.guild.id), situation(deps), SETTING_RULES]
+    parts = [
+        await off_loop(persona.system_prompt, deps.guild.id),
+        situation(deps),
+        SETTING_RULES,
+        MCSERVER_RULES if serves_mcserver(deps.guild.id) else NO_MCSERVER_RULE,
+    ]
     remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id)
     if remembered:
         parts.append(remembered)
