@@ -53,7 +53,7 @@
 | 15 | A-15 | 實作完成 | 成員能用 `/memory` 查看、刪除、關閉自己的記憶 | A-08 | D | |
 | 16 | A-16 | 未完成 | 管理員能指定插話頻道，bot 在那裡有理由時主動插話 | A-06、A-07、A-08 | D | |
 | 17 | A-17 | 實作完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
-| 18 | A-18 | 未完成 | 成員能用對話查 Minecraft 伺服器狀態，有權限的人能啟動、停止、更新 | A-07 | — | 只在 `mcserver_guilds` |
+| 18 | A-18 | 實作中 | 成員能用對話查 Minecraft 伺服器狀態，有權限的人能啟動、停止、更新 | A-07 | — | 只在 `mcserver_guilds` |
 | 19 | A-19 | 未完成 | 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟 | A-18 | — | 只在 `mcserver_guilds` |
 
 並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
@@ -904,7 +904,9 @@ graph LR
 - MCSM 對每個 session 有每秒 8 次的請求上限（`permission.ts` 的 `requestSpeedLimit`），`APICaller` 共用的 `requests.Session` 若保留了 MCSM 的 session cookie，bot 所有呼叫共用這個額度；登記 8 台以上時 `find(None)` 逐台查 detail 可能撞到。實作時先實測，成立的話 detail 呼叫間隔至少 125 毫秒，或確認清單端點是否已含狀態與人數、能用清單就不逐台查。
 - 提案 embed 標題「設定變更提案」對啟停與更新不完全貼切，用詞由實作決定。
 
-**進度**：未完成
+**進度**：實作中
+- 已完成：`starlib/mcserver.py`、`checks.py` 權限共用、提案框架 `slow`／`after_key`、`tools/mcserver.py`、`MCSERVER_RULES`、`run_mcsm`
+- 續做：merge 驗收測試後以測試為準修正，回寫驗收勾選
 
 ### A-19 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟
 

@@ -482,6 +482,7 @@ class McsmServerSummary(BaseModel):
     server_id: str = Field(alias="instanceUuid")
     daemon_id: str = Field(alias="daemonId")
     nickname: str
+    status: McsmInstanceStatus
 
     @property
     def name(self) -> str:
