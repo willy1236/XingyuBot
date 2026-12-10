@@ -1,0 +1,114 @@
+"""`/memory`：成員查看、刪除、關閉 bot 記得的關於自己的事。
+
+記憶是成員自己的資料：DM、未開放 AI 的伺服器、被 bot 擁有者封鎖的成員都能用，這裡不做任何開放檢查。
+回應一律 ephemeral。
+"""
+
+import discord
+from discord.commands import SlashCommandGroup
+
+from starlib import ChoiceList
+from starlib.ai_chat import memory as ai_memory
+from starlib.ai_chat import notices
+from starlib.database import AIMemory
+
+from ..ai_chat import off_loop
+from ..extension import Cog_Extension
+from ..uiElement.view import ConfirmView
+
+NO_MEMORY = "目前沒有記憶"
+NOT_FOUND = "找不到這條記憶"
+#: embed description 的字數上限
+_PAGE_LIMIT = 4096
+#: autocomplete 選項的數量與名稱字數上限
+_CHOICE_COUNT, _CHOICE_NAME = 25, 100
+
+
+async def _memory_autocomplete(ctx: discord.AutocompleteContext) -> list[discord.OptionChoice]:
+    typed = (ctx.value or "").lower()
+    rows = await off_loop(ai_memory.list_for, ctx.interaction.user.id)
+    matched = [r for r in rows if typed in r.content.lower()]
+    return [discord.OptionChoice(name=r.content[:_CHOICE_NAME], value=str(r.id)) for r in matched[:_CHOICE_COUNT]]
+
+
+def _pages(lines: list[str]) -> list[str]:
+    pages = [lines[0]]
+    for line in lines[1:]:
+        if len(pages[-1]) + 1 + len(line) > _PAGE_LIMIT:
+            pages.append(line)
+        else:
+            pages[-1] += f"\n{line}"
+    return pages
+
+
+class Memory(Cog_Extension):
+    memory_cmd = SlashCommandGroup(
+        "memory",
+        "管理 AI 記得的關於你的事",
+        name_localizations=ChoiceList.name("memory"),
+        contexts={
+            discord.InteractionContextType.guild,
+            discord.InteractionContextType.bot_dm,
+            discord.InteractionContextType.private_channel,
+        },
+    )
+
+    def _line(self, row: AIMemory) -> str:
+        guild = self.bot.get_guild(row.source_guild_id)
+        source = guild.name if guild is not None else f"伺服器 {row.source_guild_id}"
+        return f"- {row.content}（來源：{source}）"
+
+    @memory_cmd.command(description="查看 AI 記得的關於你的事", name_localizations=ChoiceList.name("memory_view"))
+    async def view(self, ctx: discord.ApplicationContext):
+        rows = await off_loop(ai_memory.list_for, ctx.author.id)
+        retention = notices.TEXTS["log_retention"]
+        if not rows:
+            await ctx.respond(f"{NO_MEMORY}\n-# {retention}", ephemeral=True)
+            return
+        embeds = [discord.Embed(description=page) for page in _pages([self._line(r) for r in rows])]
+        embeds[0].title = "我記得的事"
+        embeds[-1].set_footer(text=retention)
+        # 一則訊息的所有 embed 合計上限 6000 字，所以一則只放一個
+        await ctx.respond(embed=embeds[0], ephemeral=True)
+        for embed in embeds[1:]:
+            await ctx.followup.send(embed=embed, ephemeral=True)
+
+    @memory_cmd.command(description="刪除一條記憶", name_localizations=ChoiceList.name("memory_delete"))
+    async def delete(
+        self,
+        ctx: discord.ApplicationContext,
+        memory: discord.Option(str, description="要刪除的記憶", autocomplete=_memory_autocomplete),
+    ):
+        # autocomplete 只是建議，成員可以手打任意文字
+        deleted = memory.isdecimal() and await off_loop(ai_memory.delete, ctx.author.id, int(memory))
+        await ctx.respond("已刪除這條記憶" if deleted else NOT_FOUND, ephemeral=True)
+
+    @memory_cmd.command(description="刪除全部記憶", name_localizations=ChoiceList.name("memory_clear"))
+    async def clear(self, ctx: discord.ApplicationContext):
+        if not await off_loop(ai_memory.list_for, ctx.author.id):
+            await ctx.respond(NO_MEMORY, ephemeral=True)
+            return
+        view = ConfirmView(ctx.author.id, confirm_label="全部刪除")
+        await ctx.respond("確定要刪除全部記憶嗎？刪除後無法復原。", view=view, ephemeral=True)
+        await view.wait()
+        if view.confirmed:
+            count = await off_loop(ai_memory.delete_all, ctx.author.id)
+            await ctx.followup.send(f"已刪除 {count} 條記憶", ephemeral=True)
+        else:
+            await ctx.followup.send("已取消刪除", ephemeral=True)
+
+    @memory_cmd.command(
+        description="不再記新的事，也不使用已記得的事", name_localizations=ChoiceList.name("memory_off")
+    )
+    async def off(self, ctx: discord.ApplicationContext):
+        await off_loop(ai_memory.set_disabled, ctx.author.id, True)
+        await ctx.respond("已關閉記憶。已記得的內容保留但不會使用，仍可查看與刪除。", ephemeral=True)
+
+    @memory_cmd.command(description="恢復記憶功能", name_localizations=ChoiceList.name("memory_on"))
+    async def on(self, ctx: discord.ApplicationContext):
+        await off_loop(ai_memory.set_disabled, ctx.author.id, False)
+        await ctx.respond("已開啟記憶", ephemeral=True)
+
+
+def setup(bot):
+    bot.add_cog(Memory(bot))
