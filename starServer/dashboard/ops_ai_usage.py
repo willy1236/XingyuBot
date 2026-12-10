@@ -80,8 +80,7 @@ async def usage(day: str | None = None):
     d = _day(day)
     rows = await run_db(lambda: quota.usage_by_guild(d))
     names = await _names("guild", [u.id for u in rows])
-    cfg = quota.get_config()
-    key = quota.key_usage()
+    cfg, key = await run_db(lambda: (quota.read_config(), quota.read_key_usage()))
     return {
         "day": d.isoformat(),
         "key_usage": {"day": key.day.isoformat(), "calls": key.calls, "limit": cfg.daily_call_limit},
@@ -107,7 +106,7 @@ async def members_usage(guild_id: str, day: str | None = None):
 
 @router.get("/config")
 async def get_config():
-    return asdict(quota.get_config())
+    return asdict(await run_db(quota.read_config))
 
 
 @router.put("/config")

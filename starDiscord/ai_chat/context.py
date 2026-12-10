@@ -16,8 +16,9 @@ REPLIED_MARK = "【觸發訊息回覆的訊息】"
 _CHANNEL_OR_ROLE = re.compile(r"(<(?:#|@&)\d+>)")
 
 
-async def build(message: discord.Message) -> str:
-    chain = await reply_chain(message)
+async def build(message: discord.Message, parent: discord.Message | None = None) -> str:
+    """`parent` 是呼叫端已經取得的 `parent_of(message)`，傳入就不再 fetch 一次。"""
+    chain = await reply_chain(message, parent)
     seen: dict[int, discord.Message] = {m.id: m for m in chain}
     seen[message.id] = message
     async for m in message.channel.history(limit=HISTORY_LIMIT, before=message):
@@ -30,23 +31,25 @@ async def build(message: discord.Message) -> str:
     return "\n".join(lines)
 
 
-async def reply_chain(message: discord.Message) -> list[discord.Message]:
+async def reply_chain(message: discord.Message, parent: discord.Message | None = None) -> list[discord.Message]:
     """觸發訊息往上的回覆鏈，近到遠；遇到刪除或讀不到就停。"""
     chain: list[discord.Message] = []
     current = message
     for _ in range(MAX_CHAIN):
-        parent = await parent_of(current)
+        if parent is None:
+            parent = await parent_of(current)
         if parent is None:
             break
         chain.append(parent)
-        current = parent
+        current, parent = parent, None
     return chain
 
 
 async def parent_of(message: discord.Message) -> discord.Message | None:
     """訊息回覆的那則訊息；優先用快取的 resolved，否則 fetch。"""
     ref = message.reference
-    if ref is None or ref.message_id is None:
+    # 轉發訊息也帶 reference，但不是回覆
+    if ref is None or ref.message_id is None or ref.type == discord.MessageReferenceType.forward:
         return None
     if isinstance(ref.resolved, discord.Message):
         return ref.resolved
