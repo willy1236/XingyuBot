@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import discord
 import pytest
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelHTTPError, ModelUnavailableError
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import text
@@ -420,3 +420,83 @@ def test_model_is_told_to_propose_all_changes_at_once(bot, scene):
     run(bot, mention(bot, channel, member), fn)
 
     assert "同一次回應裡一起呼叫工具" in seen[0]
+
+
+# ── 503 重試 ──────────────────────────────────────────────
+
+
+@pytest.fixture
+def no_retry_delay(monkeypatch):
+    from starDiscord.ai_chat import agent
+
+    monkeypatch.setattr(agent, "RETRY_DELAY_SECONDS", 0)
+
+
+def scripted(*steps):
+    """依序回應：`503` 丟模型暫時不可用，`tool` 呼叫一次查詢工具，`text` 回文字。回傳（模型函式、已呼叫次數）。"""
+    calls = []
+
+    def fn(messages, info):
+        step = steps[len(calls)]
+        calls.append(step)
+        if step == "503":
+            raise ModelHTTPError.for_category(ModelUnavailableError, status_code=503, model_name="gemini")
+        if step == "tool":
+            return ModelResponse(parts=[ToolCallPart("lookup_member_memory", {"user_id": "1"})])
+        return say(messages, info)
+
+    return fn, calls
+
+
+@pytest.mark.parametrize(
+    ("steps", "counted"), [(("503", "text"), 1), (("tool", "503", "text"), 2)], ids=["first", "after_tool"]
+)
+def test_unavailable_request_is_retried_once_and_not_counted(bot, scene, usage, no_retry_delay, steps, counted):
+    _, channel, member = scene
+    msg = mention(bot, channel, member)
+    fn, calls = scripted(*steps)
+
+    run(bot, msg, fn)
+
+    assert calls == list(steps)
+    msg.reply.assert_awaited_once()
+    msg.add_reaction.assert_not_awaited()
+    assert usage() == counted
+
+
+@pytest.mark.parametrize(
+    ("steps", "counted"), [(("503", "503"), 0), (("503", "tool", "503"), 1)], ids=["twice", "second_round"]
+)
+def test_only_one_retry_per_reply(bot, scene, usage, exchanges, no_retry_delay, steps, counted):
+    _, channel, member = scene
+    msg = mention(bot, channel, member)
+    fn, calls = scripted(*steps)
+
+    run(bot, msg, fn)
+
+    assert calls == list(steps)
+    msg.reply.assert_not_awaited()
+    msg.add_reaction.assert_awaited_once_with("❌")
+    assert [e.outcome for e in exchanges] == ["error"]
+    assert usage() == counted
+
+
+def test_safety_block_on_the_retried_request_is_still_safety(bot, scene, usage, exchanges, no_retry_delay, monkeypatch):
+    from starDiscord.ai_chat import safety
+
+    report = AsyncMock()
+    patch_seam(monkeypatch, safety, "report_blocked", report)
+    _, channel, member = scene
+    calls = []
+
+    def unavailable_then_blocked(messages, info):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ModelHTTPError.for_category(ModelUnavailableError, status_code=503, model_name="gemini")
+        return safety_block(messages, info)
+
+    run(bot, mention(bot, channel, member), unavailable_then_blocked)
+
+    report.assert_awaited_once()
+    assert [e.outcome for e in exchanges] == ["safety_blocked"]
+    assert usage() == 1

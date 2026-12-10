@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import pkgutil
 
 import discord
 from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.capabilities import AbstractCapability, RaiseContentFilterError
+from pydantic_ai.exceptions import ModelUnavailableError
+from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import ModelRequestContext
 
 from starlib.ai_chat import memory, persona
@@ -16,6 +19,9 @@ from . import off_loop, tools
 from .deps import ChatChannel, ChatDeps
 
 __all__ = ["SETTING_RULES", "ChatChannel", "ChatDeps", "reply_agent", "situation"]
+
+#: 模型暫時不可用（503）時，隔這麼久重試一次。執行時讀取，測試會 monkeypatch
+RETRY_DELAY_SECONDS = 3.0
 
 #: 用對話改設定時給模型的規則。跟 propose 系列 tool 同版本，不放在不進 repo 的 persona.md
 SETTING_RULES = "\n".join(
@@ -40,14 +46,39 @@ def _collect_tools() -> list[Tool[ChatDeps]]:
     return collected
 
 
-class _CountRequests(AbstractCapability[ChatDeps]):
-    """`RunUsage.requests` 只算有回應的請求；Google 的每日次數連 429、500、被擋的都算，所以在送出前計數。"""
+class _ModelRequests(AbstractCapability[ChatDeps]):
+    """計入整把 key 的模型請求數，並在模型暫時不可用（503）時重送一次。
+
+    `RunUsage.requests` 只算有回應的請求；Google 的每日次數連 429、500、被擋的都算，所以在送出前計數。
+    503 不算進 Google 的每日次數，扣回來。
+    """
 
     async def before_model_request(
         self, ctx: RunContext[ChatDeps], request_context: ModelRequestContext
     ) -> ModelRequestContext:
         ctx.deps.model_requests += 1
         return request_context
+
+    async def on_model_request_error(
+        self, ctx: RunContext[ChatDeps], *, request_context: ModelRequestContext, error: Exception
+    ) -> ModelResponse:
+        if not isinstance(error, ModelUnavailableError):
+            raise error
+        ctx.deps.model_requests -= 1
+        if ctx.deps.retried_unavailable:
+            raise error
+        ctx.deps.retried_unavailable = True
+        await asyncio.sleep(RETRY_DELAY_SECONDS)
+        # 只重送這一個請求：重跑整個 run 會讓 tool 做過的事（例如收集提案）再做一次。
+        # `wrap_model_request` 的 handler 只能呼叫一次，所以直接呼叫模型
+        ctx.deps.model_requests += 1
+        try:
+            return await request_context.model.request(
+                request_context.messages, request_context.model_settings, request_context.model_request_parameters
+            )
+        except ModelUnavailableError:
+            ctx.deps.model_requests -= 1
+            raise
 
 
 # retries output=0：空回應不再打第二次模型，直接當失敗（驗收條件「不重試」）
@@ -58,7 +89,7 @@ reply_agent = Agent(
     output_type=str,
     tools=_collect_tools(),
     retries={"output": 0},
-    capabilities=[RaiseContentFilterError(), _CountRequests()],
+    capabilities=[RaiseContentFilterError(), _ModelRequests()],
 )
 
 
