@@ -35,7 +35,7 @@ def persona_file(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def persona_db(repo, monkeypatch):
+def persona_db(repo, monkeypatch, real_persona):
     from starlib.ai_chat import persona
 
     monkeypatch.setattr(persona, "sqldb", repo, raising=False)
