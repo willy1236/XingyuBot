@@ -1,10 +1,19 @@
-"""對話紀錄（A-04 實作）；A-02 只定義型別與 no-op。"""
+"""對話紀錄：寫入與 30 天到期清除。同步函式，由呼叫端放在 thread 上執行。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
+
+from sqlalchemy import delete
+from sqlmodel import col
+
+from starlib.database import AIMessageLog, sqldb
+from starlib.utils import nowtz
+
+#: 紀錄保留的天數，查詢與清除都以此為界
+RETENTION_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -22,5 +31,41 @@ class Exchange:
     outcome: Literal["replied", "limited", "error", "safety_blocked"]
 
 
+def _cutoff() -> datetime:
+    return nowtz() - timedelta(days=RETENTION_DAYS)
+
+
 def record_exchange(ex: Exchange) -> None:
-    """寫 DB。"""
+    """寫一筆紀錄；`at` 是觸發訊息的時間。"""
+    try:
+        sqldb.session.add(
+            AIMessageLog(
+                at=ex.trigger_at,
+                guild_id=ex.guild_id,
+                channel_id=ex.channel_id,
+                kind=ex.kind,
+                trigger_message_id=ex.trigger_message_id,
+                trigger_author_id=ex.trigger_author_id,
+                trigger_content=ex.trigger_content,
+                reply_message_id=ex.reply_message_id,
+                reply_content=ex.reply_content,
+                outcome=ex.outcome,
+            )
+        )
+        sqldb.commit()
+    except BaseException:
+        sqldb.session.rollback()
+        raise
+
+
+def purge_expired() -> int:
+    """刪除超過保留期限的紀錄，回傳刪除筆數。"""
+    try:
+        result = sqldb.session.execute(delete(AIMessageLog).where(col(AIMessageLog.at) < _cutoff()))
+        sqldb.commit()
+        return result.rowcount
+    except BaseException:
+        sqldb.session.rollback()
+        raise
+    finally:
+        sqldb.release_session()

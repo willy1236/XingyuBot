@@ -605,6 +605,32 @@ class AIGuild(AIChatSchema, table=True):
     updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
 
 
+class AIMessageLog(AIChatSchema, table=True):
+    """AI 對話的每次觸發，含 ⏳、❌；保留 30 天。"""
+
+    __tablename__ = "ai_message_log"
+    __table_args__ = (
+        Index("ix_ai_message_log_at", "at"),
+        Index("ix_ai_message_log_guild_id_at", "guild_id", "at"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    #: 觸發訊息的時間
+    at: datetime = Field(sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 實際的頻道 ID，thread 裡是 thread ID
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    kind: str = Field(nullable=False)
+    trigger_message_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    trigger_author_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    trigger_content: str = Field(sa_column=Column(Text, nullable=False))
+    reply_message_id: int | None = Field(default=None, sa_column=Column(BigInteger))
+    reply_content: str | None = Field(default=None, sa_column=Column(Text))
+    outcome: str = Field(nullable=False)
+    reply_deleted_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 
