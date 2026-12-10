@@ -131,7 +131,7 @@ graph LR
 - [x] 其他 bot 或 webhook 發出 @bot 的訊息：bot 不回應。
 - [x] 在天氣預報、Apex 地圖輪替的定時通知頻道 @bot 或回覆 bot：bot 不回應、不加 reaction、不回介紹 embed。
 - [x] 模型回傳 API 錯誤、額度用盡或被 safety 擋下：觸發訊息出現 ❌，沒有文字回覆，不重試；唯一例外是模型暫時不可用（503）時重試一次。
-- [x] 非 owner 的 @bot 照樣送到提及回報頻道；happycamp 開放 AI 後，貢丸防制對 @bot 的訊息照樣生效。
+- [x] 非 owner 的 @bot 由 AI 處理時不送到提及回報頻道，AI 沒處理（例如未開放 AI 的伺服器）時照常送；@everyone 回報與 DM 轉發不變；happycamp 開放 AI 後，貢丸防制對 @bot 的訊息照樣生效。
 
 **實作設計**
 - 資料：
@@ -169,7 +169,7 @@ graph LR
     10. 送出回覆失敗（`discord.HTTPException`）時記 `record_exchange(outcome="error")`、加 ❌；成功時記 `record_exchange(outcome="replied")`。
   - reaction 一律在紀錄寫完後加，加不上（觸發訊息已刪、沒有 Add Reactions 權限）只記 log。
   - 送訊息與改寫訊息一律經 `pipeline` 的 `send_reply`、`edit_reply`，`allowed_mentions` 寫死在那裡；測試斷言 AI 送出的每則訊息都是 `AllowedMentions.none()`。
-  - `bot_event.py`：`on_message` 在 DM 處理之後先跑貢丸防制（禁言不能等模型回應），再呼叫 `handle_message`；回 True 時只跳過介紹 embed。`ai_access_guilds` 與註解掉的 `ai_trigger` 刪除。`owner.py` 的 `/resetaichat` 刪除，`README.md` 的 `starAI.py`、`starAgent.py` 兩行改成新模組。
+  - `bot_event.py`：`on_message` 在 DM 處理之後先跑貢丸防制（禁言不能等模型回應），再呼叫 `handle_message`；回 True 時跳過介紹 embed 與提及回報（`DiscordBot.mentioned`），提及回報因此排在 `handle_message` 之後；@everyone 回報與 DM 轉發維持在最前面，DM 裡的 @bot 照常回報。`ai_access_guilds` 與註解掉的 `ai_trigger` 刪除。`owner.py` 的 `/resetaichat` 刪除，`README.md` 的 `starAI.py`、`starAgent.py` 兩行改成新模組。
 - 邊界：模型只在 `model.py` 建立；測試以 Pydantic AI 的 `agent.override(model=FunctionModel(...))` 替換，不新增自己的 port。
 
 **依賴**：A-01（定時通知頻道判斷用 `starlib.notify_fields`）
@@ -190,7 +190,7 @@ graph LR
 - `BlockedEvent.channel_id` 與 `Exchange.channel_id` 一樣記實際頻道 ID（thread 時是 thread ID）；`Exchange.reply_content` 記實際送出的內容（含告知小字）。
 - 觸發的頻道類型限文字頻道、語音與舞台頻道的文字聊天、討論串（`agent.ChatChannel`）。
 - 未開放的伺服器不為了判斷「是否回覆 bot」去 `fetch_message`；只有回覆鏈第一層不在快取時才 fetch。
-- `on_message` 呼叫 `handle_message` 丟例外時記 log、視為 AI 已處理（不出介紹 embed），貢丸防制照跑。
+- `on_message` 呼叫 `handle_message` 丟例外時記 log、不出介紹 embed，貢丸防制照跑；成員沒得到任何回應，所以提及照常回報。
 - 會查 DB 的同步接縫經 `starDiscord/ai_chat/__init__.py` 的 `off_loop` 放 thread，結束時 `release_session()`。
 - 伺服器開關的記憶體集合在 worker thread 寫、bot loop 讀，寫入時整個集合換新，不原地修改。
 - `persona.md` 採 SOUL.md 形式：`# 名字`、一句意象、一句在 Discord 裡的角色，接著 `## 我是誰`、`## 我是什麼樣的人`、`## 我怎麼說話`、`## Never`。角色內容依人設正本 `D:/Ink_Mist_OS/20_Areas/追憶幻境/星羽.md` 改寫，不是逐字副本。`## 我怎麼說話` 規定：回覆只寫說出口的話，不寫括號內的動作、神態、服裝或場景描寫；口語自然，被問問題就回答內容，不要只回一個字。這是使用者的決定，理由是只給人設原文時，Gemini 會在回覆裡寫括號動作描寫，要求「簡短」時又常只回「嗯」。
@@ -995,7 +995,7 @@ graph LR
 - A-02：回覆超過 2000 字時截斷並以「…」結尾，不分成多則。
 - A-02：回覆鏈最多往上讀 50 則。
 - A-02：bot 在該頻道沒有發言權限時，靜默不回應。
-- A-02：開放 AI 的伺服器裡，每次 @bot 仍照舊送到提及回報頻道，回報量會隨對話增加。
+- A-02：AI 處理的 @bot 不送到提及回報頻道，AI 沒處理時才送（使用者決定）；AI 對話的內容在 ops console 的對話紀錄查看。
 - A-04：⏳、❌ 的觸發也寫進對話紀錄，結果欄標示原因。
 - A-04：告知與記憶提示以 Discord 小字（`-# `）附在回覆最後一行。
 - A-05：`/ai persona set` 以指令參數輸入，只能單行。

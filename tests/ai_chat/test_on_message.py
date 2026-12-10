@@ -107,17 +107,54 @@ class TestEnabledGuild:
         assert model.calls == []
 
 
-class TestExistingBehaviourKept:
-    def test_given_enabled_when_non_owner_mentions_then_mention_reported(self, bot, model, enable_ai):
+class TestMentionReport:
+    def test_given_enabled_when_ai_replies_then_mention_not_reported(self, bot, model, enable_ai):
         guild, channel, member = scene(bot)
         enable_ai(guild.id)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
         on_message(bot, msg)
 
-        bot.mentioned.assert_awaited_once_with(msg)
         msg.reply.assert_awaited_once()
+        bot.mentioned.assert_not_awaited()
 
+    @pytest.mark.parametrize("content_kind", ["only_mention", "mention"])
+    def test_given_not_enabled_when_mention_then_reported(self, bot, model, content_kind):
+        guild, channel, member = scene(bot)
+        content = bot.user.mention if content_kind == "only_mention" else f"{bot.user.mention} 你好"
+        msg = make_message(channel, member, content, mentions=[bot.user])
+
+        on_message(bot, msg)
+
+        bot.mentioned.assert_awaited_once_with(msg)
+        assert model.calls == []
+
+    def test_given_ai_raises_then_mention_reported_without_about_embed(self, bot, model, enable_ai, monkeypatch):
+        guild, channel, member = scene(bot)
+        enable_ai(guild.id)
+
+        async def boom(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(bot_event, "handle_message", boom)
+        msg = make_message(channel, member, bot.user.mention, mentions=[bot.user])
+
+        on_message(bot, msg)
+
+        bot.mentioned.assert_awaited_once_with(msg)
+        bot.about_embed.assert_not_called()
+
+    def test_given_owner_when_mention_in_not_enabled_guild_then_not_reported(self, bot, model):
+        guild, channel, member = scene(bot)
+        bot.is_owner.return_value = True
+        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
+
+        on_message(bot, msg)
+
+        bot.mentioned.assert_not_awaited()
+
+
+class TestExistingBehaviourKept:
     def test_given_happycamp_enabled_when_mention_with_meatball_then_timeout_still_applied(
         self, bot, model, enable_ai, monkeypatch
     ):

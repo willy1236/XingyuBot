@@ -261,17 +261,16 @@ class event(Cog_Extension):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         is_owner = await self.bot.is_owner(message.author)
+        report_mention = not is_owner and self.bot.user in message.mentions
 
-        if not is_owner:
-            # 被提及回報
-            if self.bot.user in message.mentions:
-                await self.bot.mentioned(message)
-            # 被提及所有人回報
-            if message.mention_everyone and not message.author.bot:
-                await self.bot.mention_everyone(message)
+        # 被提及所有人回報
+        if not is_owner and message.mention_everyone and not message.author.bot:
+            await self.bot.mention_everyone(message)
 
         # 私人訊息回報
         if isinstance(message.channel, discord.DMChannel) and message.author != self.bot.user:
+            if report_mention:
+                await self.bot.mentioned(message)
             await self.bot.dm(message)
             return
 
@@ -283,7 +282,15 @@ class event(Cog_Extension):
             handled_by_ai = await handle_message(self.bot, message)
         except Exception:
             log.exception("AI chat failed", extra={"message_id": message.id})
+            # 不出介紹 embed；但成員沒得到任何回應，提及照常回報
             handled_by_ai = True
+        else:
+            # AI 處理過的提及不回報
+            report_mention = report_mention and not handled_by_ai
+
+        # 被提及回報
+        if report_mention:
+            await self.bot.mentioned(message)
 
         # 介紹
         if not handled_by_ai and message.content == self.bot.user.mention:
