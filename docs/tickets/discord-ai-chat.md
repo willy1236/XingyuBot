@@ -35,7 +35,7 @@
 
 | # | 卡號 | 進度 | 標題 | 依賴 | 並行組 | 備註 |
 |---|---|---|---|---|---|---|
-| 1 | A-01 | 未完成 | [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台 | 無 | — | A-02、A-07、A-11～A-14 依賴 |
+| 1 | A-01 | 進行中 | [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台 | 無 | — | A-02、A-07、A-11～A-14 依賴 |
 | 2 | A-02 | 未完成 | 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話 | A-01 | — | 骨架切片；定義 AI 管線的各個接縫 |
 | 3 | A-03 | 未完成 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
 | 4 | A-04 | 未完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
@@ -103,8 +103,12 @@ graph LR
 **依賴**：無
 
 **風險 / 實作注意**：`tests/dashboard/test_preview.py` 開頭 import `notify_fields`，要改到新位置；它讀原始碼比對的是 `task.py`、`bot_event.py`、`bot.py`，不受搬檔影響。
+- `validate_fields` 先單獨檢查自訂文字長度，再 `on_guild(fields_problem)`：長度檢查留在 `on_guild` 之前，bot 未 ready 或不在伺服器時訊息過長仍回 400 `invalid_field`，後台行為完全不變。
+- `channel_notifies.py`、`community_notifies.py`、`test_notify.py` 直接從 `starlib.notify_fields` import `field_names`，`notify_input` 不 re-export。
 
-**進度**：未完成
+**進度**：進行中（2026-12-10）
+- commit：見 `git log` 中 A-01 的 commit
+- 續做：`starlib/notify_fields.py` 新增 `fields_problem` 並讓 `notify_input.validate_fields` 呼叫它；新增 `starDiscord/setting_changes/errors.py`
 
 ### A-02 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話
 

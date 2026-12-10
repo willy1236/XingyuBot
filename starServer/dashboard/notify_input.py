@@ -1,14 +1,10 @@
 """通知表單欄位的轉換與驗證，頻道通知與社群推播共用。"""
 
+from starlib.guild_validity import channel_invalid_reason, role_invalid_reason
+from starlib.notify_fields import MESSAGE_MAX_LENGTH, Fields, NotifySpec, field_names
+
 from .access import on_guild
 from .errors import DashboardError
-from .notify_fields import NotifySpec
-from .validity import channel_invalid_reason, role_invalid_reason
-
-#: Discord 訊息內容上限
-MESSAGE_MAX_LENGTH = 2000
-
-type Fields = dict[str, int | str | None]
 
 
 def to_id(value: str | None) -> int | None:
@@ -18,11 +14,6 @@ def to_id(value: str | None) -> int | None:
     if not value.isascii() or not value.isdigit():
         raise DashboardError(400, "invalid_request")
     return int(value)
-
-
-def field_names(spec: NotifySpec) -> list[str]:
-    """該種類用得到的欄位名稱，順序固定。"""
-    return ["channel_id", *(["role_id"] if spec.has_role else []), *(["message"] if spec.has_message else [])]
 
 
 def parse_fields(spec: NotifySpec, raw: dict[str, str | None], *, strict: bool, blank_message_is_none: bool) -> Fields:

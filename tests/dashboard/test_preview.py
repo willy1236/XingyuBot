@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from starlib import sclient
-from starServer.dashboard.notify_fields import CHANNEL_SPECS, COMMUNITY_SPECS
+from starlib.notify_fields import CHANNEL_SPECS, COMMUNITY_SPECS
 from starServer.dashboard.samples import SAMPLE_MEMBER_MENTION, SAMPLE_TWEET_URL, build_sample
 from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session
 from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g

@@ -8,8 +8,13 @@ NotifyChannelType（1～13）和 NotifyCommunityType（1～5）的整數值會�
 from dataclasses import dataclass
 from typing import Literal
 
-from starlib.database import NotifyChannelType, NotifyCommunityType, PlatformType
-from starlib.fileDatabase import Jsondb
+from .database import NotifyChannelType, NotifyCommunityType, PlatformType
+from .fileDatabase import Jsondb
+
+#: Discord 訊息內容上限
+MESSAGE_MAX_LENGTH = 2000
+
+type Fields = dict[str, int | str | None]
 
 
 @dataclass(frozen=True)
@@ -94,3 +99,8 @@ def channel_spec(notify_type: NotifyChannelType | int) -> NotifySpec | None:
 
 def community_spec(notify_type: NotifyCommunityType | int) -> NotifySpec | None:
     return _BY_KEY.get(f"community:{int(notify_type)}")
+
+
+def field_names(spec: NotifySpec) -> list[str]:
+    """該種類用得到的欄位名稱，順序固定。"""
+    return ["channel_id", *(["role_id"] if spec.has_role else []), *(["message"] if spec.has_message else [])]
