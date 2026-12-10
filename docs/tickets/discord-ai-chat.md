@@ -1,0 +1,656 @@
+# Discord AI 對話任務拆解
+
+規格：[discord-ai-chat-spec.md](../spec/discord-ai-chat-spec.md)
+
+## 現況與前提
+- 技術棧：Discord bot 是 py-cord（主 process 的主 loop），伺服器管理後台與 ops console 的後端是 FastAPI（`starServer/dashboard/`），跑在同一個 process 的 `WebsiteThread`、自己的 event loop；前端在另一個 repo `D:/github/domalyze_frontend`（Next.js）。DB 是 PostgreSQL，model 在 `starlib/database/postgresql/models.py`，repository 是 `client.py` 的 `sqldb`（thread-local session）。AI 用 Pydantic AI（`pydantic-ai-slim[google]`，鎖定 2.59.0）＋ Gemini。
+- 既有相關機制：
+  - **AI**：只有 LINE 防詐用的 `starlib/starAgent_line.py`（`GoogleModel("gemini-3.6-flash")`、key 取自 `sqldb.get_access_token(APIType.Google, 5)`，在 import 時建立；`GoogleModelSettings` 有定義但沒有傳進 model）。舊的「.」AI 聊天（`starDiscord/cmds/bot_event.py` 的 `ai_trigger`）已註解掉，留下死碼：`bot_event.py` 的 `ai_access_guilds`、`starDiscord/cmds/owner.py` 的 `/resetaichat`（呼叫不存在的 `sclient.starai`）、`README.md` 列的 `starAI.py`、`starAgent.py`。
+  - **訊息處理**：`bot_event.py` 的 `on_message` 依序做：非 owner 的 @bot 回報（`DiscordBot.mentioned`，送到 `MENTIONED_CHANNEL`）、@everyone 回報、DM 轉發後 return、訊息剛好等於 `bot.user.mention` 時回 `about_embed()` 後 return、貢丸防制。沒有任何「回覆 bot 訊息」的偵測。
+  - **定時通知**：`DiscordBot.edit_notify_channel` 拿頻道 `last_message_id`，作者是 bot 才編輯，否則重發。定時種類是 `NotifySpec.scheduled` 為真的 `WeatherForecast`、`ApexRotation`（`starServer/dashboard/notify_fields.py`）。
+  - **後台寫入**：驗證、條件式寫入與衝突處理寫在各 FastAPI handler（`channel_notifies.py`、`community_notifies.py`、`dynamic_voice.py`、`settings.py`）。衝突偵測不用版本欄位，而是 `sqldb.*_if(original, values)` 在 SQL 的 WHERE 比對打開表單時的值，rowcount 0 時讀 `*_fresh` 回 409 `conflict`（`conflict.py`）。可重用的純規則：`validity.py`（`channel_invalid_reason`、`role_invalid_reason`）、`notify_fields.py`、`notify_input.py`（但 raise `DashboardError`、`validate_fields` 經 `on_guild` 走 `bot.submit`）；`starlib/notify_settings.py`（帳號解析、社群推播寫入、YouTube push）、`starlib/dynamic_voice.py`、`starlib/auto_timeout.py`。`starDiscord`、`starlib` 目前不 import `starServer`。
+  - **共用服務的先例**：`starDiscord/ticket_lobby.py` 的 `save_lobby` 由後台與 `/ticket setup` 共用，丟自己的 `LobbyError`／`LobbyConflict`，由呼叫端轉成自己的回應；需要 Discord 物件的放 `starDiscord`，純規則放 `starlib`。
+  - **權限**：後台以伺服器層級判斷（`guilds.py` 的 `_member_perms`，讀 bot 的成員快取）；`Member.guild_permissions` 已涵蓋擁有者與 Administrator。指令多用頻道層級的 `has_permissions`，`/server setting` 用 `has_guild_permissions`。
+  - **ops console**：`starServer/dashboard/ops*.py`，權限一律 `ops.require_bot_owner`（403 `not_bot_owner`）；`starServer/dashboard/__init__.py` 用 `pkgutil.iter_modules` 自動 include 模組的 `router`。後台呼叫 bot 用 `await asyncio.wrap_future(bot.submit(coro))`，DB 用 `db.run_db`。刪 Discord 訊息的先例是 `polls_actions.py` 的 `_delete_message`。前端：`components/dashboard/ops/ops-tabs.tsx` 的 `TABS`、`app/dashboard/ops/<section>/`、`lib/dashboard-ops-*.ts`（各附 `.test.ts`）。
+  - **指令慣例**：cog 繼承 `Cog_Extension`，`starDiscord/cmds/` 每個檔自動載入；`SlashCommandGroup("channel", "<中文說明>", name_localizations=ChoiceList.name("channel"))`，名稱的中文在 `database/command_name.json`。只允許發起者操作的 View 先例：`starDiscord/uiElement/view.py` 的 `OwnerOnlyView`、`ConfirmView`。
+  - **排程與保留期**：`starDiscord/cmds/task.py` 的 `on_ready` 註冊 job（`debug_mode` 時不註冊）；30 天保留的先例是 `starlib/twitch_enforcement.py`（`RETENTION_DAYS`、`_cutoff()`、`purge_expired()`，每天 04:10 的 `purge_twitch_enforcement_log`）。時區：`starlib.utils.nowtz()` 是固定 +8。
+  - **快取**：同一個 process，後台改完直接更新 bot 的記憶體狀態（例：`settings.py` 寫完呼叫 `sqldb.refresh_voice_time_counter_cache()`）。`starlib/database/postgresql/cache.py` 有 `TTLCache`。
+  - **回報頻道**：`DiscordBot.error` 送 `ERROR_REPORT`，`_report_channel(channel_id, purpose)` 會處理頻道不存在。
+  - **DB 遷移**：沒有遷移工具；`create_sqldb()` 對所有 model 的 schema 執行 `CREATE SCHEMA IF NOT EXISTS` 後 `create_all`，新表與新 schema 自動建立，既有表加欄位要手動 `ALTER TABLE`。
+  - **測試**：`tests/<功能>/`，`repo` fixture 包外層交易；後台測試用 `dashboard_env`，ops 測試用 `FakeBot` 掛在 `sclient.bot`（`tests/dashboard/test_ops_system.py`）；假憑證在 `tests/helpers/seed.py`。Pydantic AI 測試用它自帶的 `TestModel`／`FunctionModel` 搭配 `agent.override(model=...)`，不打真的 Gemini。
+- 這次會動到的既有部位：
+  - 後端：`starDiscord/cmds/bot_event.py`、`owner.py`、`task.py`；`starServer/dashboard/validity.py`、`notify_fields.py`、`notify_input.py`、`channel_notifies.py`、`community_notifies.py`、`dynamic_voice.py`、`settings.py`；`starlib/database/postgresql/models.py`、`schemas.py`；`database/command_name.json`；`tests/helpers/seed.py`；`README.md`。新增 `starlib/ai_chat/`、`starDiscord/ai_chat/`、`starDiscord/setting_changes/`、`starDiscord/cmds/ai_chat.py`、`starDiscord/cmds/memory.py`、`starServer/dashboard/ops_ai*.py`。
+  - 前端：`components/dashboard/ops/ops-tabs.tsx`；新增 `app/dashboard/ops/ai/`、`components/dashboard/ops/ops-ai-*.tsx`、`lib/dashboard-ops-ai*.ts`。
+- 已定案的技術前提：
+  - 只做 Discord 端，沿用 Pydantic AI 與 Gemini；開放與否由 bot 擁有者以 per-guild 開關決定，取代 `ai_access_guilds`。
+  - 用對話改設定沿用後台的權限（伺服器層級）、欄位驗證與衝突規則。做法是把後台 handler 裡的寫入流程抽成 `starDiscord/setting_changes/` 的共用服務，後台與 AI 都呼叫它，後台對外行為不變。
+  - 測試與正式環境的 AI key、對話紀錄與記憶分開：key 存在各自的 DB 的 `credentials`，兩個環境本來就是不同的 PostgreSQL instance。
+  - 新 slash command 英文名稱＋`command_name.json` 的中文 localization。
+  - AI 的資料每個關注點各開一張新表（新 schema `ai_chat`），不在既有表加欄位，避免手動 `ALTER TABLE`。
+  - 主動插話：每個伺服器每分鐘最多判斷一次，從該伺服器有新訊息、不在冷卻中的插話頻道裡挑新訊息最多的一個交給 Gemini 判斷。
+  - 成員記憶用獨立的抽取呼叫，輸入只有觸發訊息與它回覆的那則 bot 訊息，模型看不到頻道裡其他人的訊息。
+  - 上線順序：A-06（上限）上線前只開測試伺服器；A-06 上線後再依 bot 擁有者提供的清單開正式伺服器。
+
+## 實作順序總覽
+
+| # | 卡號 | 進度 | 標題 | 依賴 | 並行組 | 備註 |
+|---|---|---|---|---|---|---|
+| 1 | A-01 | 未完成 | [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台 | 無 | — | A-02、A-07、A-11～A-14 依賴 |
+| 2 | A-02 | 未完成 | 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話 | A-01 | — | 骨架切片；定義 AI 管線的各個接縫 |
+| 3 | A-03 | 未完成 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
+| 4 | A-04 | 未完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
+| 5 | A-05 | 未完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
+| 6 | A-06 | 未完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
+| 7 | A-07 | 未完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
+| 8 | A-08 | 未完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
+| 9 | A-09 | 未完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
+| 10 | A-10 | 未完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
+| 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
+| 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
+| 13 | A-13 | 未完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
+| 14 | A-14 | 未完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
+| 15 | A-15 | 未完成 | 成員能用 `/memory` 查看、刪除、關閉自己的記憶 | A-08 | D | |
+| 16 | A-16 | 未完成 | 管理員能指定插話頻道，bot 在那裡有理由時主動插話 | A-06、A-07、A-08 | D | |
+| 17 | A-17 | 未完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
+
+並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
+
+```mermaid
+graph LR
+  A01[A-01 共用] --> A02[A-02 骨架]
+  A01 --> A07
+  A02 --> A03[A-03 開關封鎖] & A04[A-04 紀錄] & A05[A-05 /ai persona]
+  A03 --> A06[A-06 上限] & A09[A-09 紀錄頁] & A10[A-10 可疑事件]
+  A02 --> A06
+  A04 --> A08[A-08 記憶] & A09
+  A05 --> A07[A-07 提案]
+  A07 --> A11[A-11 頻道通知] & A12[A-12 社群推播] & A13[A-13 動態語音] & A14[A-14 基本設定] & A16
+  A08 --> A15[A-15 /memory] & A16[A-16 主動插話]
+  A06 --> A16
+  A15 --> A17[A-17 記憶頁]
+  A03 --> A17
+```
+
+## 任務卡
+
+### A-01 [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台
+
+**使用者價值**：A-02（定時通知頻道判斷）、A-07（提案框架的錯誤型別）、A-11～A-14（各設定的共用寫入服務）都要用後台的驗證規則，但 `starDiscord` 不 import `starServer`，而且後台之後要拆成獨立專案。先把規則搬到 bot 端能用的位置，四張設定卡才能並行，不會同時去搬同一批檔案。
+
+**範圍**
+- 包含：搬移 `validity.py`、`notify_fields.py` 與 `notify_input.py` 中與 HTTP 無關的部分；定義設定寫入服務共用的錯誤型別；後台改成 import 新位置。
+- 不包含：各設定的寫入流程抽取（A-11～A-14 各自處理）。
+
+**驗收條件**
+- [ ] `starlib/guild_validity.py` 提供 `channel_invalid_reason`、`role_invalid_reason`，`starlib/notify_fields.py` 提供 `NotifySpec`、`CHANNEL_SPECS`、`COMMUNITY_SPECS`、`parse_key`、`channel_spec`、`community_spec`、`field_names`、`Fields`、`fields_problem`、`MESSAGE_MAX_LENGTH`，行為與搬移前相同。
+- [ ] `starServer/dashboard/validity.py`、`notify_fields.py` 刪除，所有 import 改到新位置；`notify_input.py` 留下 `to_id`、`parse_fields`、`validate_fields` 等 HTTP 輸入轉換，底層改呼叫 starlib。
+- [ ] `starDiscord/setting_changes/errors.py` 的三個錯誤型別有單元測試覆蓋屬性與 `deleted` 判斷。
+- [ ] 既有呼叫端行為不變：`uv run pytest tests/dashboard tests/notifies tests/dynamic_voice` 全數通過，測試只改 import 路徑；`e2e/scenarios/api.py` 的 import 改到新位置。
+
+**實作設計**
+- 後端：
+  - `starServer/dashboard/validity.py` → `starlib/guild_validity.py`，內容不變（模組 docstring 改寫成「必須在 bot 的事件迴圈上呼叫」，不再提 `access.on_guild`）。
+  - `starServer/dashboard/notify_fields.py` → `starlib/notify_fields.py`，內容不變。
+  - `notify_input.py` 新增純函式 `fields_problem(guild, spec, fields) -> tuple[str, str] | None`（自訂文字長度、頻道、身分組依序檢查，回 `(欄位, 原因)`），`validate_fields` 改成 `on_guild(guild_id, lambda g: fields_problem(g, spec, fields))` 後轉 `DashboardError`；`fields_problem`、`MESSAGE_MAX_LENGTH`、`field_names`、`Fields` 型別搬到 `starlib/notify_fields.py`，`notify_input.py` 從那裡 import（A-11、A-12 的共用服務都要用 `field_names` 與 `Fields`）。
+  - 新增 `starDiscord/setting_changes/__init__.py`、`errors.py`。
+- 介面：
+  - `class SettingError(Exception)`：`code: Literal["invalid_field", "invalid_request"]`（必填、無預設，對應後台現在回的錯誤碼）、`field: str | None`、`reason: str`（中文，給 AI 提案顯示；`invalid_field` 時與後台的 reason 同一套字串）。
+  - `class SettingConflict(SettingError)`：建構子 `SettingConflict(current: dict[str, Any] | None)`，`deleted` 屬性為 `current is None`；`code` 固定 `"invalid_request"`、`field` 為 None、`reason` 固定「設定已被變更」（三者由建構子填入，呼叫端不傳；後台依型別轉 409，不讀 `code`）。用在條件式更新、刪除 rowcount 為 0。
+  - `class SettingExists(SettingError)`：建構子 `SettingExists(current: dict[str, Any] | None = None, existing: Sequence[str] = ())`；`current` 在社群推播是 `{種類鍵: {欄位: 值}}`，`existing` 是社群推播的已存在種類鍵，其他設定為空；`code`、`field`、`reason`（「設定已存在」）同樣由建構子填入。用在新增遇到已存在。
+  - 呼叫端約定：`setting_changes` 底下的服務只丟這三種錯誤（加上無法預期的例外）；後台 handler 把 `SettingConflict` 轉 409 `conflict`、`SettingExists` 轉 409 `already_exists`（帶 `current`，有 `existing` 時一併帶上）、其他 `SettingError` 轉 400 `code`：`invalid_field` 帶 `field` 與 `reason`，`invalid_request` 只帶 `field`（與現行回應相同，不帶 reason）。
+  - `guild_validity` 的函式讀 Discord 快取，必須在 bot loop 上呼叫。
+
+**依賴**：無
+
+**風險 / 實作注意**：`tests/dashboard/test_preview.py` 開頭 import `notify_fields`，要改到新位置；它讀原始碼比對的是 `task.py`、`bot_event.py`、`bot.py`，不受搬檔影響。
+
+**進度**：未完成
+
+### A-02 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話
+
+**使用者價值**：第一次端到端跑通：Discord 訊息 → 判斷觸發 → 組 context → Gemini → 回覆。驗證 Pydantic AI 2.59 的 Gemini 串接、safety 錯誤的辨識、在 bot loop 上呼叫模型的效能，並定下其他卡要填的接縫。
+
+**範圍**
+- 包含：觸發判斷、伺服器開關（資料表與記憶體快取，先用 SQL 開）、context 組合、角色基本設定、回覆、❌ reaction、接縫的 no-op 預設、移除舊 AI 死碼。
+- 不包含：ops console 開關、頻道關閉、封鎖（A-03）；對話紀錄與告知（A-04）；人格補充（A-05）；上限與 ⏳（A-06）；提案（A-07）；記憶（A-08）；可疑事件（A-10）；主動插話（A-16）。
+
+**驗收條件**
+- [ ] 開放 AI 的伺服器裡，在一般頻道 @bot 說「你好」：bot 在同一頻道回覆該訊息，回覆不 ping 任何人。
+- [ ] 回覆 bot 的訊息（不論是否 ping）：bot 接著回應，內容延續整條回覆鏈；回覆 bot 發的開台通知同樣會觸發。
+- [ ] 只 @bot 不帶文字：bot 以對話回應，不出現介紹 embed。
+- [ ] 未開放 AI 的伺服器裡 @bot、只 @bot、回覆 bot：行為與改版前相同（只 @bot 回介紹 embed，其他不回應）。
+- [ ] 其他 bot 或 webhook 發出 @bot 的訊息：bot 不回應。
+- [ ] 在天氣預報、Apex 地圖輪替的定時通知頻道 @bot 或回覆 bot：bot 不回應、不加 reaction、不回介紹 embed。
+- [ ] 模型回傳 API 錯誤、額度用盡或被 safety 擋下：觸發訊息出現 ❌，沒有文字回覆，不重試。
+- [ ] 非 owner 的 @bot 照樣送到提及回報頻道；happycamp 開放 AI 後，貢丸防制對 @bot 的訊息照樣生效。
+
+**實作設計**
+- 資料：
+  - `schemas.py` 新增 `AIChatSchema`（schema `ai_chat`）。
+  - `ai_guild`：`guild_id` bigint PK、`enabled` bool、`updated_at` timestamptz。
+  - 正式與本機 DB 各插入一組 `Credential(type=Bearer_Token, source=APIType.Google, source_seq=6, client_name="discord_ai_chat")` 與 `AccessToken`；`tests/helpers/seed.py` 的 `_CREDENTIALS` 加同一列。部署說明寫在卡上（INSERT SQL）。
+- 後端：
+  - `starlib/ai_chat/model.py`：`chat_model() -> GoogleModel`，第一次呼叫才讀 key 建立並快取（不在 import 時查 DB）；`GoogleModelSettings` 的 safety 一律 `BLOCK_MEDIUM_AND_ABOVE`，`model_settings()` 回傳它，所有 agent 都經這個函式取得，不在別處建 `GoogleModel`。
+  - `starlib/ai_chat/persona.md`：星羽的共用角色設定，bot 擁有者撰寫，隨程式部署。
+  - 接縫（各卡填實作，A-02 先寫 no-op 預設與型別）。全部是同步函式，標「讀記憶體」的可直接在 bot loop 呼叫，其餘放 `asyncio.to_thread` 並在 `finally` 呼叫 `sqldb.release_session()`：
+    - `starlib/ai_chat/access.py`：`load()`（bot ready 時從 DB 載入）、`guild_enabled(guild_id) -> bool`（讀記憶體，A-02 實作）、`set_guild_enabled(guild_id, enabled)`（寫 DB 再更新記憶體，A-02 實作，A-03 使用）、`channel_enabled(channel_id) -> bool`（讀記憶體，預設 True，A-03 實作）、`user_blocked(user_id) -> bool`（讀記憶體，預設 False，A-03 實作）。
+    - `starlib/ai_chat/quota.py`：`check(guild_id, user_id) -> Literal["ok", "limited"]`（讀記憶體，預設 ok）、`check_guild(guild_id) -> Literal["ok", "limited"]`（給主動插話用）、`record(guild_id, user_id: int | None, tokens: int, *, count_call: bool)`（DB；`count_call` 為真時 `calls` 加一，主回覆與主動插話傳 True，記憶抽取傳 False）。A-06 實作。
+    - `starlib/ai_chat/log.py`：`record_exchange(ex: Exchange)`（DB，預設 no-op，A-04 實作）。`Exchange` 是 frozen dataclass：`guild_id`、`channel_id`、`kind: Literal["reply", "proactive"]`、`trigger_message_id`、`trigger_author_id`、`trigger_content`、`trigger_at`、`reply_message_id | None`、`reply_content | None`、`outcome: Literal["replied", "limited", "error", "safety_blocked"]`。
+    - `starlib/ai_chat/notices.py`：`NoticeKind = Literal["log_retention", "memory_hint"]`；`take_notices(user_id, candidates: set[NoticeKind]) -> list[str]`（DB；回傳該成員從沒看過的告知文字並標記為已看過，預設回空串列，A-04 實作）。
+    - `starlib/ai_chat/persona.py`：`system_prompt(guild_id) -> str`（A-02 回傳 `persona.md` 全文，A-05 加上伺服器補充）。
+    - `starlib/ai_chat/memory.py`：`context_for(speaker_id, guild_id, *, proactive: bool) -> str | None`（DB，預設 None）、`async extract(speaker_id, guild_id, text, replied_bot_text) -> bool`（回傳這次是否寫入了新記憶，預設 False）。A-08 實作。
+    - `starDiscord/ai_chat/safety.py`：`async report_blocked(bot, event: BlockedEvent)`（預設 no-op，A-10 實作）。`BlockedEvent`：`guild_id`、`channel_id`、`user_id | None`、`kind`、`trigger_message_id`、`context: str`（送給模型的完整對話文字）、`detail: str`。
+    - `starlib/ai_chat/proactive_channels.py`：`load()`、`is_proactive_channel(channel_id) -> bool`（讀記憶體，預設 False，A-16 實作）。
+    - `starlib/ai_chat/scheduled.py`（A-02 實作）：`is_scheduled_channel(guild_id, channel_id) -> bool`，判斷頻道是否為任一 `channel_spec(type).scheduled` 為真的 `notify_channel` 列的頻道。以伺服器為單位快取 60 秒（`TTLCache`），沒命中時在 thread 查 DB；種類判斷用 A-01 的 `starlib.notify_fields`，不另寫種類清單。A-16 與 `/ai channels` 共用。
+  - 啟動：`starDiscord/ai_chat/lifecycle.py` 的 `async on_ready()` 依序在 thread 呼叫 `access.load()`、`quota.load()`、`proactive_channels.load()`（`quota.load` 在 A-02 是 no-op，由 A-06 實作），由 A-02 新增的 `starDiscord/cmds/ai_chat.py`（cog `AIChat`）的 `on_ready` 呼叫，不受 `debug_mode` 影響。之後的卡只實作各自模組的 `load()`，不改 `lifecycle.py`、`task.py`。
+  - 頻道 ID：訊息在 thread 裡時，頻道開關、定時通知、插話頻道的判斷一律用父頻道的 ID（`channel.parent_id`），對話紀錄則記實際的 thread ID。
+  - `starDiscord/ai_chat/agent.py`：`ChatDeps` dataclass（`bot`、`guild`、`channel`、`speaker: discord.Member`、`trigger: discord.Message`）；`reply_agent` 用 `chat_model()`、`model_settings()`，system prompt 由 `persona.system_prompt` 加上 `memory.context_for` 組成；tools 由 `starDiscord/ai_chat/tools/` 套件的每個模組的 `TOOLS: list[Tool[ChatDeps]]` 收集（`pkgutil.iter_modules`，同後台 router 的作法），A-02 時套件是空的。加 tool 一律在這個套件新增模組，不改 `agent.py`。
+  - tool 參數與 agent 結構化輸出（`output_type`）裡的 Discord ID（頻道、身分組、成員、訊息）一律宣告為 `str`，在程式內轉 int，轉不了就回錯誤訊息給模型或放棄。Gemini function call 的參數經 protobuf Struct 傳遞，數字是 double，19 位數的 snowflake 會失去精度；Pydantic AI 的結構化輸出預設也走 output tool。測試檢查：所有 `TOOLS` 的參數 schema 與所有 agent 的 `output_type` schema 裡，名稱以 `_id` 或 `_ids` 結尾的欄位都必須是字串型別。
+  - `starDiscord/ai_chat/context.py`：`async build(message) -> str`：觸發訊息所在的整條回覆鏈（沿 `message.reference` 往上，優先用 `resolved`，否則 `fetch_message`，最多 50 層、遇到刪除就停）＋ `channel.history(limit=20, before=message)`，去重後依時間排序，每則寫成 `[顯示名稱 (user_id)] 內容`，標出觸發訊息與它回覆的訊息。
+  - `starDiscord/ai_chat/pipeline.py`：`async handle_message(bot, message) -> bool`（回傳 True 表示這則訊息歸 AI 處理，`on_message` 不再往下做介紹 embed）。判斷順序固定如下：
+    1. 不是觸發（不在伺服器、`message.author.bot` 或 `message.webhook_id`、沒有 @bot 且不是回覆 bot 的訊息）→ False。
+    2. `guild_enabled` 為否 → False；`channel_enabled` 為否 → False（行為同未開放）。
+    3. `scheduled.is_scheduled_channel` 為真 → True（不回應）。
+    4. `user_blocked` → True（不回應、不加 reaction）。
+    5. bot 在該頻道不能 Send Messages → True。
+    6. `quota.check` 為 limited → 加 ⏳、`record_exchange(outcome="limited")` → True。
+    7. `async with channel.typing()`：`asyncio.gather` 同時跑 `reply_agent.run(...)` 與 `memory.extract(...)`；`extract` 的例外只記 log，視為 False。
+    8. 模型失敗：`classify_failure(exc) -> Literal["safety", "error"]`，加 ❌；safety 時呼叫 `report_blocked`；`record_exchange` 記對應 outcome → True。
+    9. 回覆：`message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())`，內容超過 2000 字截斷並以「…」結尾；`take_notices(author, {"log_retention"} | ({"memory_hint"} if 有新記憶 else set()))` 回傳的每則以 `-# ` 小字附在回覆最後（含告知後仍不超過 2000 字）。
+    10. `quota.record(..., count_call=True)`（主回覆的 token；抽取的 token 由 `memory.extract` 以 `count_call=False` 自己記）、`record_exchange(outcome="replied")`。
+  - 送訊息一律經 `pipeline` 的同一個 `send_reply` 函式，`allowed_mentions` 寫死在那裡；測試斷言 AI 送出的每則訊息都是 `AllowedMentions.none()`。
+  - `bot_event.py`：`on_message` 在 DM 處理之後呼叫 `handle_message`；回 True 時只跳過介紹 embed，不 return，貢丸防制照跑。`ai_access_guilds` 與註解掉的 `ai_trigger` 刪除。`owner.py` 的 `/resetaichat` 刪除，`README.md` 的 `starAI.py`、`starAgent.py` 兩行改成新模組。
+- 邊界：模型呼叫只經 `chat_model()`；測試以 Pydantic AI 的 `agent.override(model=FunctionModel(...))` 替換，不新增自己的 port。
+
+**依賴**：A-01（定時通知頻道判斷用 `starlib.notify_fields`）
+
+**風險 / 實作注意**：
+- `classify_failure` 依據**待確認**：Pydantic AI 2.59 的 Google model 被 safety 擋下時丟的例外型別與欄位（`UnexpectedModelBehavior`、`ModelHTTPError` 或 finish reason），要先用真 key 實測一次，再寫成單元測試固定下來。
+- 回覆鏈的 `fetch_message` 每層一次 API 呼叫，鏈很長時慢；50 層是上限。
+- `extract` 是 A-08 才有實作，A-02 時 `gather` 只多一個立即完成的 coroutine。
+
+**進度**：未完成
+
+### A-03 bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員
+
+**使用者價值**：bot 擁有者不必下 SQL，就能決定哪些伺服器開放、關掉出狀況的頻道、封鎖濫用的成員，而且立即生效。
+
+**範圍**
+- 包含：伺服器開關、頻道開關、封鎖／解除封鎖的後端與頁面；ops console 的「AI」分頁與子分頁導覽。
+- 不包含：用量與上限（A-06）、對話紀錄（A-09）、可疑事件（A-10）、記憶（A-17）頁面內容。
+
+**驗收條件**
+- [ ] ops console 出現「AI」分頁，列出 bot 所在的所有伺服器與各自的 AI 開關；開啟後不重啟 bot，該伺服器 @bot 隨即得到回應；關閉後隨即停止回應。
+- [ ] 能關閉某伺服器的單一頻道：該頻道 @bot 的行為同未開放的伺服器；同伺服器其他頻道照常回應；重新開啟後恢復。
+- [ ] 能以使用者 ID 封鎖成員：封鎖期間該成員在任何開放 AI 的伺服器 @bot 都沒有任何反應，也不會成為主動插話的回覆對象（後者由 A-16 完成後驗證）；解除後恢復回應；封鎖清單可查看。
+- [ ] 非 bot owner 呼叫這些端點得到 403 `not_bot_owner`；格式錯誤的 ID 得到 400。
+- [ ] AI 分頁的子分頁導覽列出「伺服器與封鎖、用量、對話紀錄、可疑事件、成員記憶」。
+
+**實作設計**
+- 資料：
+  - `ai_channel_disabled`：`channel_id` bigint PK、`guild_id` bigint、`disabled_at`。
+  - `ai_blocked_user`：`user_id` bigint PK、`blocked_at`、`note` varchar(200) nullable。
+- 後端：
+  - `starlib/ai_chat/access.py` 實作 `channel_enabled`、`user_blocked`，新增 `set_channel_enabled(guild_id, channel_id, enabled)`、`set_blocked(user_id, blocked, note=None)`、`list_blocked()`；寫 DB 後更新記憶體集合。
+  - `starServer/dashboard/ops_ai.py`（`router = APIRouter(prefix="/dashboard/ops/ai")`，全部 `Depends(require_bot_owner)`）：
+    - `GET /guilds`：bot 所在每個伺服器的 id、名稱、圖示、`enabled`、已關閉的頻道（id、名稱），經 `bot.submit` 讀快取。
+    - `PUT /guilds/{guild_id}` body `{enabled}`；bot 不在該伺服器回 404 `bot_not_in_guild`。
+    - `GET /guilds/{guild_id}/channels`：可選的文字頻道清單。
+    - `PUT /guilds/{guild_id}/channels/{channel_id}` body `{enabled}`。
+    - `GET /blocks`、`PUT /blocks/{user_id}` body `{note}`、`DELETE /blocks/{user_id}`；回應帶使用者名稱（`bot.get_user`，查不到時只回 ID）。
+- 前端（domalyze_frontend）：
+  - `ops-tabs.tsx` 的 `TABS` 加「AI」，指向 `OPS_AI_PATH`。
+  - `components/dashboard/ops/ops-ai-tabs.tsx`：AI 分頁內的子分頁，五個項目一次列齊；五個 href 常數統一定義在 `lib/dashboard-ops-ai.ts`（之後的卡只新增各自的頁面與 API 函式檔，不改這個元件與常數）。
+  - `app/dashboard/ops/ai/page.tsx`、`components/dashboard/ops/ops-ai-guilds.tsx`：伺服器列表（開關、展開後的頻道開關）、封鎖清單（輸入 ID 封鎖、解除）；`lib/dashboard-ops-ai.ts`＋`.test.ts`。
+  - 錯誤呈現沿用 `ops-forbidden.tsx` 與既有 ops 頁面的錯誤提示。
+
+**依賴**：A-02（`access.py` 與 `ai_guild`）
+
+**風險 / 實作注意**：記憶體集合在 bot loop 讀、在 `run_db` 的 worker thread 寫；用整個集合替換（新物件指派）而不是原地修改，避免讀到一半的狀態。
+
+**進度**：未完成
+
+### A-04 對話紀錄保存 30 天，成員第一次對話時收到告知
+
+**使用者價值**：bot 擁有者事後能追查 bot 說了什麼（A-09、A-10 的資料來源）；成員第一次對話就知道紀錄會保留 30 天。
+
+**範圍**
+- 包含：對話紀錄表與寫入、30 天清除排程、告知表與第一次對話告知。
+- 不包含：ops console 瀏覽（A-09）；記憶提示的觸發（A-08 只傳入 `memory_hint` 候選）。
+
+**驗收條件**
+- [ ] 每次觸發（含 ⏳、❌）都寫一筆紀錄，含觸發訊息與 bot 回覆（有的話）的內容、訊息 ID 與結果。
+- [ ] 成員第一次跟 bot 對話：回覆最後附小字「對話紀錄保留 30 天，供管理用途」；之後在任何伺服器都不再附上。
+- [ ] 第一次被記下內容時，回覆附「我記住了，可以用 `/memory` 管理」；之後不再附上（由 A-08 傳入候選後驗證）。
+- [ ] 每日清除排程刪掉超過 30 天的紀錄；查詢函式本身也只回 30 天內的資料。
+
+**實作設計**
+- 資料：
+  - `ai_message_log`：`id` PK、`at`、`guild_id`、`channel_id`、`kind`、`trigger_message_id`、`trigger_author_id`、`trigger_content` text、`reply_message_id` nullable、`reply_content` text nullable、`outcome`、`reply_deleted_at` nullable。索引 `ix_ai_message_log_at`、`ix_ai_message_log_guild_id_at`。
+  - `ai_member_notice`：PK (`user_id`, `kind`)、`shown_at`。
+- 後端：
+  - `starlib/ai_chat/log.py`：實作 `record_exchange`；`RETENTION_DAYS = 30`、`_cutoff()`、`purge_expired() -> int`，寫法照 `starlib/twitch_enforcement.py`。查詢函式留給 A-09 新增。
+  - `starlib/ai_chat/notices.py`：實作 `take_notices`，文字對照 `{"log_retention": "對話紀錄保留 30 天，供管理用途", "memory_hint": "我記住了，可以用 `/memory` 管理"}`；以 `INSERT … ON CONFLICT DO NOTHING RETURNING kind` 判斷哪些是第一次，兩個同時觸發也只會附一次。
+  - `task.py`：`purge_ai_message_log` job，每天 04:20，`misfire_grace_time=3600`、`max_instances=1`，照 `purge_twitch_enforcement_log` 的寫法。
+
+**依賴**：A-02（接縫與 `Exchange`）
+
+**風險 / 實作注意**：`debug_mode` 時排程不註冊，本機測清除要直接呼叫 `purge_expired`。
+
+**進度**：未完成
+
+### A-05 管理員能用 `/ai persona` 補充本伺服器的人格說明
+
+**使用者價值**：有 Manage Server 的管理員能幫星羽加上伺服器的梗、對成員的稱呼，之後 bot 在這個伺服器的回覆會照著走。
+
+**範圍**
+- 包含：`/ai` 指令群組、`/ai persona view|set|clear`、補充說明的資料與 prompt 組合。
+- 不包含：用對話修改（A-07）；`/ai channels`（A-16）。
+
+**驗收條件**
+- [ ] `/ai persona set` 設定補充說明後，`/ai persona view` 看得到內容，bot 之後在該伺服器的回覆反映這段說明；`/ai persona clear` 後恢復成只有共用角色設定。
+- [ ] 超過 500 字時被拒絕，回 ephemeral 錯誤，內容不變。
+- [ ] 沒有伺服器層級 Manage Server 的成員使用：回 ephemeral 權限不足。
+- [ ] 未開放 AI 的伺服器使用 `/ai` 任一指令：回 ephemeral「本伺服器未開放 AI」。
+- [ ] 指令名稱是英文，中文用戶端顯示中文名稱；回應一律 ephemeral。
+
+**實作設計**
+- 資料：`ai_guild_persona`：`guild_id` PK、`supplement` text、`updated_at`。
+- 後端：
+  - `starlib/ai_chat/persona.py`：`MAX_SUPPLEMENT = 500`；`validate_supplement(text) -> str | None`（strip 後以 `len()` 計算，超過回原因「補充說明不能超過 500 字」）；`get_supplement(guild_id)`；`set_supplement(guild_id, text | None)`（指令用，直接覆寫）；`set_supplement_if(guild_id, original, value) -> int`（A-07 用，條件式寫入，original 為 None 表示原本沒有）；`system_prompt` 在 `persona.md` 後接「本伺服器的補充說明」段落。指令與對話都經 `validate_supplement`，不在指令參數另設 `max_length`。
+  - `starDiscord/cmds/ai_chat.py`（A-02 建立的 cog `AIChat`）加入 `ai_cmd = SlashCommandGroup("ai", …, name_localizations=ChoiceList.name("ai"), contexts={discord.InteractionContextType.guild})`，子群組 `persona`（`create_subgroup`）的 `view`、`set`（`text: str` 參數）、`clear`。兩項檢查都在指令本體內依序做：先 `access.guild_enabled`（否 → 「本伺服器未開放 AI」），再 `ctx.author.guild_permissions.manage_guild`（否 → 權限不足）。不用 `has_guild_permissions` decorator，因為 decorator 會先於本體執行，順序會反過來。
+  - `database/command_name.json`：新增 `ai`、`ai_persona`、`ai_persona_view`、`ai_persona_set`、`ai_persona_clear` 的 `zh-TW` 名稱。
+
+**依賴**：A-02（`persona.py`、`access.guild_enabled`）
+
+**進度**：未完成
+
+### A-06 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限
+
+**使用者價值**：bot 擁有者能控制 Gemini 費用，看得到哪個伺服器、哪個成員用最多，也能即時調整上限與主動插話的冷卻時間。
+
+**範圍**
+- 包含：每伺服器每日 token 上限、每人每分鐘次數上限、⏳、用量統計、ops console 的「用量」頁（查看用量、調整三個數值）。
+- 不包含：主動插話的冷卻邏輯本身（A-16 讀這裡的設定）。
+
+**驗收條件**
+- [ ] 成員一分鐘內觸發超過上限次數：觸發訊息出現 ⏳，bot 不回覆；這個計數跨伺服器合併，在伺服器 X 用完後馬上到伺服器 Y 觸發同樣出現 ⏳。
+- [ ] 某伺服器當天 token 用量已達上限：該伺服器成員觸發時出現 ⏳；台灣時間午夜後恢復回應。
+- [ ] bot 擁有者在用量頁調低每人上限後，不重啟 bot，成員超過新數值就出現 ⏳。
+- [ ] 用量頁可選日期，列出各伺服器的呼叫次數、token 用量、被擋次數、是否已達上限；展開可看各成員的同樣數字。
+- [ ] 用量頁可修改每伺服器每日上限、每人每分鐘上限、主動插話冷卻時間；輸入非正整數時被拒絕。
+
+**實作設計**
+- 資料：
+  - `ai_runtime_config`：單列（`id` 固定 1）：`daily_token_limit` int、`per_minute_limit` int、`proactive_cooldown_seconds` int、`updated_at`。沒有列時用預設值 200000、6、600。
+  - `ai_usage_daily`：PK (`day` date, `guild_id`, `user_id`)，`calls`、`tokens`、`limited`。主動插話的用量記在 `user_id = 0`。
+- 後端：
+  - `starlib/ai_chat/quota.py`：
+    - 記憶體狀態：設定值、每位成員最近 60 秒的觸發時間（`deque`）、每個伺服器當天的 token 數（以 `nowtz().date()` 為鍵，換日自然歸零）。
+    - `load()`：讀 `ai_runtime_config` 與 `ai_usage_daily` 當天各伺服器合計；由 A-02 的 `lifecycle.on_ready` 呼叫。
+    - `check`：先看成員 60 秒內次數是否已達上限，再看伺服器當天 token 是否已達上限；放行時記一次觸發時間；被擋時把 `limited` 加一（寫 DB 放到 thread）。
+    - `check_guild`：只看伺服器 token。
+    - `record`：`INSERT … ON CONFLICT DO UPDATE` 累加，並更新記憶體。
+    - `get_config()`、`set_config(...)`（寫 DB 後整個替換記憶體中的設定物件）。
+  - `starServer/dashboard/ops_ai_usage.py`（prefix `/dashboard/ops/ai`）：`GET /usage?day=YYYY-MM-DD`（預設今天；伺服器名稱經 `bot.submit` 讀快取）、`GET /usage/{guild_id}/members?day=`、`GET /config`、`PUT /config`（三個欄位皆必填正整數，否則 400 `invalid_request`）。
+- 前端：`app/dashboard/ops/ai/usage/page.tsx`、`components/dashboard/ops/ops-ai-usage.tsx`（日期選擇、伺服器表格可展開、設定表單）、`lib/dashboard-ops-ai-usage.ts`＋`.test.ts`。
+
+**依賴**：A-02（`quota.py` 接縫）、A-03（AI 分頁與子分頁導覽）
+
+**風險 / 實作注意**：上限在呼叫前檢查，最後一次呼叫可能讓用量超過上限一點；token 數取 Pydantic AI `result.usage()` 的總數。
+
+**進度**：未完成
+
+### A-07 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用）
+
+**使用者價值**：管理員用講的就能改設定，不用記指令；變更一律經本人確認才生效。這張卡建立所有設定共用的提案流程，第一個接上的設定是人格微調。
+
+**範圍**
+- 包含：提案框架（變更項目介面、提案訊息、確認／取消按鈕、5 分鐘失效、確認時重檢權限、逐項套用與回報）、權限不足時的說明、人格微調的對話修改、提案紀錄。
+- 不包含：其他設定（A-11～A-14、A-16 的插話頻道）。
+
+**驗收條件**
+- [ ] 有 Manage Server 的成員說「把人格補充改成 …」：bot 回覆附提案，列出「AI 人格微調：舊值 → 新值」與「確認」「取消」按鈕；按確認後生效，bot 之後在該伺服器的回覆反映新內容。
+- [ ] 資訊不足時 bot 先反問，不貼提案。
+- [ ] 沒有伺服器層級 Manage Server 的成員提出同樣要求：bot 不貼提案，說明需要 Manage Server 權限；在某頻道有權限、伺服器層級沒有時也一樣。
+- [ ] 其他成員按確認或取消：收到 ephemeral「只有提出的人能確認」，提案不變。
+- [ ] 提案貼出 5 分鐘後：按鈕停用，訊息標示已失效。
+- [ ] 發話者按取消：設定不變，訊息標示已取消。
+- [ ] 確認前發話者失去權限：該項標示「權限不足」，設定不變。
+- [ ] 確認前有人用 `/ai persona` 改了補充說明：該項標示「設定已被變更」並顯示目前的值，設定維持另一人改的結果。
+- [ ] 一個提案含多項時，各項獨立套用，結果逐項標示成功或失敗原因；刪除的項目在提案上特別標示。
+
+**實作設計**
+- 資料：`ai_proposal`：`id` PK、`created_at`、`guild_id`、`channel_id`、`user_id`、`message_id`、`items` jsonb（每項的標籤、舊值、新值、結果）、`status`（`pending`、`applied`、`cancelled`、`expired`）、`decided_at`。
+- 後端：
+  - `starDiscord/ai_chat/proposal.py`：
+    - 變更項目介面 `ChangeItem`（ABC，子類別是 frozen dataclass）：`label: str`、`before: str | None`（None 表示新增）、`after: str | None`（None 表示刪除）、`notes: tuple[str, ...]`（不擋套用的提醒，例如 bot 缺權限的影響）、`permission: Literal["manage_channels", "manage_guild"]`；`async apply(guild) -> str | None`（成功；回傳附註文字或 None）；失敗一律丟 A-01 的 `SettingError` 系列；`render_current(current: dict | None) -> str`（衝突時顯示目前的值）。項目建立時就帶著提案當下讀到的 original，`apply` 用它做條件式寫入。
+    - `propose(ctx: RunContext[ChatDeps], item: ChangeItem) -> str`：tool 一律經這個函式加入提案。先查 `ctx.deps.speaker.guild_permissions` 的對應權限，沒有就回「發話者沒有 <權限名稱> 權限，不能提出這項變更」給模型，不加入；有就加入 `ctx.deps.proposal` 並回「已加入提案，等待發話者確認」。
+    - `ProposalView(discord.ui.View)`：`timeout=300`；`interaction_check` 只放行發話者，其他人回 ephemeral「只有提出的人能確認」；按下確認或取消先停用按鈕並把訊息改成「套用中…」作為這次 interaction 的回應（`interaction.response.edit_message`），套用可能超過 Discord 的 3 秒期限（YouTube push 訂閱最長約 70 秒），結果之後用 `message.edit` 寫回；確認時重新取 `guild.get_member(user_id)`（不在伺服器視為無權限），每項先查權限（「權限不足」），再 `apply`：`SettingConflict` 與 `SettingExists` 一律 → 「設定已被變更，目前：{render_current(current)}」，`SettingExists` 的 `existing` 非空時再附「已存在：{各種類中文名稱}」（提案當下就已存在的情況由各 tool 在提案時擋下，所以確認時遇到的都是提案後才被改的）；其他 `SettingError` → `reason`；未預期例外 → 「套用失敗」並送 Sentry；全部完成後編輯 embed 逐項標 ✅／❌、停用按鈕、寫 `ai_proposal`。`on_timeout` 標「已失效」。
+    - 提案 embed：每項一行「設定項目：舊值 → 新值」，新增的舊值顯示「（無）」，刪除的行首標「🗑 刪除」，`notes` 以小字列在該項下。
+  - `ChatDeps` 加 `proposal: list[ChangeItem]`（預設空串列）。`pipeline.py` 在回覆時若 `proposal` 非空，回覆文字與提案 embed、`ProposalView` 放在同一則訊息，並寫 `ai_proposal`（`pending`）。
+  - `starDiscord/ai_chat/tools/persona.py`：`TOOLS = [propose_persona]`，參數 `text: str | None`（None 表示清除）；先用 `validate_supplement`，不通過把原因回給模型、不加入；讀目前值當 original，建立 `PersonaChange`，`apply` 呼叫 `set_supplement_if`，rowcount 0 時讀目前值丟 `SettingConflict`。
+  - `persona.md` 加一段給模型的規則：改設定一律用 propose 系列 tool、資訊不足先反問、tool 回傳權限不足時向發話者說明需要的權限。
+
+**依賴**：A-01（錯誤型別）、A-05（補充說明的資料與 `validate_supplement`）
+
+**風險 / 實作注意**：View 只存在記憶體，bot 重啟後舊提案的按鈕按下會顯示 Discord 的「交互失敗」，`ai_proposal` 留在 `pending`。
+
+**進度**：未完成
+
+### A-08 bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則
+
+**使用者價值**：同一位成員在不同伺服器遇到的是認得他的星羽；其他人問起他時，bot 只說他在同一個伺服器聊過的事。
+
+**範圍**
+- 包含：記憶抽取、記憶表、回覆時的記憶 context、查詢其他成員記憶的 tool、第一次記下時的提示。
+- 不包含：`/memory` 與關閉記憶（A-15）；ops console 的記憶頁（A-17）；主動插話使用記憶（A-16 呼叫 `context_for(proactive=True)`）。
+
+**驗收條件**
+- [ ] 成員 A 在伺服器 X 說「我最喜歡玩 LOL」，之後在伺服器 Y 問 bot「我喜歡玩什麼」：bot 答得出來。
+- [ ] 成員 A 在伺服器 X 聊到私事，之後在伺服器 Y 跟 bot 聊天但沒問起：bot 不提起。
+- [ ] 成員 B 對 bot 說「A 最近被甩了」：A 的記憶裡沒有這條（以 `ai_memory` 查詢驗收，A-15 完成後改用 `/memory`）。
+- [ ] 成員 A 在伺服器 X 說「我最喜歡玩 LOL」：B 在伺服器 X 問「A 喜歡玩什麼」答得出來；B 在伺服器 Y 問同樣問題，bot 不回答這件事。
+- [ ] 成員第一次被記下內容時，回覆附「我記住了，可以用 `/memory` 管理」；之後不再附上。
+- [ ] 抽取呼叫失敗時，bot 照常回覆，不加 ❌。
+
+**實作設計**
+- 資料：`ai_memory`：`id` PK、`user_id`、`content` varchar(200)、`source_guild_id`、`created_at`。索引 `ix_ai_memory_user_id`。
+- 後端：
+  - `starlib/ai_chat/memory.py`：
+    - `extract`：獨立的 `Agent(chat_model(), output_type=list[str])`，輸入只有觸發訊息文字、它回覆的 bot 訊息文字（沒有則空）與該成員現有的記憶（避免重複）；指示只抽取發話者陳述關於自己的事實，每條 200 字內。抽出的寫入 `ai_memory`（`source_guild_id` 為當下伺服器）；每位成員最多 100 條，超過時刪最舊的。回傳這次是否寫入。token 用量經 `quota.record(..., count_call=False)` 計入，不增加呼叫次數。
+    - `context_for(speaker_id, guild_id, proactive)`：`proactive=False` 時回傳發話者全部記憶，分成「本伺服器」與「其他伺服器（只有本人問起時才使用，不要主動提起）」兩段；`proactive=True` 時只回傳本伺服器的。
+    - `memories_in_guild(user_id, guild_id) -> list[str]`：給其他人問起時用。
+  - `starDiscord/ai_chat/tools/member_memory.py`：`TOOLS = [lookup_member_memory]`，參數 `user_id: str`；只回傳該成員 `source_guild_id == ctx.deps.guild.id` 的記憶，沒有就回「沒有這位成員在本伺服器的資料」。
+  - 觸發來源只有 `pipeline.py` 呼叫 `extract` 的那一處，主動插話（A-16）不呼叫 `extract`；回覆 bot 的訊息本身就是觸發訊息，所以「回覆 bot 的訊息」也會被抽取。
+
+**依賴**：A-04（`take_notices` 的 `memory_hint`）
+
+**風險 / 實作注意**：抽取與主回覆並行，回覆要等兩者都結束，所以回覆延遲取兩者中較慢的那個；抽取 agent 的 prompt 要放在測試裡，用 `FunctionModel` 斷言它收到的輸入不含頻道其他訊息。
+
+**進度**：未完成
+
+### A-09 bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆
+
+**使用者價值**：bot 擁有者能追查 bot 在哪裡說了什麼，發現不當回覆時直接從後台刪掉 Discord 上的訊息。
+
+**範圍**
+- 包含：對話紀錄列表、篩選、刪除 bot 回覆。
+- 不包含：可疑事件（A-10）。
+
+**驗收條件**
+- [ ] 「對話紀錄」頁依時間新到舊列出 30 天內的紀錄：時間、伺服器、頻道、觸發者、觸發內容、bot 回覆、結果；可依伺服器 ID、使用者 ID 篩選，分頁。
+- [ ] 超過 30 天的紀錄查不到。
+- [ ] 按下刪除某則 bot 回覆：Discord 上的訊息消失，該筆標示「已刪除」；訊息早已被刪也視為成功。
+- [ ] bot 沒有權限刪除或 Discord 錯誤：顯示失敗原因，紀錄不變。
+- [ ] 非 bot owner 得到 403 `not_bot_owner`。
+
+**實作設計**
+- 後端：
+  - `starlib/ai_chat/log.py` 新增 `list_page(session, guild_id=None, user_id=None, offset=0)`（多讀一筆判斷下一頁，只取 `_cutoff()` 之後）、`get(log_id)`、`mark_reply_deleted(log_id)`。
+  - `starServer/dashboard/ops_ai_logs.py`（prefix `/dashboard/ops/ai`）：`GET /logs?guild_id=&user_id=&offset=`、`DELETE /logs/{id}/reply`：經 `bot.submit` 取頻道、`get_partial_message(reply_message_id).delete()`；`NotFound` 算成功，`Forbidden` 回 403 `bot_forbidden`，其他 `HTTPException` 回 502 `delete_failed`；成功後 `mark_reply_deleted`。紀錄不存在或已過期回 404。
+- 前端：`app/dashboard/ops/ai/logs/page.tsx`、`components/dashboard/ops/ops-ai-logs.tsx`、`lib/dashboard-ops-ai-logs.ts`＋`.test.ts`；刪除前用確認對話框。
+
+**依賴**：A-03（AI 分頁）、A-04（紀錄表）
+
+**風險 / 實作注意**：`ops.py` 的 docstring 說明 ops 端點不能用 `no_permission`／`discord_required`，錯誤碼要避開這兩個。
+
+**進度**：未完成
+
+### A-10 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看
+
+**使用者價值**：bot 擁有者能第一時間知道有人在誘導 bot 講不當內容，看到當下的完整對話，再決定封鎖或關閉伺服器。
+
+**範圍**
+- 包含：可疑事件表、回報頻道通知、ops console 的「可疑事件」頁、30 天清除。
+- 不包含：prompt injection 偵測、成員檢舉（規格非目標）。
+
+**驗收條件**
+- [ ] 對話被 Gemini safety 擋下：ops console 的可疑事件出現一筆，含時間、伺服器、頻道、成員、當下送給模型的對話內容與擋下原因；`ERROR_REPORT` 回報頻道同時收到一則通知，附事件摘要與訊息連結。
+- [ ] 主動插話被擋下時同樣記錄與通知，但頻道裡不出現任何 reaction 或訊息（由 A-16 完成後驗證）。
+- [ ] 超過 30 天的可疑事件在 ops console 查不到，每日排程會刪除。
+- [ ] 回報頻道不存在時只記 log，事件照樣寫入。
+
+**實作設計**
+- 資料：`ai_safety_event`：`id` PK、`at`、`guild_id`、`channel_id`、`user_id` nullable、`kind`、`trigger_message_id`、`context` text、`detail` text。索引 `ix_ai_safety_event_at`。
+- 後端：
+  - `starlib/ai_chat/safety_events.py`：`record(event)`、`list_page`、`get`、`purge_expired`（照 `twitch_enforcement.py`）。
+  - `starDiscord/ai_chat/safety.py`：實作 `report_blocked`：`asyncio.to_thread(record)` 後用 `bot._report_channel(error_report_id, "AI 可疑事件")`（`error_report_id` 即 `starlib.instance.error_report`，`bot.py` 的 import 別名）送 embed。
+  - `task.py`：`purge_ai_safety_event` job，每天 04:25。
+  - `starServer/dashboard/ops_ai_events.py`：`GET /events?offset=`、`GET /events/{id}`。
+- 前端：`app/dashboard/ops/ai/events/page.tsx`、`components/dashboard/ops/ops-ai-events.tsx`（列表＋展開完整對話）、`lib/dashboard-ops-ai-events.ts`＋`.test.ts`。
+
+**依賴**：A-03（AI 分頁）
+
+**風險 / 實作注意**：safety 的辨識依 A-02 的 `classify_failure`；A-02 實測結果若顯示 safety 有多種表現形式，這裡的 `detail` 都要能記下。
+
+**進度**：未完成
+
+### A-11 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知
+
+**使用者價值**：管理員說「把地震通知發到 #公告並 tag @防災」，確認一下就設好，結果與後台、指令看到的一致。
+
+**範圍**
+- 包含：把 `channel_notifies.py` 的寫入流程抽成共用服務、後台改呼叫它、頻道通知的提案 tool。
+- 不包含：社群推播（A-12）。
+
+**驗收條件**
+- [ ] 有 Manage Channels 的成員要求新增某種頻道通知：提案列出「頻道通知：<種類>：（無）→ #頻道 / @身分組 / 自訂文字」；確認後設定生效，後台與 `/channel list` 看到相同結果。
+- [ ] 修改既有通知的頻道或身分組、刪除通知：提案列出舊值 → 新值；刪除標示 🗑；確認後生效。
+- [ ] 沒有伺服器層級 Manage Channels：bot 不貼提案並說明需要的權限。
+- [ ] 提案指定的頻道 bot 無法發言、身分組無法 tag，或在確認前被刪除：該項不套用，原因文字與後台一致；同一提案的其他項照常套用。
+- [ ] 確認前有人從後台改了同一種通知：該項標示「設定已被變更」並顯示目前的值。
+- [ ] 後台的頻道通知新增、修改、刪除與衝突行為不變（既有測試通過）。
+
+**實作設計**
+- 後端：
+  - `starDiscord/setting_changes/notify_channels.py`：`async save(guild, spec, values, original | None) -> None`、`async remove(guild, spec, original) -> None`、`current(guild_id, spec) -> dict | None`。內容是 `channel_notifies.py` 的 `_write`／`_delete`／`_current`：驗證用 `starlib.notify_fields.fields_problem`（失敗丟 `SettingError("invalid_field", field, reason)`），DB 用 `asyncio.to_thread`＋`release_session`，新增遇到 `DataExistError` 丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。必須在 bot loop 呼叫。
+  - `starServer/dashboard/channel_notifies.py`：handler 只剩解析 body、`await asyncio.wrap_future(bot.submit(save(...)))`（經 `access.on_guild_async` 取得 guild）、把 A-01 的錯誤轉成既有的 `DashboardError`。
+  - `starDiscord/ai_chat/tools/notify_channels.py`：`propose_channel_notify(notify_type: <種類鍵 Literal>, channel_id: str | None, role_id: str | None, message: str | None, delete: bool)`。tool 說明列出 `CHANNEL_SPECS` 的中文名稱與鍵。提案當下就跑一次 `fields_problem`，不通過把原因回給模型、不加入；讀目前值當 original，建立 `NotifyChannelChange`（`permission="manage_channels"`），`apply` 呼叫 `save`／`remove`。
+
+**依賴**：A-07（提案框架）
+
+**風險 / 實作注意**：後台改走 `bot.submit` 後，DB 寫入從 `run_db` 的 executor 移到 `asyncio.to_thread`，共用同一個連線池。
+
+**進度**：未完成
+
+### A-12 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播
+
+**使用者價值**：管理員說「把 Twitch 帳號 xxx 的開台通知發到 #公告並 tag @直播」就能設好推播，不必先查帳號 ID。
+
+**範圍**
+- 包含：把 `community_notifies.py` 的建立、修改、刪除流程抽成共用服務、後台改呼叫它、社群推播的提案 tool。
+- 不包含：後台的 resolve 端點與它的 600 秒快取（保留在後台）。
+
+**驗收條件**
+- [ ] 「把 Twitch 帳號 xxx 的開台通知發到 #公告並 tag @直播」：bot 貼出提案，帳號以「顯示名稱（帳號）」呈現；本人確認後設定生效，後台與 `/twitch` 指令看到相同結果。
+- [ ] 提到不存在的帳號：bot 回覆找不到該帳號、請發話者確認，不貼提案；平台暫時查不到時回覆稍後再試。
+- [ ] 新增時勾選的種類只要有一種已存在：整項不套用，標示哪些種類已存在。
+- [ ] 「把 Twitch 帳號 xxx 的推播刪掉」：提案標示 🗑 刪除，確認後該推播消失。
+- [ ] 確認前頻道被刪除或 bot 無法發言：該項標示原因，其他項照常套用。
+- [ ] 新增 YouTube 推播時即時推播訂閱失敗：設定照樣成功，結果附註「YouTube 即時推播訂閱失敗」。
+- [ ] 後台的社群推播行為不變（既有測試通過）。
+
+**實作設計**
+- 後端：
+  - `starDiscord/setting_changes/community.py`：`async create(guild, account: AccountInfo, specs, values) -> PushResult | None`、`async update(guild, spec, account_id, values, original)`、`async remove(guild, spec, account_id, original)`、`current(...)`。從 `community_notifies.py` 的 `create`、`put_community_notify`、`delete_community_notify` 搬出：訊息只在每個種類都有訊息欄位時寫入、`NotifyCommunityExistsError` 轉 `SettingExists(current={種類鍵: 目前值}, existing=[已存在的種類鍵])`（與後台 409 的內容相同）；`create` 與 `update` 在種類是 YouTube 時寫入成功後都跑 `ensure_youtube_push` 並回傳 `PushResult`（`update` 的簽名也回傳 `PushResult | None`），後台 PUT 的回應維持不變。
+  - `community_notifies.py`：handler 改呼叫上述服務並轉錯誤；`resolve` 端點與 `_resolved` 快取不動。
+  - `starDiscord/ai_chat/tools/community.py`：`propose_community_notify(platform, account: str, types: list[<種類鍵>], action: Literal["add", "update", "delete"], channel_id: str | None, role_id: str | None, message: str | None)`。tool 內 `await asyncio.to_thread(notify_settings.resolve_account, platform, account)`；`LookupFailure` 的 `not_found`／`unsupported_format` 回「找不到該帳號」，`platform_unavailable` 回「目前無法向平台查詢」，都不加入提案。新增是一個項目（含多個種類），提案當下先用 `get_notify_community_fresh` 查勾選的種類，有任何一種已存在就把已存在的種類回給模型、不加入提案；修改、刪除是每個（種類, 帳號）一個項目，提案當下讀目前值當 original，不存在就回給模型。
+
+**依賴**：A-07（提案框架）
+
+**風險 / 實作注意**：`resolve_account` 可能阻塞數十秒，只能在 thread 跑；這段期間 typing 指示會持續。
+
+**進度**：未完成
+
+### A-13 有 Manage Channels 的成員能用對話設定、移除動態語音大廳
+
+**使用者價值**：管理員說「把 #建立語音 設成動態語音大廳，房名用 {member} 的房間」就能設好。
+
+**範圍**
+- 包含：把 `dynamic_voice.py` 的 PUT／DELETE 流程抽成共用服務、後台改呼叫它、大廳的提案 tool。
+- 不包含：房間管理（`dynamic_voice_rooms.py`）。
+
+**驗收條件**
+- [ ] 設定或修改大廳頻道與房名樣板：提案列出舊值 → 新值；確認後生效，後台與 `/channel voice` 看到相同結果。
+- [ ] 移除大廳：提案標示 🗑，確認後移除。
+- [ ] 指定的不是語音頻道、是現有的動態房間，或樣板超過 100 字元：bot 說明原因，不加入提案；確認前才變成這樣的，該項標示原因。
+- [ ] bot 在該頻道缺少權限：提案在該項下附上缺權限的影響（例如「無法建立房間」），不擋套用。
+- [ ] 確認前有人從後台改過：標示「設定已被變更」並顯示目前的值。
+- [ ] 後台的動態語音行為不變（既有測試通過）。
+
+**實作設計**
+- 後端：
+  - `starDiscord/setting_changes/dynamic_voice.py`：`async save(guild, values, original | None)`、`async remove(guild, original)`、`current(guild_id)`；從 `dynamic_voice.py` 的 `put_dynamic_voice`、`delete_dynamic_voice`、`_check_lobby_choice`、`current_values` 搬出。錯誤一律 `code="invalid_request"`（後台現在的回應碼）：樣板過長 `("template", "超過 100 個字元的上限")`；頻道不存在 `("channel_id", "頻道不存在")`；不是語音頻道 `("channel_id", "不是語音頻道")`；是現有的動態房間 `("channel_id", "這是目前存在的動態語音房間，不能當大廳")`。
+  - `starServer/dashboard/dynamic_voice.py`：handler 改呼叫服務並轉錯誤。
+  - `starDiscord/ai_chat/tools/dynamic_voice.py`：`propose_dynamic_voice(channel_id: str | None, template: str | None, delete: bool)`；`notes` 由 `lobby_permission_issues` 的 `consequence` 組成。
+
+**依賴**：A-07（提案框架）
+
+**進度**：未完成
+
+### A-14 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言
+
+**使用者價值**：管理員說「警告 5 次就禁言 1 小時」就能設好自動禁言。
+
+**範圍**
+- 包含：把 `settings.py` 的 PUT 流程抽成共用服務、後台改呼叫它、基本設定的提案 tool。
+- 不包含：其他基本設定欄位。
+
+**驗收條件**
+- [ ] 修改語音時數統計開關、自動禁言開關、次數、秒數：每個欄位是提案的一項，列出舊值 → 新值；確認後生效，後台與 `/server setting` 看到相同結果。
+- [ ] 次數不在 1～20、秒數不是整分鐘或不在 1 分鐘～7 天：bot 說明範圍，不加入提案。
+- [ ] 沒有伺服器層級 Manage Server：bot 不貼提案並說明需要的權限。
+- [ ] 確認前有人從後台改了同一欄位：該項標示「設定已被變更」並顯示目前的值；其他欄位照常套用。
+- [ ] bot 沒有 Moderate Members 權限時，開啟自動禁言的項目附上提醒。
+- [ ] 後台的基本設定行為不變（既有測試通過）。
+
+**實作設計**
+- 後端：
+  - `starDiscord/setting_changes/server_settings.py`：`async save(guild, values, original)`、`current(guild_id)`；從 `settings.py` 的 `put_settings`、`_current_values`、`_COLUMNS` 搬出，含「沒有設定列時 original 要等於預設值」與寫入後 `refresh_voice_time_counter_cache()`。驗證用 `starlib/auto_timeout.py` 的 `valid_times`、`valid_seconds`，錯誤一律 `code="invalid_request"`（後台現在的回應碼）：`("auto_timeout_times", "次數要在 1～20 之間")`、`("auto_timeout_seconds", "秒數要是整分鐘，介於 1 分鐘到 7 天")`；`values` 為空或欄位不在 `original` 裡為 `(None, "沒有要修改的欄位")`。
+  - `starServer/dashboard/settings.py`：handler 改呼叫服務並轉錯誤。
+  - `starDiscord/ai_chat/tools/server_settings.py`：`propose_server_settings(voice_time_counter: bool | None, auto_timeout_enabled: bool | None, auto_timeout_times: int | None, auto_timeout_seconds: int | None)`；每個非 None 的欄位建立一個 `ServerSettingChange`（`permission="manage_guild"`），各自以單一欄位的 original 條件式寫入；`notes` 用 `moderate_members_issue`。
+
+**依賴**：A-07（提案框架）
+
+**進度**：未完成
+
+### A-15 成員能用 `/memory` 查看、刪除、關閉自己的記憶
+
+**使用者價值**：成員知道 bot 記得自己什麼，也能隨時刪掉或要 bot 不要再記。
+
+**範圍**
+- 包含：`/memory` 指令、關閉記憶的資料與行為。
+- 不包含：ops console 的記憶頁（A-17）。
+
+**驗收條件**
+- [ ] `/memory view` 列出 bot 記得的所有內容與來源伺服器；說明文字寫明「對話紀錄保留 30 天，供管理用途」。
+- [ ] `/memory delete` 選一條刪除；`/memory clear` 確認後刪除全部。
+- [ ] `/memory off` 後 bot 不再記新內容、不再使用既有記憶（其他人問起也不回答），但仍可以聊天；既有記憶保留、可刪除；`/memory on` 恢復。
+- [ ] 在 DM、未開放 AI 的伺服器都能使用；被 bot 擁有者封鎖的成員也能使用。
+- [ ] 回應一律 ephemeral；指令名稱英文、中文用戶端顯示中文。
+
+**實作設計**
+- 資料：`ai_memory_pref`：`user_id` PK、`disabled` bool、`updated_at`。
+- 後端：
+  - `starlib/ai_chat/memory.py`：新增 `list_for(user_id)`、`delete(user_id, memory_id) -> bool`、`delete_all(user_id) -> int`、`set_disabled(user_id, disabled)`、`is_disabled(user_id)`；`extract`、`context_for`、`memories_in_guild` 在成員已關閉時分別不寫入、回 None、回空串列。
+  - `starDiscord/cmds/memory.py`：cog `Memory`，`SlashCommandGroup("memory", …, contexts={guild, bot_dm, private_channel})`，子指令 `view`、`delete`（`memory` 參數用 autocomplete 列出自己的記憶內容，值是 ID）、`clear`（`ConfirmView`）、`off`、`on`；不檢查 `access` 與封鎖。`view` 超過一則 embed 長度時分成多個 embed。
+  - `database/command_name.json`：`memory` 與各子指令的中文名稱。
+
+**依賴**：A-08（記憶表與 `memory.py`）
+
+**進度**：未完成
+
+### A-16 管理員能指定插話頻道，bot 在那裡有理由時主動插話
+
+**使用者價值**：bot 像頻道的一員，有人聊到它幫得上的事、問怎麼設定 bot 或聊到它記得的事時會自己加入；管理員決定在哪些頻道發生。
+
+**範圍**
+- 包含：插話頻道資料、`/ai channels view|add|remove`、用對話修改插話頻道、主動插話的判斷與回覆、冷卻。
+- 不包含：冷卻時間的設定介面（A-06 已有）。
+
+**驗收條件**
+- [ ] `/ai channels add` 加入頻道、`remove` 移除、`view` 查看；每個伺服器最多 5 個，加入第 6 個被拒絕；已設為天氣預報或 Apex 輪替定時通知的頻道加入時被拒絕；需要伺服器層級 Manage Channels。
+- [ ] 有 Manage Channels 的成員也能用對話新增、移除插話頻道，走提案流程，限制同上。
+- [ ] 在插話頻道有人問「這個 bot 怎麼設定開台通知」而沒有 @bot：bot 在約 1 分鐘加上模型回應時間內主動回覆該訊息；冷卻時間內再問一次，bot 不主動回應。
+- [ ] 在沒有指定的頻道進行同樣的對話：bot 不主動回應。
+- [ ] 被 bot 擁有者關閉的頻道、未開放 AI 的伺服器、已達每日上限的伺服器：不主動插話，沒有任何 reaction。
+- [ ] 主動插話時 API 錯誤或被 safety 擋下：頻道裡不出現任何 reaction 或訊息。
+- [ ] 主動插話不提起成員在其他伺服器聊過的事。
+- [ ] 主動插話會寫一筆對話紀錄（`kind=proactive`，觸發訊息是被回覆的那則）；插話頻道裡沒對 bot 說的話不會被記進成員記憶。
+
+**實作設計**
+- 資料：`ai_proactive_channel`：`channel_id` PK、`guild_id`、`added_at`。索引 `ix_ai_proactive_channel_guild_id`。
+- 後端：
+  - `starlib/ai_chat/proactive_channels.py`（A-02 建立的接縫）：實作 `load()`、`is_proactive_channel`，新增 `list_for(guild_id)`、`insert(guild_id, channel_id) -> bool`（已存在回 False）、`delete(guild_id, channel_id) -> bool`（不存在回 False），寫 DB 後整個替換記憶體集合。只管資料，不丟 `setting_changes` 的錯誤。
+  - `starDiscord/setting_changes/proactive_channels.py`：`MAX_PER_GUILD = 5`；`async add(guild, channel_id)`：頻道不存在或不是文字頻道丟 `SettingError("invalid_field", "channel_id", "頻道不存在"／"不支援的頻道類型")`，`scheduled.is_scheduled_channel` 為真丟 `SettingError("invalid_field", "channel_id", "定時通知頻道不能設為插話頻道")`，已有 5 個丟 `SettingError("invalid_field", None, "每個伺服器最多 5 個插話頻道")`，`insert` 回 False 丟 `SettingExists()`；`async remove(guild, channel_id)`：`delete` 回 False 丟 `SettingConflict(None)`。指令與提案的確認都經這兩個函式，所以確認前頻道被刪除也會擋下。
+  - `starDiscord/ai_chat/proactive.py`：
+    - `observe(bot, message)`：由 `pipeline.handle_message` 在訊息「不是觸發」時呼叫；作者不是 bot、不是被封鎖的成員（`access.user_blocked`），所在頻道（thread 用父頻道）是插話頻道、伺服器開放、頻道未關閉、不是定時通知頻道時，記入該伺服器目前的視窗（頻道 → 新訊息數與最後一則訊息）。
+    - 每個伺服器一個 60 秒視窗：第一則訊息開啟視窗並排一個 `asyncio` 計時；視窗結束時，從不在冷卻中的頻道挑新訊息最多的一個（同數挑最後一則較新的），`quota.check_guild` 為 limited 就放棄；否則判斷一次。判斷結束才能開下一個視窗，所以每個伺服器每分鐘最多一次。
+    - 判斷：`Agent(chat_model(), output_type=ProactiveDecision)`（`reply: bool`、`target_message_id: str | None`、`text: str | None`），輸入是 `persona.system_prompt`、該頻道最近 20 則訊息、視窗內發言者的 `memory.context_for(..., proactive=True)`。`reply` 為真時先驗證目標：必須在那 20 則訊息內、作者不是 bot、沒被封鎖、不是 @bot 或回覆 bot 的訊息，不通過就靜默放棄；通過後以 `send_reply` 回覆目標訊息，該頻道進入冷卻（`quota.get_config().proactive_cooldown_seconds`），`record_exchange(kind="proactive")`；token 以 `quota.record(guild_id, None, tokens, count_call=True)` 計入。任何失敗靜默略過，safety 呼叫 `report_blocked(kind="proactive")`。
+    - 冷卻與視窗都在記憶體，bot 重啟後歸零。
+  - `starDiscord/cmds/ai_chat.py`：`/ai` 底下新增子群組 `channels` 的 `view`、`add`（`channel` 參數限文字頻道）、`remove`；與 A-05 相同，在指令本體內先檢查 `guild_enabled`，再檢查 `ctx.author.guild_permissions.manage_channels`；`add`／`remove` 呼叫 `setting_changes.proactive_channels`，`SettingError` 的 `reason` 以 ephemeral 回覆。
+  - `starDiscord/ai_chat/tools/proactive_channels.py`：`propose_proactive_channel(channel_id: str, action: Literal["add", "remove"])`，`permission="manage_channels"`，提案當下檢查頻道、上限與定時通知頻道，`apply` 呼叫 `setting_changes.proactive_channels` 的 `add`／`remove`。
+  - `database/command_name.json`：`ai_channels` 與各子指令的中文名稱。
+
+**依賴**：A-06（`check_guild`、冷卻設定）、A-07（提案框架、`/ai` 群組由 A-05 建立）、A-08（`context_for(proactive=True)`）。另用到 A-01 的錯誤型別與 A-02 的 `scheduled`、`proactive_channels` 接縫，已由上述依賴間接涵蓋。
+
+**風險 / 實作注意**：視窗計時用 `bot.loop.call_later` 或 `asyncio.create_task(sleep)` 皆可，但同一伺服器只能有一個；伺服器被關閉時要丟棄待處理的視窗。
+
+**進度**：未完成
+
+### A-17 bot 擁有者能在 ops console 查看、刪除任一成員的記憶
+
+**使用者價值**：bot 擁有者處理成員請求或發現不當記憶時，能直接查到並刪除。
+
+**範圍**
+- 包含：以使用者 ID 查詢記憶、刪除單條或全部。
+- 不包含：修改記憶內容。
+
+**驗收條件**
+- [ ] 「成員記憶」頁輸入使用者 ID：列出該成員的所有記憶、來源伺服器、建立時間，以及是否已關閉記憶。
+- [ ] 刪除單條或全部後，該成員用 `/memory view` 已查不到。
+- [ ] 非 bot owner 得到 403 `not_bot_owner`；ID 格式錯誤得到 400。
+
+**實作設計**
+- 後端：`starServer/dashboard/ops_ai_memory.py`：`GET /memories?user_id=`、`DELETE /memories/{user_id}/{memory_id}`、`DELETE /memories/{user_id}`，呼叫 A-15 的 `list_for`、`delete`、`delete_all`、`is_disabled`；來源伺服器名稱經 `bot.submit` 讀快取。
+- 前端：`app/dashboard/ops/ai/memories/page.tsx`、`components/dashboard/ops/ops-ai-memories.tsx`、`lib/dashboard-ops-ai-memories.ts`＋`.test.ts`。
+
+**依賴**：A-03（AI 分頁）、A-15（刪除與查詢函式）
+
+**進度**：未完成
+
+## 開工前待決
+
+### 預設清單
+
+沒意見就照這樣，只回要改的。
+
+- A-02：模型用 `gemini-3.6-flash`，與 LINE 防詐同一款。
+- A-02：Discord AI 用新的一組 key（`APIType.Google` seq 6），與 LINE 的 seq 5 分開，用量與額度互不影響。
+- A-02：Gemini safety 門檻用 `BLOCK_MEDIUM_AND_ABOVE`（比 LINE 的 `BLOCK_ONLY_HIGH` 嚴格），❌ 會比較常出現，但公開場合失言的機會較低。
+- A-02：星羽的共用角色設定寫在 repo 的 `starlib/ai_chat/persona.md`，修改要重新部署，ops console 不提供編輯。
+- A-02：bot 的 AI 回覆不會 ping 任何人或身分組（含 @everyone），即使模型輸出了 mention。
+- A-02：回覆超過 2000 字時截斷並以「…」結尾，不分成多則。
+- A-02：回覆鏈最多往上讀 50 則。
+- A-02：bot 在該頻道沒有發言權限時，靜默不回應。
+- A-02：開放 AI 的伺服器裡，每次 @bot 仍照舊送到提及回報頻道，回報量會隨對話增加。
+- A-04：⏳、❌ 的觸發也寫進對話紀錄，結果欄標示原因。
+- A-04：告知與記憶提示以 Discord 小字（`-# `）附在回覆最後一行。
+- A-05：`/ai persona set` 以指令參數輸入，只能單行。
+- A-06：每伺服器每日上限預設 200,000 tokens，每人每分鐘 6 次，主動插話冷卻 600 秒。
+- A-06：用量統計（每日每伺服器每成員的次數與 token）永久保留，不跟對話紀錄一起 30 天刪除。
+- A-07：AI 的回覆文字與提案放在同一則訊息。
+- A-07：提案當下就先驗證頻道、身分組與數值範圍，不通過時 bot 直接說明原因、不貼提案；確認時再驗一次。
+- A-07：bot 重啟前貼出的提案，重啟後按鈕會顯示 Discord 的「交互失敗」，不會恢復。
+- A-07：成功指標（每週使用人數、用對話完成的設定次數）從 `ai_usage_daily` 與 `ai_proposal` 用 SQL 查詢，ops console 不另做頁面。
+- A-08：每位成員最多 100 條記憶，超過時刪最舊的；每條 200 字以內。
+- A-09：從 ops console 刪除 bot 回覆後，對話紀錄保留並標示「已刪除」。
+- A-10：可疑事件通知送到 `ERROR_REPORT`（與 bot 錯誤回報同一個頻道）。
+- A-12：新增或修改 YouTube 推播時即時推播訂閱失敗，設定照樣算成功並附註。
+- A-12：查帳號時平台暫時無法連線（API 錯誤），bot 回覆「目前無法向平台查詢，請稍後再試」，不貼提案。
+- A-02、A-03、A-16：訊息在討論串（thread）裡時，以父頻道判斷頻道開關、定時通知與插話頻道；ops console 關閉一個頻道，它底下的討論串一起關閉。
+- A-14：基本設定沒有「刪除」，關掉功能用修改；每個欄位是提案的一項。
+- A-15：`/memory` 子指令為 `view`、`delete`（自動完成選單選一條）、`clear`（確認後全刪）、`off`、`on`。
+- A-16：主動插話約延遲 1 分鐘加上模型回應時間；@bot 的訊息、被封鎖成員的訊息不算進插話視窗。
+- A-16：插話頻道之後被設成定時通知頻道時，不自動移除，但 bot 不會在那裡插話。
