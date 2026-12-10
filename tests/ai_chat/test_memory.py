@@ -1,6 +1,6 @@
 """A-08：成員記憶——`starlib.ai_chat.memory` 的抽取、上限、記憶 context，`tools/member_memory.py` 的
 `lookup_member_memory`，以及管線上的背景抽取（回覆不等抽取）、記憶提示補在回覆上、抽取失敗與逾時、
-抽取輸入不含頻道其他訊息、跨伺服器記憶進 prompt。
+抽取輸入不含頻道其他訊息、跨伺服器記憶經 tool 取回。
 
 記憶走真的測試資料庫（conftest 的 `real_memory` 收集用到的成員 ID，結束時刪掉）；抽取 agent 以
 `memory.extract_agent.override(model=FunctionModel(...))` 注入，不綁定模型名稱（實作用 `MEMORY_MODEL_NAME`，與主回覆分開）。
@@ -8,7 +8,7 @@
 逾時接縫：`pipeline.EXTRACT_TIMEOUT_SECONDS`（秒，測試 monkeypatch 成很小的值）。
 
 不能自動測（模型行為，要用真模型手動驗）：
-- 本人在別的伺服器問起時「答得出來」、沒問起時「不提起」：這裡只驗證記憶依來源分段放進 prompt，且其他伺服器段落標示只在本人問起時使用。
+- 本人在別的伺服器問起時「答得出來」、沒問起時「不提起」：這裡只驗證其他伺服器的記憶不在 prompt、模型呼叫 tool 時取得到。
 - 別人陳述關於 A 的事不被當成事實抽取：這裡只驗證抽取結果一律記在發話者名下，不會寫到其他成員。
 """
 
@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import text
 
@@ -131,11 +131,11 @@ def memories(user_id: int) -> list[tuple[str, int]]:
     return [(r.content, r.source_guild_id) for r in rows]
 
 
-def context_for(speaker_id: int, guild_id: int, *, proactive: bool) -> str | None:
+def context_for(speaker_id: int, guild_id: int) -> str | None:
     from starlib.ai_chat import memory
 
     try:
-        return memory.context_for(speaker_id, guild_id, proactive=proactive)
+        return memory.context_for(speaker_id, guild_id)
     finally:
         real_sqldb.release_session()
 
@@ -259,34 +259,30 @@ class TestExtract:
 
 class TestContextFor:
     def test_none_without_memories(self, user):
-        assert context_for(user, next_guild_id(), proactive=False) is None
+        assert context_for(user, next_guild_id()) is None
 
-    def test_reply_includes_this_and_other_guilds_in_separate_sections(self, user):
+    def test_only_this_guild_memories_are_included(self, user):
         x, y = next_guild_id(), next_guild_id()
         add_memory(user, x, "我最喜歡玩 LOL")
         add_memory(user, y, "我住在台中")
 
-        rendered = context_for(user, y, proactive=False)
+        rendered = context_for(user, y)
 
         assert rendered is not None
-        assert OTHER_GUILDS_HEADER in rendered
-        header_at = rendered.index(OTHER_GUILDS_HEADER)
-        assert rendered.index("我住在台中") < header_at, "本伺服器的記憶在前段"
-        assert rendered.index("我最喜歡玩 LOL") > header_at, "其他伺服器的記憶在標示只有本人問起時才使用的段落"
+        assert "我住在台中" in rendered
+        assert "我最喜歡玩 LOL" not in rendered
 
-    def test_reply_with_only_other_guild_memories(self, user):
+    def test_none_with_only_other_guild_memories(self, user):
         add_memory(user, next_guild_id(), "我最喜歡玩 LOL")
 
-        rendered = context_for(user, next_guild_id(), proactive=False)
-
-        assert rendered is not None and OTHER_GUILDS_HEADER in rendered and "我最喜歡玩 LOL" in rendered
+        assert context_for(user, next_guild_id()) is None
 
     def test_proactive_only_this_guild(self, user):
         x, y = next_guild_id(), next_guild_id()
         add_memory(user, x, "我最喜歡玩 LOL")
         add_memory(user, y, "我住在台中")
 
-        rendered = context_for(user, y, proactive=True)
+        rendered = context_for(user, y)
 
         assert rendered is not None and "我住在台中" in rendered
         assert "我最喜歡玩 LOL" not in rendered
@@ -295,7 +291,7 @@ class TestContextFor:
     def test_proactive_without_this_guild_memories_is_none(self, user):
         add_memory(user, next_guild_id(), "我最喜歡玩 LOL")
 
-        assert context_for(user, next_guild_id(), proactive=True) is None
+        assert context_for(user, next_guild_id()) is None
 
     def test_other_members_memories_not_included(self, real_memory):
         a, b = next_id(), next_id()
@@ -303,7 +299,7 @@ class TestContextFor:
         guild = next_guild_id()
         add_memory(b, guild, "B 的祕密")
 
-        assert context_for(a, guild, proactive=False) is None
+        assert context_for(a, guild) is None
 
 
 class TestMemoriesInGuild:
@@ -529,13 +525,23 @@ class TestPipeline:
         assert "其他人的祕密" not in seen
         assert "其他人的祕密" in model.seen_text(), "主回覆仍看得到頻道訊息（對照組）"
 
-    def test_other_guild_memory_reaches_reply_prompt_in_ask_only_section(self, bot, model, scene, persona_file):
+    def test_other_guild_memory_reaches_reply_only_through_recall_tool(self, bot, scene, persona_file):
+        """A-08：A 在伺服器 X 說過的事不在 prompt 裡，A 在伺服器 Y 問起時經 tool 取回並進入回覆。"""
         add_memory(scene.member.id, next_guild_id(), "我最喜歡玩 LOL")
         msg, _ = trigger(bot, scene, "我喜歡玩什麼？")
+        instructions: list[str] = []
 
-        with extract_override(ExtractSpy([])):
+        def respond(messages, info: AgentInfo) -> ModelResponse:
+            instructions.append(info.instructions or "")
+            returns = [str(p.content) for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
+            if not returns:
+                return ModelResponse(parts=[ToolCallPart("recall_my_memories", {})])
+            return ModelResponse(parts=[TextPart(returns[0])])
+
+        from starDiscord.ai_chat.agent import reply_agent
+
+        with reply_agent.override(model=FunctionModel(respond)), extract_override(ExtractSpy([])):
             handle(bot, msg)
 
-        seen = model.seen_text()
-        assert OTHER_GUILDS_HEADER in seen
-        assert seen.index("我最喜歡玩 LOL") > seen.index(OTHER_GUILDS_HEADER)
+        assert "我最喜歡玩 LOL" not in instructions[0]
+        assert "我最喜歡玩 LOL" in reply_text(msg)
