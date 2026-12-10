@@ -1,9 +1,16 @@
+from __future__ import annotations
+
 import time
+from typing import TYPE_CHECKING
 
 from starlib.database import APIType, McsmServerAction, McssServerAction, sqldb
 
 from ..base import APICaller
 from .models import McsmInstance, McsmServerSummary, McssServer
+
+if TYPE_CHECKING:
+    # starlib.mcserver 在 import 時就要 starlib.instance 建好的 mcsm_api，執行期反向 import 會循環
+    from starlib.mcserver import EventSetting
 
 
 class McssAPI(APICaller):
@@ -93,6 +100,17 @@ class McsManagerAPI(APICaller):
             "protected_instance/asynchronous",
             data={"time": int(time.time() * 1000)},
             params={"apikey": self.apikey, "uuid": server_id, "daemonId": self.daemon_id, "task_name": "update"},
+        )
+
+    def update_event_task(self, server_id: str, setting: EventSetting, value: bool | int):
+        """改一項實例的自動啟動／重啟設定；MCSM 保留 body 沒帶的欄位。
+
+        不提供接受任意設定的方法：實例設定的其他欄位能改啟動指令、工作目錄與對外連線。
+        """
+        self.put(
+            "protected_instance/instance_update",
+            data={"eventTask": {setting: value}},
+            params={"apikey": self.apikey, "uuid": server_id, "daemonId": self.daemon_id},
         )
 
     def excute_command(self, server_id: str, command: str):

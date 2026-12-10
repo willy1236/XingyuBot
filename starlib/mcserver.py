@@ -23,6 +23,8 @@ from starlib.instance import mcsm_api
 _log = logging.getLogger(__name__)
 
 type Action = Literal["start", "stop", "update"]
+#: 唯一能用對話寫入的實例設定；`McsManagerAPI.update_event_task` 只接受這幾個
+type EventSetting = Literal["autoStart", "autoRestart", "autoRestartMaxTimes"]
 
 #: 撞到 MCSM 每 3 秒一次的限流時，隔這麼久重送一次
 RATE_LIMIT_RETRY_SECONDS = 3.5
@@ -37,6 +39,7 @@ _NAME_LIMIT = 64
 _UNAVAILABLE_STATUS = {502, 503, 504}
 
 _UPDATE_PATH = "protected_instance/asynchronous"
+_SETTING_PATH = "protected_instance/instance_update"
 
 
 class McServerError(Exception):
@@ -78,6 +81,10 @@ class ServerState:
     version: str | None
     #: 設有更新指令
     updatable: bool
+    auto_start: bool
+    auto_restart: bool
+    #: -1 表示不限
+    auto_restart_max_times: int
 
 
 def _text(value: str) -> str:
@@ -87,6 +94,8 @@ def _text(value: str) -> str:
 
 def _state(instance) -> ServerState:
     config = instance.config
+    event = config.eventTask
+    max_times = event.autoRestartMaxTimes
     version = _text(instance.info.version or "")
     return ServerState(
         server_id=instance.server_id,
@@ -97,6 +106,9 @@ def _state(instance) -> ServerState:
         max_players=instance.info.maxPlayers,
         version=version or None,
         updatable=bool(config.updateCommand.strip()),
+        auto_start=event.autoStart,
+        auto_restart=event.autoRestart,
+        auto_restart_max_times=-1 if max_times is None else max_times,
     )
 
 
@@ -224,3 +236,8 @@ def send(server_id: str, action: Action) -> None:
         return
     endpoint = f"protected_instance/{action}"
     _call(endpoint, server_id, lambda: mcsm_api.excute_action(server_id, _ACTIONS[action]))
+
+
+def set_event_setting(server_id: str, setting: EventSetting, value: bool | int) -> None:
+    """寫入一項自動啟動／重啟設定；實例不存在丟 `McServerMissing`。"""
+    _write(_SETTING_PATH, server_id, lambda: mcsm_api.update_event_task(server_id, setting, value))
