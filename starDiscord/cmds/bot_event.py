@@ -13,6 +13,7 @@ from starlib.message_content import from_message, to_json
 from starlib.messaging import get_bus
 from starlib.utils import nowtz
 
+from ..ai_chat.pipeline import handle_message
 from ..extension import Cog_Extension
 from ..ticket_channel import restore_ticket_views
 from ..uiElement.view import PollView, ReactionRoleView, TicketLobbyView, reply_poll_gone
@@ -276,8 +277,15 @@ class event(Cog_Extension):
             await self.bot.dm(message)
             return
 
+        # AI 對話；歸 AI 處理的訊息不出介紹 embed，但貢丸防制照跑
+        try:
+            handled_by_ai = await handle_message(self.bot, message)
+        except Exception:
+            log.exception("AI chat failed", extra={"message_id": message.id})
+            handled_by_ai = True
+
         # 介紹
-        if message.content == self.bot.user.mention:
+        if not handled_by_ai and message.content == self.bot.user.mention:
             await message.reply(embed=self.bot.about_embed())
             return
 
