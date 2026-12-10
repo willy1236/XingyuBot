@@ -250,7 +250,6 @@ graph LR
 - 回應欄位：伺服器 `{id, name, icon_url, enabled, disabled_channels: [{id, name}]}`、頻道 `{id, name, type, enabled}`、封鎖 `{user_id, name, note, blocked_at}`，ID 一律字串；清單包在 `{"guilds": [...]}`、`{"channels": [...]}`、`{"blocks": [...]}`。`PUT /guilds/{id}` 回該伺服器、`PUT .../channels/{id}` 回該頻道、`PUT /blocks/{id}` 回該筆封鎖。
 - 前端共用的 `dashboardFetch`（domalyze_frontend `lib/dashboard-api.ts`）收到 `bot_not_in_guild` 時會 alert 並整頁導回 `/dashboard/guilds`；ops 頁載入清單後 bot 剛好離開該伺服器時切換開關會被帶離 ops console。使用者決定先不改。
 - 封鎖清單拆到 `components/dashboard/ops/ops-ai-blocks.tsx`，在伺服器清單載入成功後才渲染，不是 bot owner 時只顯示一次 `OpsForbidden`。
-- 前端頻道類型的顯示對照寫的是 `stage_voice`，後端回的是 `stage`；未對應的值原樣顯示，所以舞台頻道目前會顯示成 `stage`，待真後端串接時修正。
 
 **進度**：實作完成（2026-12-10）
 - commit：24003e94..e4070de5（後端）；domalyze_frontend 分支 ai-chat-frontend 10098c7..1f9b82f（前端）
