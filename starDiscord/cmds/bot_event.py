@@ -13,7 +13,7 @@ from starlib.message_content import from_message, to_json
 from starlib.messaging import get_bus
 from starlib.utils import nowtz
 
-from ..ai_chat.pipeline import handle_message
+from ..ai_chat.pipeline import Handling, handle_message
 from ..extension import Cog_Extension
 from ..ticket_channel import restore_ticket_views
 from ..uiElement.view import PollView, ReactionRoleView, TicketLobbyView, reply_poll_gone
@@ -278,20 +278,18 @@ class event(Cog_Extension):
         await self._meatball_guard(message, is_owner)
 
         # AI 對話；歸 AI 處理的訊息不出介紹 embed
-        ai_failed = False
         try:
-            handled_by_ai = await handle_message(self.bot, message)
+            handling = await handle_message(self.bot, message)
         except Exception:
             log.exception("AI chat failed", extra={"message_id": message.id})
-            ai_failed = True
-            handled_by_ai = True
+            handling = Handling.SILENT
 
-        # 被提及回報；AI 處理過的不回報，AI 丟例外時成員沒得到回應，照常回報
-        if report_mention and (ai_failed or not handled_by_ai):
+        # 被提及回報；成員已經得到 AI 回應的不回報
+        if report_mention and handling is not Handling.RESPONDED:
             await self.bot.mentioned(message)
 
         # 介紹
-        if not handled_by_ai and message.content == self.bot.user.mention:
+        if handling is Handling.NOT_MINE and message.content == self.bot.user.mention:
             await message.reply(embed=self.bot.about_embed())
             return
 
