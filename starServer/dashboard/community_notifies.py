@@ -18,16 +18,16 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from starDiscord.setting_changes import community
-from starDiscord.setting_changes.errors import SettingConflict, SettingError, SettingExists
+from starDiscord.setting_changes.errors import SettingError
 from starlib import notify_settings
 from starlib.database import PlatformType
 from starlib.notify_fields import NotifySpec, parse_key
 from starlib.notify_settings import AccountInfo, LookupFailure
 
 from .access import on_guild_async, require_guild_access
-from .conflict import Conflict
 from .errors import DashboardError
 from .notify_input import parse_fields, validate_fields
+from .setting_errors import setting_error_to_http
 
 router = APIRouter(prefix="/dashboard")
 
@@ -86,22 +86,12 @@ def _response(push: notify_settings.PushResult | None) -> dict:
     return {"ok": True, **({"push": push} if push is not None else {})}
 
 
-def _setting_error(e: SettingError) -> DashboardError:
-    if isinstance(e, SettingConflict):
-        return Conflict(e.current).to_error()
-    if isinstance(e, SettingExists):
-        return DashboardError(409, "already_exists", existing=list(e.existing), current=e.current)
-    if e.code == "invalid_field":
-        return DashboardError(400, e.code, field=e.field, reason=e.reason)
-    return DashboardError(400, e.code, field=e.field)
-
-
 async def _write[T](guild_id: int, fn: Callable[[discord.Guild], Awaitable[T]]) -> T:
     """在 bot 的事件迴圈上呼叫寫入服務，服務的錯誤轉成回應。"""
     try:
         return await on_guild_async(guild_id, fn)
     except SettingError as e:
-        raise _setting_error(e) from None
+        raise setting_error_to_http(e) from None
 
 
 class ResolveBody(BaseModel):

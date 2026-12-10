@@ -4,15 +4,13 @@
 寫入只丟 `errors` 的三種錯誤，其中帶的 `current` 與 `current()` 回傳值同格式。
 """
 
-import asyncio
-from collections.abc import Callable
-
 import discord
 
 from starlib import sqldb
 from starlib.exceptions import DataExistError
 from starlib.notify_fields import Fields, NotifySpec, field_names, fields_problem
 
+from . import run_db
 from .errors import SettingConflict, SettingError, SettingExists
 
 
@@ -22,16 +20,6 @@ def current(guild_id: int, spec: NotifySpec) -> dict[str, str | None] | None:
     if row is None:
         return None
     return {name: None if (v := getattr(row, name)) is None else str(v) for name in field_names(spec)}
-
-
-async def _off_loop(fn: Callable[[], None]) -> None:
-    def run() -> None:
-        try:
-            fn()
-        finally:
-            sqldb.release_session()
-
-    await asyncio.to_thread(run)
 
 
 async def save(guild: discord.Guild, spec: NotifySpec, values: Fields, original: Fields | None) -> None:
@@ -60,7 +48,7 @@ async def save(guild: discord.Guild, spec: NotifySpec, values: Fields, original:
         elif sqldb.update_notify_channel_if(guild.id, spec.channel_type, original, values) == 0:
             raise SettingConflict(current(guild.id, spec))
 
-    await _off_loop(write)
+    await run_db(write)
 
 
 async def remove(guild: discord.Guild, spec: NotifySpec, original: Fields) -> None:
@@ -74,4 +62,4 @@ async def remove(guild: discord.Guild, spec: NotifySpec, original: Fields) -> No
         if sqldb.delete_notify_channel_if(guild.id, spec.channel_type, original) == 0:
             raise SettingConflict(current(guild.id, spec))
 
-    await _off_loop(delete)
+    await run_db(delete)
