@@ -6,18 +6,19 @@ import asyncio
 import logging
 import re
 from collections.abc import Coroutine
+from functools import partial
 from typing import Any
 
 import discord
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from starDiscord.bot import DiscordBot
-from starlib.ai_chat import access, log, memory, notices, proposals, quota, scheduled
+from starlib.ai_chat import access, log, memory, notices, quota, scheduled
 from starlib.ai_chat.model import chat_model, classify_failure, model_settings
 
 from . import context, off_loop, safety
 from .agent import ChatChannel, ChatDeps, reply_agent
-from .proposal import ProposalView, item_record, proposal_embed
+from .proposal import ProposalView, proposal_embed
 
 _log = logging.getLogger(__name__)
 
@@ -146,7 +147,8 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
     try:
         if items:
             view = ProposalView(user_id=author.id, guild=guild, items=items)
-            reply = await send_reply(message, content, embed=proposal_embed(items), view=view)
+            send = partial(send_reply, message, content, embed=proposal_embed(items), view=view)
+            reply = await view.post(send, channel.id)
         else:
             reply = await send_reply(message, content)
     except discord.HTTPException:
@@ -154,13 +156,6 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         await off_loop(log.record_exchange, exchange("error"))
         await _react(message, "❌")
         return True
-    if items:
-        try:
-            records = [item_record(item) for item in items]
-            await off_loop(proposals.record_pending, guild.id, channel.id, author.id, reply.id, records)
-        except Exception:
-            # 紀錄失敗不影響提案本身；View 更新時找不到列只是沒有寫入
-            _log.exception("ai_proposal insert failed")
     if extraction is not None:
         _spawn(_add_memory_hint(extraction, author.id, reply, content))
 

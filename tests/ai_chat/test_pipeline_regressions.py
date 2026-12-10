@@ -123,6 +123,24 @@ def test_every_model_request_of_a_run_counts_against_the_key(bot, scene, usage):
     assert usage() == 3
 
 
+def test_recall_my_memories_request_counts_against_the_key(bot, scene, usage):
+    _, channel, member = scene
+    seen = []
+
+    def recall_then_text(messages, info):
+        seen.append(messages)
+        if len(seen) == 1:
+            return ModelResponse(parts=[ToolCallPart("recall_my_memories", {})])
+        return say(messages, info)
+
+    msg = mention(bot, channel, member, "我喜歡玩什麼")
+    run(bot, msg, recall_then_text)
+
+    assert seen[1][-1].parts[0].tool_name == "recall_my_memories"
+    msg.reply.assert_awaited_once()
+    assert usage() == 2
+
+
 @pytest.mark.parametrize("fail", [http_error, safety_block], ids=["api_error", "safety"])
 def test_failed_request_counts_against_the_key(bot, scene, usage, monkeypatch, fail):
     from starDiscord.ai_chat import safety
