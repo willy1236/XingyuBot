@@ -875,7 +875,7 @@ graph LR
       - `key="mcserver:<server_id>:<action>"`；這個 key 已在提案中時回「這台伺服器的<動作>已在提案中」，不呼叫 `propose`。同一台最多三個不同動作，依加入順序套用。
       - 建立 `McServerChange`（`slow=True`、`label="Minecraft 伺服器 <名稱>"`、`before` 預期狀態、`after` 目標狀態或「更新」、`after_key` 同一台前一個動作的 key 或 None、`permission="mcserver_operator"`）。
     - `wait_for(server_id, done, deadline, interval)`：async，`asyncio.sleep(interval)` 後 `await run_mcsm(get, ...)`；單次查詢的 MCSM 例外記 log 後繼續；到 `monotonic()` 截止時間仍不符合回 None。常數 `ACTION_DEADLINE_SECONDS = 200`、`UPDATE_DEADLINE_SECONDS = 800`、`POLL_INTERVAL_SECONDS = 10`、`UPDATE_START_SECONDS = 15`、`UPDATE_START_INTERVAL = 1`，截止時間從送出指令起算。
-    - MCSM 上的變更項目共用基底 `_McsmItem(ChangeItem)`：`apply` 固定拿伺服器 lock 並轉換例外，子類別只實作 `_apply`。
+    - MCSM 上的變更項目共用基底 `_McsmItem(ChangeItem)`：`apply` 固定轉換例外，子類別只實作 `_apply`。
     - `McServerChange.apply`，整段包在以 `server_id` 為 key 的 `asyncio.Lock` 裡（只管 bot 自己的提案，面板維持現狀），兩則提案同時確認同一台時，後者等前者做完再重讀；整段的 MCSM 例外都轉 `SettingError`（`code="invalid_request"`，原因是例外的對外訊息），`McServerMissing` 轉 `SettingConflict(None)`：
       - 重讀；`get` 回 None 丟 `SettingConflict(None)`，狀態不是 `before` 丟 `SettingConflict({"status": <中文狀態>})`。更新時 `updatable` 已為 False 丟 `SettingError`「這台伺服器沒有設定更新指令」。
       - `send`；丟例外時（含 `McServerMissing`）先重讀一次，啟動時已是啟動中或運行、停止時已是停止中或離線，就當作已送出（請求逾時被自動重送、第二次被拒的情況），否則照分類丟出。
@@ -916,7 +916,7 @@ graph LR
 
 **進度**：實作完成（2026-12-10）
 - commit：6bf3b78a、a627f24e、edb96538（審查修正）；驗收測試 a6a1666f
-- 未驗：模型行為要用真 Gemini 手動驗（查詢時回答「啟動中」、再問時重新查詢、問 IP 時說明只能查已登記的、非 `mcserver_guilds` 時照實說沒有提供、「更新完再開」時依序呼叫、名稱對不到時反問、權限不足的說明）；MCSM 每 session 請求上限與 30 秒查詢期限的正式機實測；真 MCSManager 的啟停與更新；設定項目與另一則提案的啟停共用 lock 的取捨待使用者決定；完整 CI 待合併回 main 前
+- 未驗：模型行為要用真 Gemini 手動驗（查詢時回答「啟動中」、再問時重新查詢、問 IP 時說明只能查已登記的、非 `mcserver_guilds` 時照實說沒有提供、「更新完再開」時依序呼叫、名稱對不到時反問、權限不足的說明）；MCSM 每 session 請求上限與 30 秒查詢期限的正式機實測；真 MCSManager 的啟停與更新；完整 CI 待合併回 main 前
 ### A-19 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟
 
 **使用者價值**：管理的人說「生存服當掉要自己開回來」，按一下確認就設好，不必進 MCSManager。
@@ -951,7 +951,7 @@ graph LR
     - `ServerState` 加 `auto_start`、`auto_restart`、`auto_restart_max_times`，`query_mcserver_status` 一併回傳；依設定名稱取值一律經 `ServerState.event_setting`。
     - `set_event_setting(server_id, setting, value)`：單次寫入，沿用 A-18 的路徑間隔、限流重送一次與錯誤分類（含實例不存在丟 `McServerMissing`）。
   - `starDiscord/ai_chat/tools/mcserver.py`：`propose_mcserver_settings(server: str, auto_start: bool | None, auto_restart: bool | None, auto_restart_max_times: int | None)`，與 A-14 的 `propose_server_settings` 同形，同樣用 `prepare` 限 `mcserver_guilds`、先查權限再查 MCSM。每個非 None 且與目前值不同的欄位建立一個 `McSettingChange`（`key="mcserver:<server_id>:<setting>"`、`permission="mcserver_operator"`）；任一值超出範圍時整次不加入。改次數上限且自動重啟為關閉時（依序看同次呼叫的值、同一則提案稍早提出的值、目前的值），附 `notes`「自動重啟目前關閉，這個上限不會生效」。tool 說明寫明次數上限是「從上次手動啟動以來最多自動重啟幾次」，-1 為不限。
-    - `McSettingChange` 繼承 A-18 的 `_McsmItem`：`apply` 與 A-18 共用同一把伺服器級 lock，整段的 MCSM 例外照 A-18 轉換（`McServerMissing` 轉 `SettingConflict(None)`）：重讀；`get` 回 None 丟 `SettingConflict(None)`，值與提案時不同丟 `SettingConflict({setting: 目前值})`；寫入後重讀，值沒生效丟 `SettingError`（`code="invalid_request"`，原因「設定沒有生效」）。
+    - `McSettingChange` 繼承 A-18 的 `_McsmItem`：不拿 A-18 的伺服器級 lock，同台的啟停或更新還在等待時也直接套用；寫入的序列化只靠 `starlib.mcserver` 寫入路徑的 lock 與間隔。整段的 MCSM 例外照 A-18 轉換（`McServerMissing` 轉 `SettingConflict(None)`）：重讀；`get` 回 None 丟 `SettingConflict(None)`，值與提案時不同丟 `SettingConflict({setting: 目前值})`；寫入後重讀，值沒生效丟 `SettingError`（`code="invalid_request"`，原因「設定沒有生效」）。
     - `render_current(current)`：None 顯示「伺服器已不存在」，否則以中文顯示該項的值。
   - `MCSERVER_RULES` 補一句：自動啟動、自動重啟用 `propose_mcserver_settings`，其他實例設定不能用對話改。
 - 資料：不新增表。
@@ -967,12 +967,13 @@ graph LR
   - 編碼與換行（`ie`、`oe`、`fileCode`、`crlf`）不開放；改錯會讓輸出亂碼或停止指令失效。
   - 網頁終端機顯示（`terminalOption` 的 `haveColor`、`ptyWindowCol`、`ptyWindowRow`）不開放，聊天裡用不到。
   - 自動重啟次數上限只接受 -1（不限）或 1～100；要關掉自動重啟用開關，不用 0。
+  - 設定項目不跟同台的啟停、更新排隊：衝突由逐欄比對提案時讀到的值判斷，與啟停的狀態檢查無關。共用 A-18 的伺服器級 lock 的話，另一則提案正在等更新時（最多 800 秒），整則設定提案（連同其他項目）都會停在「套用中…」。
 - 端點行為依 MCSManager v10.22.2 原始碼：沒帶的欄位保留原值。實作時先查正式機版本，舊版行為不同就會覆蓋其他欄位，所以保留上面的手動比對。
 - 次數上限只在自動重啟開啟時有作用；計數只在手動啟動時歸零。
 - 實例細節含 `rconPassword` 與各種指令，log 與給模型的文字只用 `ServerState`。
 - 手動比對套用前後的實例設定時：MCSM v10.22.2 的 `Instance.parameters()` 每次更新都會把 `stopTimeout` 正規化（非有限或負數變 0、取整數），`basePort` 為空時分配新 port。這是 MCSM 對任何設定更新的固有行為（網頁也一樣），看到這兩項改變不算 bot 送了多餘的欄位。
 - 實作時的決定：
-  - `McSettingChange` 不是 slow 項目，與其他設定一起先套用；跟同一台的啟停共用伺服器 lock，同一則提案裡設定會先於啟停完成，不會排在等待後面。
+  - `McSettingChange` 不是 slow 項目，與其他設定一起先套用。
   - 提案行的 label 是「Minecraft 伺服器 <名稱>：<設定名稱>」，整行顯示成「Minecraft 伺服器 <名稱>：自動重啟：關閉 → 開啟」。
   - 查詢時次數上限 -1／0 的意思寫在 `query_mcserver_status` 的 tool 說明，由模型轉成「不限」「不自動重啟」。
 
