@@ -45,7 +45,7 @@
 | 8 | A-08 | 實作完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
 | 9 | A-09 | 實作完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
 | 10 | A-10 | 實作完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
-| 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
+| 11 | A-11 | 實作完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
 | 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
 | 13 | A-13 | 未完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
 | 14 | A-14 | 未完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
@@ -560,23 +560,30 @@ graph LR
 
 **驗收條件**
 - [ ] 有 Manage Channels 的成員要求新增某種頻道通知：提案列出「頻道通知：<種類>：（無）→ #頻道 / @身分組 / 自訂文字」；確認後設定生效，後台與 `/channel list` 看到相同結果。
-- [ ] 修改既有通知的頻道或身分組、刪除通知：提案列出舊值 → 新值；刪除標示 🗑；確認後生效。
+- [x] 修改既有通知的頻道或身分組、刪除通知：提案列出舊值 → 新值；刪除標示 🗑；確認後生效。
 - [ ] 沒有伺服器層級 Manage Channels：bot 不貼提案並說明需要的權限。
-- [ ] 提案指定的頻道 bot 無法發言、身分組無法 tag，或在確認前被刪除：該項不套用，原因文字與後台一致；同一提案的其他項照常套用。
-- [ ] 確認前有人從後台改了同一種通知：該項標示「設定已被變更」並顯示目前的值。
-- [ ] 後台的頻道通知新增、修改、刪除與衝突行為不變（既有測試通過）。
+- [x] 提案指定的頻道 bot 無法發言、身分組無法 tag，或在確認前被刪除：該項不套用，原因文字與後台一致；同一提案的其他項照常套用。
+- [x] 確認前有人從後台改了同一種通知：該項標示「設定已被變更」並顯示目前的值。
+- [x] 後台的頻道通知新增、修改、刪除與衝突行為不變（既有測試通過）。
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/notify_channels.py`：`async save(guild, spec, values, original | None) -> None`、`async remove(guild, spec, original) -> None`、`current(guild_id, spec) -> dict | None`。內容是 `channel_notifies.py` 的 `_write`／`_delete`／`_current`：驗證用 `starlib.notify_fields.fields_problem`（失敗丟 `SettingError("invalid_field", field, reason)`），DB 用 `asyncio.to_thread`＋`release_session`，新增遇到 `DataExistError` 丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。必須在 bot loop 呼叫。
+  - `starDiscord/setting_changes/notify_channels.py`：`async save(guild, spec, values, original | None) -> None`、`async remove(guild, spec, original) -> None`、`current(guild_id, spec) -> dict | None`（同步，只含 `field_names(spec)`，值轉成字串，`SettingExists`／`SettingConflict` 的 `current` 同格式）。`values`、`original` 的 ID 是 int。內容是 `channel_notifies.py` 的 `_write`／`_delete`／`_current`：驗證用 `starlib.notify_fields.fields_problem`（失敗丟 `SettingError("invalid_field", field, reason)`），DB 用 `asyncio.to_thread`＋`release_session`，新增遇到 `DataExistError` 丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。必須在 bot loop 呼叫。
   - `starServer/dashboard/channel_notifies.py`：handler 只剩解析 body、`await asyncio.wrap_future(bot.submit(save(...)))`（經 `access.on_guild_async` 取得 guild）、把 A-01 的錯誤轉成既有的 `DashboardError`。
-  - `starDiscord/ai_chat/tools/notify_channels.py`：`propose_channel_notify(notify_type: <種類鍵 Literal>, channel_id: str | None, role_id: str | None, message: str | None, delete: bool)`。tool 說明列出 `CHANNEL_SPECS` 的中文名稱與鍵。提案當下就跑一次 `fields_problem`，不通過把原因回給模型、不加入；讀目前值當 original，建立 `NotifyChannelChange`（`permission="manage_channels"`），`apply` 呼叫 `save`／`remove`。
+  - `starDiscord/ai_chat/tools/notify_channels.py`：`propose_channel_notify(notify_type: <種類鍵 Literal>, channel_id: str | None, role_id: str | None, message: str | None, delete: bool)`。tool 說明列出 `CHANNEL_SPECS` 的中文名稱與鍵。提案當下就跑一次 `fields_problem`，不通過把原因回給模型、不加入；讀目前值當 original，建立 `NotifyChannelChange`（`key=spec.key`、`permission="manage_channels"`），`apply` 呼叫 `save`／`remove`。
+    - 目前有設定就是修改、沒有就是新增。修改時 `None` 保留原值，空字串清除身分組或自訂文字；`channel_id` 不能清除。
+    - 回原因、不加入提案：新增缺頻道、ID 不是數字、種類不支援該欄位、刪除不存在的設定、新值與現值相同。
+    - 提案的舊值、新值寫成 `<#ID> / <@&ID> / 自訂文字`；自訂文字壓成單行、顯示前 300 字，寫入的是全文。
+    - 頻道與身分組的 ID 取自對話裡的 mention，tool 說明要求成員沒提及時反問。
 
 **依賴**：A-07（提案框架）
 
 **風險 / 實作注意**：後台改走 `bot.submit` 後，DB 寫入從 `run_db` 的 executor 移到 `asyncio.to_thread`，共用同一個連線池。
+- 提案上的自訂文字截短，是為了讓整則提案放得進 embed 說明的 4096 字上限。
 
-**進度**：未完成
+**進度**：實作完成（2026-12-10）
+- commit：ai-chat-a11 分支上 def9fb2b 之後的 commit
+- 未驗：真 Discord 與真 Gemini 的手動驗證（用 mention 指定頻道與身分組、只打字時反問、無權限時說明需要 Manage Channels）；`/channel list` 實際顯示；型別檢查；獨立審查；完整 CI 待合併回 main 前
 
 ### A-12 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播
 
