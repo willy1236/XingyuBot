@@ -15,7 +15,7 @@
   - **指令慣例**：cog 繼承 `Cog_Extension`，`starDiscord/cmds/` 每個檔自動載入；`SlashCommandGroup("channel", "<中文說明>", name_localizations=ChoiceList.name("channel"))`，名稱的中文在 `database/command_name.json`。只允許發起者操作的 View 先例：`starDiscord/uiElement/view.py` 的 `OwnerOnlyView`、`ConfirmView`。
   - **排程與保留期**：`starDiscord/cmds/task.py` 的 `on_ready` 註冊 job（`debug_mode` 時不註冊）；30 天保留的先例是 `starlib/twitch_enforcement.py`（`RETENTION_DAYS`、`_cutoff()`、`purge_expired()`，每天 04:10 的 `purge_twitch_enforcement_log`）。時區：`starlib.utils.nowtz()` 是固定 +8。
   - **快取**：同一個 process，後台改完直接更新 bot 的記憶體狀態（例：`settings.py` 寫完呼叫 `sqldb.refresh_voice_time_counter_cache()`）。`starlib/database/postgresql/cache.py` 有 `TTLCache`。
-  - **Minecraft 伺服器**：`starDiscord/cmds/owner.py` 的 `/mcserver` 指令群組只註冊在 `starlib/instance.py` 的 `mcserver_guilds`（啟動時從 DB 讀）。`panel`（`starDiscord/uiElement/view.py` 的 `McServerPanel`）經 `mcsm_api`（`starlib/providers/general/others.py` 的 `McsManagerAPI`）啟動、停止、更新實例，權限是 Level2（`starDiscord/checks.py` 的 `has_privilege_level`）或伺服器層級 Manage Channels。`McsManagerAPI` 是同步的 `requests`（每個請求逾時 15 秒），啟動與停止只送出指令，面板每 10 秒查一次狀態、最多 20 次。`quary`（查任意 IP）與 `list`（掃區網）不經 MCSM。
+  - **Minecraft 伺服器**：`starDiscord/cmds/owner.py` 的 `/mcserver` 指令群組只註冊在 `starlib/instance.py` 的 `mcserver_guilds`（啟動時從 DB 讀）。`panel`（`starDiscord/uiElement/view.py` 的 `McServerPanel`）經 `mcsm_api`（`starlib/providers/general/others.py` 的 `McsManagerAPI`）啟動、停止、更新實例，權限是 Level2（`starDiscord/checks.py` 的 `has_privilege_level`）或伺服器層級 Manage Channels。`McsManagerAPI` 是同步的 `requests`（每個請求逾時 15 秒），啟動與停止只送出指令，面板每 10 秒查一次狀態、最多 20 次。`quary`（查任意 IP）與 `list`（掃區網）不經 MCSM。實例設定的寫入端點是 `PUT /api/protected_instance/instance_update`（一般使用者的 key 可用，每 3 秒限一次；沒帶的欄位保留原值）；bot 目前沒有呼叫它。
   - **回報頻道**：`DiscordBot.error` 送 `ERROR_REPORT`，`_report_channel(channel_id, purpose)` 會處理頻道不存在。
   - **DB 遷移**：沒有遷移工具；`create_sqldb()` 對所有 model 的 schema 執行 `CREATE SCHEMA IF NOT EXISTS` 後 `create_all`，新表與新 schema 自動建立，既有表加欄位要手動 `ALTER TABLE`。
   - **測試**：`tests/<功能>/`，`repo` fixture 包外層交易；後台測試用 `dashboard_env`，ops 測試用 `FakeBot` 掛在 `sclient.bot`（`tests/dashboard/test_ops_system.py`）；假憑證在 `tests/helpers/seed.py`。Pydantic AI 測試用它自帶的 `TestModel`／`FunctionModel` 搭配 `agent.override(model=...)`，不打真的 Gemini。
@@ -54,6 +54,7 @@
 | 16 | A-16 | 未完成 | 管理員能指定插話頻道，bot 在那裡有理由時主動插話 | A-06、A-07、A-08 | D | |
 | 17 | A-17 | 實作完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
 | 18 | A-18 | 未完成 | 成員能用對話查 Minecraft 伺服器狀態，有權限的人能啟動、停止、更新 | A-07 | — | 只在 `mcserver_guilds` |
+| 19 | A-19 | 未完成 | 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟 | A-18 | — | 只在 `mcserver_guilds` |
 
 並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
 
@@ -72,6 +73,7 @@ graph LR
   A15 --> A17[A-17 記憶頁]
   A03 --> A17
   A07 --> A18[A-18 Minecraft]
+  A18 --> A19[A-19 實例設定]
 ```
 
 ## 任務卡
@@ -812,7 +814,7 @@ graph LR
 
 **範圍**
 - 包含：查詢 MCSM 登記伺服器狀態的 tool、啟動／停止／更新的提案 tool、面板與 AI 共用的權限判斷。查詢與啟停、更新都只在 `mcserver_guilds`。
-- 不包含：任意 IP 查詢（留在 `/mcserver quary`）、區網掃描（留在 `/mcserver list`）、RCON 與遠端指令、強制關閉與重啟、連線 IP（留在 `/mcserver panel`，見預設清單）。
+- 不包含：任意 IP 查詢（留在 `/mcserver quary`）、區網掃描（留在 `/mcserver list`）、RCON 與遠端指令、強制關閉與重啟、實例設定（A-19）、連線 IP（留在 `/mcserver panel`，見預設清單）。
 
 **驗收條件**
 - [ ] 在 `mcserver_guilds` 的伺服器問「伺服器開著嗎」：任何成員都得到 MCSM 登記伺服器的名稱、狀態、在線人數，不需要按確認。
@@ -863,6 +865,50 @@ graph LR
 
 **進度**：未完成
 
+### A-19 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟
+
+**使用者價值**：管理的人說「生存服當掉要自己開回來」，按一下確認就設好，不必進 MCSManager。
+
+**範圍**
+- 包含：三個實例設定的查詢與提案修改：自動啟動（`eventTask.autoStart`，MCSM 節點啟動時開啟實例）、自動重啟（`eventTask.autoRestart`）、自動重啟次數上限（`eventTask.autoRestartMaxTimes`）。權限與 `mcserver_guilds` 限制同 A-18。
+- 不包含，會執行任意指令、碰主機檔案或網路出口，一律不開放：
+  - 指令：`startCommand`、`stopCommand`（內容直接送進伺服器主控台或程序）、`updateCommand`（A-18 只執行它，不能改）、`actionCommandList`。
+  - 執行環境與檔案系統：`cwd`、`runAs`、`processType`、`type`、`terminalOption.pty`、`java.id`、`docker.*`（含 `env`、`extraVolumes`、`image`、`privileged`、`ports`）。
+  - 遠端控制與對外連線：`enableRcon`、`rconIp`、`rconPort`、`rconPassword`、`extraServiceConfig`（OpenFrp 通道與 token，會把伺服器開到公開網路）。
+- 不包含，其他：實例的建立、刪除、重裝；名稱等其餘欄位見預設清單。
+
+**驗收條件**
+- [ ] 在 `mcserver_guilds` 的伺服器問「生存服會自動重啟嗎」：任何成員都得到自動啟動、自動重啟與次數上限的目前值。
+- [ ] 有權限的成員說「打開 <名稱> 的自動重啟」：提案列出「Minecraft 伺服器 <名稱>：自動重啟：關閉 → 開啟」；確認後 MCSManager 看到相同結果，該項標 ✅。
+- [ ] 一個提案同時改三項：各項獨立套用，全部成功。
+- [ ] 次數上限不是 -1 或 1～100：bot 說明範圍，不貼提案。
+- [ ] 要求改啟動指令、停止指令、工作目錄、環境變數或 RCON：bot 回覆這項不能用對話改，不貼提案。
+- [ ] 沒有 Manage Channels 也沒有 Level2：不貼提案並說明需要的權限；確認前失去權限標「權限不足」。
+- [ ] 確認前有人在 MCSManager 改了同一項：該項標「設定已被變更」並顯示目前的值。
+- [ ] 套用前後比對實例設定，除了提案列出的項目之外沒有任何欄位改變（在正式機的 MCSManager 版本上手動驗）。
+
+**實作設計**
+- 後端：
+  - `starlib/providers/general/others.py`：`McsManagerAPI.update_event_task(server_id, values: dict[str, bool | int])`，對 `protected_instance/instance_update` 送 `PUT`，body 只有 `{"eventTask": values}`。不提供接受任意設定 body 的方法。
+  - `starlib/providers/general/models.py`：`McsmEventTask` 加 `autoRestartMaxTimes: int = -1`。
+  - `starlib/mcserver.py`：
+    - `type EventSetting = Literal["autoStart", "autoRestart", "autoRestartMaxTimes"]`，這是唯一能寫入的欄位清單，由型別檢查擋掉其他欄位。
+    - `ServerState` 加這三項，`query_mcserver_status` 一併回傳。
+    - `set_event_setting(server_id, setting: EventSetting, value)`：兩次寫入至少隔 3 秒（模組層級的 lock 與時間戳，所有實例共用），寫入後重讀確認值已生效。
+  - `starDiscord/ai_chat/tools/mcserver.py`：`propose_mcserver_setting(server: str, setting: EventSetting, enabled: bool | None, max_restarts: int | None)`，同樣用 `prepare` 限 `mcserver_guilds`。開關項用 `enabled`、次數上限用 `max_restarts`，給錯欄位、超出範圍或與目前值相同時回原因、不加入。建立 `McSettingChange`（`key="mcserver:<server_id>:<setting>"`、`permission="mcserver_operator"`），與 A-18 的操作項目分開，同一提案可以並存。
+    - `apply`：重讀，與提案時的值不同丟 `SettingConflict`；寫入後值沒生效丟 `SettingError`（`code="invalid_request"`，原因「設定沒有生效」）。
+- 資料：不新增表。
+- 測試：`tests/ai_chat/`，假的 `mcsm_api` 記下送出的 body，斷言只含 `eventTask` 與該項。
+
+**依賴**：A-18（`starlib/mcserver.py`、`mcserver_operator` 權限、查詢 tool）
+
+**風險 / 實作注意**：
+- 端點行為依 MCSManager v10.22.2 原始碼：沒帶的欄位保留原值。實作時先查正式機版本，舊版行為不同就會覆蓋其他欄位，所以保留上面的手動比對。
+- 每 3 秒限一次是以 API key 的使用者與路徑計算，面板網頁若用同一個使用者，撞到時該項失敗。
+- 實例細節含 `rconPassword` 與各種指令，log 與給模型的文字只用 `ServerState`。
+
+**進度**：未完成
+
 ## 開工前待決
 
 ### 預設清單
@@ -900,3 +946,8 @@ graph LR
 - A-18：查詢與啟停的對象是 MCSM 登記的全部實例，與面板選單相同，不另外濾掉非 Minecraft 的實例。
 - A-18：查狀態不回連線 IP，要 IP 用面板的「取得IP位置」。
 - A-18：一則提案每台伺服器只能有一個動作；「更新完幫我開」要等更新結束後再說一次啟動。
+- A-19：實例名稱（`nickname`）與標籤（`tag`）不開放。目前的端點改不了名稱、標籤只有管理員能改；要開放得給 bot MCSManager 管理員 key，那把 key 能改啟動指令。
+- A-19：`server.properties` 等遊戲設定檔（難度、MOTD、人數上限、白名單）不開放。這是寫主機檔案、欄位多且各版本不同，要做另開一張卡。
+- A-19：狀態偵測用的 `pingConfig`（`ip`、`port`、`type`）不開放；改 `ip` 等於讓節點去連任意位址。
+- A-19：編碼與換行（`ie`、`oe`、`fileCode`、`crlf`）不開放；改錯會讓輸出亂碼或停止指令失效。
+- A-19：網頁終端機顯示（`terminalOption` 的 `haveColor`、`ptyWindowCol`、`ptyWindowRow`）不開放，聊天裡用不到。
