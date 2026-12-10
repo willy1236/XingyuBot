@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import discord
 import pytest
 
 from starDiscord.cmds import bot_event
@@ -152,6 +153,32 @@ class TestMentionReport:
         on_message(bot, msg)
 
         bot.mentioned.assert_not_awaited()
+
+    def test_given_non_owner_when_mention_in_dm_then_reported_and_forwarded(self, bot, model):
+        guild, _, member = scene(bot)
+        channel = make_channel(guild)
+        channel.__class__ = discord.DMChannel
+        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
+
+        on_message(bot, msg)
+
+        bot.mentioned.assert_awaited_once_with(msg)
+        bot.dm.assert_awaited_once_with(msg)
+        assert model.calls == []
+
+    @pytest.mark.parametrize(
+        ("owner", "author_is_bot", "reported"), [(False, False, True), (True, False, False), (False, True, False)]
+    )
+    def test_mention_everyone_report(self, bot, model, owner, author_is_bot, reported):
+        guild, channel, _ = scene(bot)
+        author = make_member(guild, bot=author_is_bot)
+        bot.is_owner.return_value = owner
+        msg = make_message(channel, author, "@everyone 集合")
+        msg.mention_everyone = True
+
+        on_message(bot, msg)
+
+        assert bot.mention_everyone.await_count == int(reported)
 
 
 class TestExistingBehaviourKept:

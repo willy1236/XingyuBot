@@ -263,7 +263,7 @@ T-03 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再開工。
 **依賴**：無
 
 **風險 / 實作注意**
-- 同一個指令疊兩層 `commands.check` 會讓 check 失效（`/mcserver panel` 曾因此不設防），權限只用單一 check 表達。
+- `commands.check` 的參數必須是 predicate；傳入另一個 check decorator 會讓 check 永遠通過。
 - `mcserver_operator()` 不呼叫身分解析，所以沒用過 bot 的人執行時不會被發臨時 ID。
 
 **進度**：實作完成（2026-12-10）
