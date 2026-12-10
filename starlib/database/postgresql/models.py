@@ -605,6 +605,16 @@ class AIGuild(AIChatSchema, table=True):
     updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
 
 
+class AIGuildPersona(AIChatSchema, table=True):
+    """伺服器的人格補充說明；沒有列等同沒有補充"""
+
+    __tablename__ = "ai_guild_persona"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    supplement: str = Field(sa_column=Column(Text, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 
