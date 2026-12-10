@@ -7,7 +7,7 @@ from pydantic_ai import RunContext, Tool
 from starlib.ai_chat import memory
 
 from .. import off_loop
-from ..agent import ChatDeps
+from ..deps import ChatDeps
 
 NO_DATA = "沒有這位成員在本伺服器的資料"
 
