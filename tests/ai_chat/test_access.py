@@ -11,6 +11,7 @@ import asyncio
 import pytest
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
@@ -226,7 +227,7 @@ class TestDisabledChannel:
         disable_channel(guild.id, channel.id)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_silent(msg, channel, model)
 
     def test_reply_to_bot_in_disabled_channel_is_not_ai(self, bot, scene, model, disable_channel):
@@ -235,7 +236,7 @@ class TestDisabledChannel:
         ours = make_message(channel, bot.user, "我是星羽")
         msg = make_message(channel, member, "你好", reply_to=ours)
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_silent(msg, channel, model)
 
     def test_only_mention_in_disabled_channel_gets_about_embed(self, bot, scene, model, disable_channel):
@@ -254,7 +255,7 @@ class TestDisabledChannel:
         thread = make_thread(channel)
         msg = make_message(thread, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_silent(msg, thread, model)
 
     def test_other_channel_in_same_guild_still_replies(self, bot, scene, model, disable_channel):
@@ -263,7 +264,7 @@ class TestDisabledChannel:
         other = make_channel(guild, name="other")
         msg = make_message(other, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
         msg.reply.assert_awaited_once()
 
     def test_reenabled_channel_replies_again(self, bot, scene, model):
@@ -274,7 +275,7 @@ class TestDisabledChannel:
         access.set_channel_enabled(guild.id, channel.id, True)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
         msg.reply.assert_awaited_once()
 
 
@@ -284,7 +285,7 @@ class TestBlockedUser:
         block_user(member.id)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.SILENT
         assert_silent(msg, channel, model)
 
     def test_blocked_user_only_mention_gets_no_about_embed(self, bot, scene, model, block_user):
@@ -303,7 +304,7 @@ class TestBlockedUser:
         ours = make_message(channel, bot.user, "我是星羽")
         msg = make_message(channel, member, "你好", reply_to=ours)
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.SILENT
         assert_silent(msg, channel, model)
 
     def test_blocked_user_is_silent_in_every_enabled_guild(self, bot, model, enable_ai, block_user):
@@ -316,7 +317,7 @@ class TestBlockedUser:
             member = make_member(guild, user_id=user_id)
             msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-            assert handle(bot, msg) is True
+            assert handle(bot, msg) is Handling.SILENT
             assert_silent(msg, channel, model)
 
     def test_blocked_user_gets_no_hourglass_even_when_limited(self, bot, scene, model, block_user, monkeypatch):
@@ -327,7 +328,7 @@ class TestBlockedUser:
         block_user(member.id)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.SILENT
         assert_silent(msg, channel, model)
 
     def test_unblocked_user_gets_reply_again(self, bot, scene, model):
@@ -338,5 +339,5 @@ class TestBlockedUser:
         access.set_blocked(member.id, False)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
         msg.reply.assert_awaited_once()

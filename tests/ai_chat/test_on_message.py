@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import MagicMock
 
 import discord
 import pytest
@@ -144,6 +145,63 @@ class TestMentionReport:
 
         bot.mentioned.assert_awaited_once_with(msg)
         bot.about_embed.assert_not_called()
+
+    @pytest.mark.parametrize("skip", ["scheduled_channel", "blocked_user", "cannot_send"])
+    def test_given_ai_silently_skips_when_mention_then_reported(
+        self, bot, model, enable_ai, block_user, notify_channel_rows, skip
+    ):
+        from starlib.database import NotifyChannelType
+
+        guild, _, member = scene(bot)
+        channel = make_channel(guild, send_messages=skip != "cannot_send")
+        enable_ai(guild.id)
+        if skip == "scheduled_channel":
+            notify_channel_rows(guild.id, NotifyChannelType.ApexRotation, channel.id)
+        elif skip == "blocked_user":
+            block_user(member.id)
+        msg = make_message(channel, member, bot.user.mention, mentions=[bot.user])
+
+        on_message(bot, msg)
+
+        bot.mentioned.assert_awaited_once_with(msg)
+        bot.about_embed.assert_not_called()
+        msg.reply.assert_not_awaited()
+        msg.add_reaction.assert_not_awaited()
+
+    @pytest.mark.parametrize(("outcome", "emoji"), [("limited", "⏳"), ("error", "❌")])
+    @pytest.mark.parametrize("reaction_fails", [False, True])
+    def test_mention_report_when_ai_only_reacts(
+        self, bot, model, enable_ai, monkeypatch, outcome, emoji, reaction_fails
+    ):
+        from starDiscord.ai_chat import pipeline
+
+        guild, channel, member = scene(bot)
+        enable_ai(guild.id)
+        if outcome == "limited":
+            monkeypatch.setattr(pipeline.quota, "check", lambda *args: "limited")
+        else:
+            model.error = RuntimeError("api down")
+        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
+        if reaction_fails:
+            msg.add_reaction.side_effect = discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "no")
+
+        on_message(bot, msg)
+
+        msg.add_reaction.assert_awaited_once_with(emoji)
+        assert bot.mentioned.await_count == int(reaction_fails)
+
+    def test_given_record_fails_after_reply_then_mention_not_reported(self, bot, model, enable_ai, monkeypatch):
+        from starDiscord.ai_chat import pipeline
+
+        guild, channel, member = scene(bot)
+        enable_ai(guild.id)
+        monkeypatch.setattr(pipeline.log, "record_exchange", MagicMock(side_effect=RuntimeError("db down")))
+        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
+
+        on_message(bot, msg)
+
+        msg.reply.assert_awaited_once()
+        bot.mentioned.assert_not_awaited()
 
     def test_given_owner_when_mention_in_not_enabled_guild_then_not_reported(self, bot, model):
         guild, channel, member = scene(bot)

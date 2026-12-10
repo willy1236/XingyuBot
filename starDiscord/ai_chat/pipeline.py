@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Coroutine
+from enum import Enum, auto
 from functools import partial
 from typing import Any
 
@@ -37,38 +38,48 @@ _MENTION = re.compile(r"<(@[!&]?|#)\d+>")
 _background: set[asyncio.Task] = set()
 
 
-async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
-    """回傳 True 表示這則訊息歸 AI 處理（`on_message` 不再出介紹 embed），不代表一定有回覆。"""
+class Handling(Enum):
+    """`handle_message` 對一則訊息做了什麼。"""
+
+    #: 不是給 AI 的訊息，`on_message` 照一般訊息處理
+    NOT_MINE = auto()
+    #: 歸 AI 但成員看不到任何回應
+    SILENT = auto()
+    #: 成員看得到回覆或 reaction
+    RESPONDED = auto()
+
+
+async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
     guild = message.guild
     channel = message.channel
     author = message.author
     if guild is None or author.bot or message.webhook_id is not None:
-        return False
+        return Handling.NOT_MINE
     if not isinstance(channel, ChatChannel) or not isinstance(author, discord.Member):
-        return False
+        return Handling.NOT_MINE
     assert bot.user is not None
 
     mentioned = any(u.id == bot.user.id for u in message.mentions)
-    # 未開放的伺服器不為了判斷「是不是回覆 bot」去 fetch 訊息；兩種情況結果都是 False
+    # 未開放的伺服器不為了判斷「是不是回覆 bot」去 fetch 訊息；兩種情況結果都是 NOT_MINE
     if (not mentioned and message.reference is None) or not access.guild_enabled(guild.id):
-        return False
+        return Handling.NOT_MINE
     parent = await context.parent_of(message) if message.reference is not None else None
     replied_bot = parent is not None and parent.author.id == bot.user.id
     if not (mentioned or replied_bot):
-        return False
+        return Handling.NOT_MINE
 
     base_channel_id = channel.parent_id if isinstance(channel, discord.Thread) else channel.id
     if not access.channel_enabled(base_channel_id):
-        return False
+        return Handling.NOT_MINE
     if await off_loop(scheduled.is_scheduled_channel, guild.id, base_channel_id):
-        return True
+        return Handling.SILENT
     if access.user_blocked(author.id):
-        return True
+        return Handling.SILENT
     perms = channel.permissions_for(guild.me)
     can_send = perms.send_messages_in_threads if isinstance(channel, discord.Thread) else perms.send_messages
     # 讀對話紀錄與 reply 都需要 Read Message History
     if not (can_send and perms.read_message_history):
-        return True
+        return Handling.SILENT
 
     def exchange(outcome, reply: discord.Message | None = None, reply_content: str | None = None) -> log.Exchange:
         return log.Exchange(
@@ -86,8 +97,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
 
     if quota.check(guild.id, author.id) == "limited":
         await off_loop(log.record_exchange, exchange("limited"))
-        await _react(message, "⏳")
-        return True
+        return await _react_as_response(message, "⏳")
 
     # 抽取比主回覆慢得多，回覆不等它；第一次記下時才在抽取完成後編輯回覆補上提示
     # 只有 mention 沒有文字時不可能抽到東西，省一次呼叫
@@ -146,8 +156,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
             )
             await safety.report_blocked(bot, event)
         await off_loop(log.record_exchange, exchange("safety_blocked" if kind == "safety" else "error"))
-        await _react(message, "❌")
-        return True
+        return await _react_as_response(message, "❌")
 
     notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention"})
     content = compose(output, notice_texts)
@@ -162,13 +171,16 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
     except discord.HTTPException:
         _log.warning("AI reply send failed", extra={"message_id": message.id}, exc_info=True)
         await off_loop(log.record_exchange, exchange("error"))
-        await _react(message, "❌")
-        return True
+        return await _react_as_response(message, "❌")
     if extraction is not None:
         _spawn(_add_memory_hint(extraction, author.id, reply, content))
 
-    await off_loop(log.record_exchange, exchange("replied", reply, content))
-    return True
+    try:
+        await off_loop(log.record_exchange, exchange("replied", reply, content))
+    except Exception:
+        # 回覆已經送出；例外往上丟會讓 `on_message` 當成成員沒得到回應
+        _log.exception("exchange record failed", extra={"message_id": message.id})
+    return Handling.RESPONDED
 
 
 def _record_usage(guild_id: int, user_id: int, requests: int, tokens: int, *, replied: bool) -> None:
@@ -188,12 +200,14 @@ def _record_usage(guild_id: int, user_id: int, requests: int, tokens: int, *, re
         _log.exception("quota record failed", extra={"guild_id": guild_id, "user_id": user_id})
 
 
-async def _react(message: discord.Message, emoji: str) -> None:
-    """觸發訊息可能已刪除，bot 也可能沒有 Add Reactions 權限；加不上只記 log。"""
+async def _react_as_response(message: discord.Message, emoji: str) -> Handling:
+    """以 reaction 回應。觸發訊息可能已刪除，bot 也可能沒有 Add Reactions 權限；加不上只記 log，成員什麼都看不到。"""
     try:
         await message.add_reaction(emoji)
     except discord.HTTPException:
         _log.warning("reaction failed", extra={"message_id": message.id}, exc_info=True)
+        return Handling.SILENT
+    return Handling.RESPONDED
 
 
 def _spawn[R](coro: Coroutine[Any, Any, R]) -> asyncio.Task[R]:

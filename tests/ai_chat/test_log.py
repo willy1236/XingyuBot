@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_message, next_guild_id, next_id, patch_seam
@@ -317,7 +318,7 @@ class TestPipeline:
             msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
             written_logs.append(msg.id)
 
-            assert handle(bot, msg) is True
+            assert handle(bot, msg) is Handling.RESPONDED
 
             msg.reply.assert_awaited_once()
             call = msg.reply.await_args

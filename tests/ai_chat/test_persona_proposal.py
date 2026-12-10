@@ -20,6 +20,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolRetu
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from tests.ai_chat.fakes import (
     delete_rows_if_table,
@@ -272,7 +273,7 @@ def run_pipeline(scene, value) -> tuple[ScriptedModel, MagicMock]:
     sent.edit = AsyncMock()
     scene.trigger.reply = AsyncMock(return_value=sent)
     with reply_agent.override(model=scripted.model):
-        assert asyncio.run(handle_message(scene.bot, scene.trigger)) is True
+        assert asyncio.run(handle_message(scene.bot, scene.trigger)) is Handling.RESPONDED
     return scripted, sent
 
 
