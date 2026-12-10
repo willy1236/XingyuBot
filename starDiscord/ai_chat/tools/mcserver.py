@@ -93,12 +93,6 @@ def _error_text(exc: McServerError, server: str | None) -> str:
     return exc.message
 
 
-def _status_text(state: ServerState) -> str:
-    if state.status == McsmInstanceStatus.Running and not state.reachable:
-        return "啟動中（程序已在執行，Minecraft 還連不上）"
-    return str(state.status)
-
-
 def _show_setting(setting: EventSetting, value: bool | int) -> str:
     if setting != "autoRestartMaxTimes":
         return "開啟" if value else "關閉"
@@ -111,17 +105,6 @@ def _show_setting(setting: EventSetting, value: bool | int) -> str:
 
 def _setting_value(state: ServerState, setting: EventSetting) -> bool | int:
     return getattr(state, _SETTING_FIELDS[setting])
-
-
-def _describe(state: ServerState) -> str:
-    parts = [f"狀態：{_status_text(state)}"]
-    if state.status == McsmInstanceStatus.Running and state.reachable:
-        parts.append(f"在線 {state.players}/{state.max_players} 人")
-    if state.version:
-        parts.append(f"版本：{state.version}")
-    parts.append("可以更新" if state.updatable else "沒有設定更新指令")
-    parts.extend(f"{label}：{_show_setting(k, _setting_value(state, k))}" for k, label in _SETTING_LABELS.items())
-    return f"- {state.name}：" + "，".join(parts)
 
 
 async def _find(server: str | None) -> tuple[list[ServerState], list[str]]:
@@ -138,9 +121,13 @@ def _no_match(server: str | None, names: list[str]) -> str:
     return f"沒有名稱符合「{server}」的伺服器，可以查的伺服器：{'、'.join(names)}"
 
 
-async def query_mcserver_status(ctx: RunContext[ChatDeps], server: str | None) -> str:
+async def query_mcserver_status(ctx: RunContext[ChatDeps], server: str | None) -> list[ServerState] | str:
     """查詢這裡登記的 Minecraft 伺服器目前的狀態、在線人數、版本與自動啟動／重啟設定。每次被問都要重新查，不要沿用之前的結果。
     只能查登記的伺服器，不能查任意 IP 或位址。
+
+    回傳每台伺服器一筆：status 是 -1 忙碌中、0 離線、1 停止中、2 啟動中、3 運行；status 是 3 但 reachable 為 false
+    表示程序在跑、Minecraft 還在啟動，要說還在啟動中。players／max_players 是在線人數與上限。
+    auto_restart_max_times 是自動重啟次數上限，-1 為不限、0 為不自動重啟。
 
     Args:
         server: 伺服器名稱，照成員說的填；成員沒指定就給 None，回傳全部伺服器。
@@ -151,9 +138,7 @@ async def query_mcserver_status(ctx: RunContext[ChatDeps], server: str | None) -
         return UNAVAILABLE
     except McServerError as exc:
         return _error_text(exc, server)
-    if not states:
-        return _no_match(server, names)
-    return "\n".join(_describe(state) for state in states)
+    return states or _no_match(server, names)
 
 
 _server_locks: dict[str, asyncio.Lock] = {}
@@ -288,7 +273,9 @@ def _refuse(action: Action, expected: McsmInstanceStatus, state: ServerState) ->
     return None
 
 
-async def propose_mcserver_action(ctx: RunContext[ChatDeps], server: str, action: Action) -> str:
+async def propose_mcserver_action(
+    ctx: RunContext[ChatDeps], server: str, action: Literal["start", "stop", "update"]
+) -> str:
     """提出啟動、停止或更新一台 Minecraft 伺服器，要等發話者按「確認」才會執行。不用先查詢狀態。
     同一台要做多件事時（例如更新完再啟動），依成員要的順序一件一個呼叫，前一件沒完成後面的不會執行。
 
