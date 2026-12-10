@@ -250,6 +250,7 @@ graph LR
 - 回應欄位：伺服器 `{id, name, icon_url, enabled, disabled_channels}`、頻道 `{id, name, type, enabled}`、封鎖 `{id, name, note, blocked_at}`，ID 一律字串；清單包在 `{"guilds": [...]}`、`{"channels": [...]}`、`{"blocks": [...]}`。`PUT /guilds/{id}` 回該伺服器、`PUT .../channels/{id}` 回該頻道、`PUT /blocks/{id}` 回該筆封鎖。
 
 **進度**：進行中（2026-12-10）
+- commit：24003e94 起（後端端點與邊界測試已完成）
 - 續做：等驗收測試 commit，merge `refs/heads/discord-ai-chat` 後跑 `uv run pytest tests/ai_chat tests/dashboard -q`；前端由另一個 worker 在 domalyze_frontend 做
 
 ### A-04 對話紀錄保存 30 天，成員第一次對話時收到告知
