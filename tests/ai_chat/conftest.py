@@ -152,3 +152,29 @@ def real_quota():
 @pytest.fixture
 def real_persona():
     """用真的 `persona.get_supplement`；資料的清理由使用的測試負責。"""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_memory(request, monkeypatch):
+    """A-08 的記憶抽取會呼叫模型、`context_for` 會查 DB；預設換回 A-02 的 no-op（不抽取、沒有記憶），
+    A-02～A-06 的管線測試才不會打到真的 API 或受記憶內容影響。要測真的記憶時請求 `real_memory`。"""
+    if "real_memory" in request.fixturenames:
+        return
+    from starlib.ai_chat import memory
+
+    async def no_extract(speaker_id, guild_id, text, replied_bot_text):
+        return False
+
+    patch_seam(monkeypatch, memory, "extract", no_extract)
+    patch_seam(monkeypatch, memory, "context_for", lambda speaker_id, guild_id, *, proactive: None)
+
+
+@pytest.fixture
+def real_memory():
+    """用真的 `memory.extract`／`context_for`（真的測試資料庫）；把用到的成員 ID 加進回傳的串列，測試結束刪掉他們的記憶。"""
+    from tests.ai_chat.fakes import delete_rows_if_table
+
+    users: list[int] = []
+    yield users
+    if users:
+        delete_rows_if_table(sqldb.engine, "ai_chat.ai_memory", "user_id = ANY(:ids)", {"ids": users})
