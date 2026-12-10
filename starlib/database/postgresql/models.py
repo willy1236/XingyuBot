@@ -710,6 +710,31 @@ class AIKeyUsageDaily(AIChatSchema, table=True):
     calls: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
 
 
+class AISafetyEvent(AIChatSchema, table=True):
+    """被 Gemini safety 擋下的 AI 對話；保留 30 天。"""
+
+    __tablename__ = "ai_safety_event"
+    __table_args__ = (
+        Index("ix_ai_safety_event_at", "at"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    #: 寫入的時間，與觸發只差模型呼叫的時間；要對照對話紀錄用 trigger_message_id
+    at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 實際的頻道 ID，thread 裡是 thread ID
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 主動插話時為 None
+    user_id: int | None = Field(default=None, sa_column=Column(BigInteger))
+    kind: str = Field(nullable=False)
+    trigger_message_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 送給模型的完整對話文字
+    context: str = Field(sa_column=Column(Text, nullable=False))
+    #: 模型例外的完整文字（含 provider 回應），擋下原因由 `starlib.ai_chat.model.failure_reason` 解析
+    detail: str = Field(sa_column=Column(Text, nullable=False))
+
+
 class AIMemory(AIChatSchema, table=True):
     """成員本人說過關於自己的事；跨伺服器共用，每人最多 100 條，超過時刪最舊的。"""
 
