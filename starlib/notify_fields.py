@@ -8,8 +8,11 @@ NotifyChannelType（1～13）和 NotifyCommunityType（1～5）的整數值會�
 from dataclasses import dataclass
 from typing import Literal
 
+import discord
+
 from .database import NotifyChannelType, NotifyCommunityType, PlatformType
 from .fileDatabase import Jsondb
+from .guild_validity import channel_invalid_reason, role_invalid_reason
 
 #: Discord 訊息內容上限
 MESSAGE_MAX_LENGTH = 2000
@@ -104,3 +107,27 @@ def community_spec(notify_type: NotifyCommunityType | int) -> NotifySpec | None:
 def field_names(spec: NotifySpec) -> list[str]:
     """該種類用得到的欄位名稱，順序固定。"""
     return ["channel_id", *(["role_id"] if spec.has_role else []), *(["message"] if spec.has_message else [])]
+
+
+def message_problem(fields: Fields) -> tuple[str, str] | None:
+    """自訂文字長度檢查，不需要 Discord 物件；超過回 `("message", 原因)`。"""
+    message = fields.get("message")
+    if isinstance(message, str) and len(message) > MESSAGE_MAX_LENGTH:
+        return "message", f"自訂文字不能超過 {MESSAGE_MAX_LENGTH} 字"
+    return None
+
+
+def fields_problem(guild: discord.Guild, spec: NotifySpec, fields: Fields) -> tuple[str, str] | None:
+    """依序檢查自訂文字長度、頻道、身分組，回第一個問題的 `(欄位, 原因)`，都有效回 None。
+
+    讀 Discord 快取，必須在 bot 的事件迴圈上呼叫。
+    """
+    if (problem := message_problem(fields)) is not None:
+        return problem
+    channel_reason = channel_invalid_reason(guild, fields["channel_id"], spec.scheduled)  # pyright: ignore[reportArgumentType]
+    if channel_reason is not None:
+        return "channel_id", channel_reason
+    role_id = fields.get("role_id")
+    if role_id is not None and (role_reason := role_invalid_reason(guild, role_id)) is not None:  # pyright: ignore[reportArgumentType]
+        return "role_id", role_reason
+    return None

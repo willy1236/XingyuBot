@@ -103,12 +103,12 @@ graph LR
 **依賴**：無
 
 **風險 / 實作注意**：`tests/dashboard/test_preview.py` 開頭 import `notify_fields`，要改到新位置；它讀原始碼比對的是 `task.py`、`bot_event.py`、`bot.py`，不受搬檔影響。
-- `validate_fields` 先單獨檢查自訂文字長度，再 `on_guild(fields_problem)`：長度檢查留在 `on_guild` 之前，bot 未 ready 或不在伺服器時訊息過長仍回 400 `invalid_field`，後台行為完全不變。
+- `validate_fields` 先單獨檢查自訂文字長度，再 `on_guild(fields_problem)`：長度檢查留在 `on_guild` 之前，bot 未 ready 或不在伺服器時訊息過長仍回 400 `invalid_field`，後台行為完全不變。長度規則抽成 `starlib/notify_fields.py` 的 `message_problem(fields)`，`fields_problem` 與 `validate_fields` 共用。
 - `channel_notifies.py`、`community_notifies.py`、`test_notify.py` 直接從 `starlib.notify_fields` import `field_names`，`notify_input` 不 re-export。
 
 **進度**：進行中（2026-12-10）
-- commit：見 `git log` 中 A-01 的 commit
-- 續做：`starlib/notify_fields.py` 新增 `fields_problem` 並讓 `notify_input.validate_fields` 呼叫它；新增 `starDiscord/setting_changes/errors.py`
+- commit：0ffad796 起
+- 續做：新增 `starDiscord/setting_changes/__init__.py`、`errors.py`（`SettingError`、`SettingConflict`、`SettingExists`）
 
 ### A-02 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話
 
