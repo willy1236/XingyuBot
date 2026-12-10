@@ -10,11 +10,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from starlib.database import AIMemberNotice, sqldb
 from starlib.utils import nowtz
 
-NoticeKind = Literal["log_retention", "memory_hint"]
+NoticeKind = Literal["log_retention", "analysis_retention", "memory_hint"]
 
 #: 依附加順序排列
 TEXTS: dict[NoticeKind, str] = {
     "log_retention": "對話紀錄保留 30 天，供管理用途",
+    "analysis_retention": "對話內容會整理成分析摘要，保留 180 天",
     "memory_hint": "我記住了，可以用 `/memory` 管理",
 }
 

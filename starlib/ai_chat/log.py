@@ -9,6 +9,7 @@ from typing import Literal
 from sqlalchemy import delete, update
 from sqlmodel import Session, col, select
 
+from starlib.ai_chat import memory
 from starlib.ai_chat.model import FailureKind
 from starlib.ai_chat.tool_trace import ToolCall
 from starlib.database import AIMessageLog, sqldb
@@ -70,6 +71,7 @@ def record_exchange(ex: Exchange) -> None:
                 duration_ms=ex.duration_ms,
                 config_version=ex.config_version,
                 tool_calls=ex.tool_calls,
+                analysis_excluded=memory.is_disabled(ex.trigger_author_id),
             )
         )
         sqldb.commit()
