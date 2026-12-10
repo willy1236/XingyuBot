@@ -45,7 +45,7 @@ def _filtered(parts: list, details: dict) -> ContentFilterError:
         ([], {"block_reason": "SAFETY"}, "safety"),
         ([], {"block_reason": "OTHER"}, "safety"),
         ([], {"block_reason": "JAILBREAK"}, "safety"),
-        ([], {"finish_reason": "RECITATION"}, "error"),
+        ([], {"finish_reason": "RECITATION"}, "bad_response"),
     ],
     ids=[
         "response_safety",
@@ -65,19 +65,19 @@ def test_content_filter_reasons(parts, details, expected):
 
 def test_message_used_when_body_missing():
     assert classify_failure(ContentFilterError("Content filter triggered. Finish reason: 'SAFETY'")) == "safety"
-    assert classify_failure(ContentFilterError("Content filter triggered. Finish reason: 'RECITATION'")) == "error"
+    assert classify_failure(ContentFilterError("Content filter triggered. Finish reason: 'RECITATION'")) == "bad_response"
 
 
 @pytest.mark.parametrize(
-    "exc",
+    ("exc", "expected"),
     [
-        ModelHTTPError(500, "gemini", {"error": {"message": "internal"}}),
-        ModelHTTPError(429, "gemini", {"error": {"status": "RESOURCE_EXHAUSTED"}}),
-        ModelAPIError("gemini", "connection reset"),
-        UnexpectedModelBehavior("Exceeded maximum output retries"),
-        RuntimeError("boom"),
+        (ModelHTTPError(500, "gemini", {"error": {"message": "internal"}}), "api_error"),
+        (ModelHTTPError(429, "gemini", {"error": {"status": "RESOURCE_EXHAUSTED"}}), "api_error"),
+        (ModelAPIError("gemini", "connection reset"), "api_error"),
+        (UnexpectedModelBehavior("Exceeded maximum output retries"), "bad_response"),
+        (RuntimeError("boom"), "internal"),
     ],
     ids=["http_500", "http_429", "api_error", "unexpected", "other"],
 )
-def test_other_failures_are_error(exc):
-    assert classify_failure(exc) == "error"
+def test_other_failures(exc, expected):
+    assert classify_failure(exc) == expected

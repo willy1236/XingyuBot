@@ -136,7 +136,7 @@ reply_agent = Agent(
 
 
 @cache
-def _base_config() -> dict[str, Any]:
+def config_base() -> dict[str, Any]:
     """全域設定版本的內容：與伺服器無關，行程內只組一次。讀 persona.md，放 thread。"""
     return {
         "persona": persona.shared_persona(),
@@ -163,7 +163,7 @@ def _base_config() -> dict[str, Any]:
 def _register_version(supplement: str | None, serves: bool) -> str | None:
     """版本只供事後分析，算不出來不能擋住回覆。"""
     try:
-        return config_version.register(_base_config(), supplement, serves)
+        return config_version.register(config_base(), supplement, serves)
     except Exception:
         _log.exception("config version unavailable")
         return None

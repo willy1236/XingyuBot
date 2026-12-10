@@ -42,6 +42,14 @@ AI_LOG_ENTRY = {
     "reply_message_id",
     "outcome",
     "reply_deleted_at",
+    "failure_kind",
+    "sent_requests",
+    "input_tokens",
+    "output_tokens",
+    "duration_ms",
+    "config_version",
+    "base_version",
+    "tool_calls",
 }
 AI_SAFETY_EVENT = {
     "id",
