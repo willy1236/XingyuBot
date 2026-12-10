@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import importlib
 import pkgutil
+import subprocess
 import threading
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class TestModel:
     def test_chat_model_is_google_model_and_cached(self):
         from pydantic_ai.models.google import GoogleModel
+
         from starlib.ai_chat.model import chat_model
 
         first = chat_model()
@@ -42,12 +44,44 @@ class TestModel:
 
 
 class TestPersona:
-    def test_system_prompt_is_persona_md(self):
-        from starlib.ai_chat.persona import system_prompt
+    """persona.md 不進 repo，只存在本機與正式機；測試用 tmp_path 的假檔，不依賴 repo 裡有它。"""
 
-        persona = (ROOT / "starlib" / "ai_chat" / "persona.md").read_text(encoding="utf-8")
-        assert persona.strip(), "persona.md 不能是空的"
-        assert system_prompt(next_guild_id()).strip() == persona.strip()
+    @pytest.fixture(autouse=True)
+    def fresh_cache(self):
+        from starlib.ai_chat import persona
+
+        persona._persona.cache_clear()
+        yield
+        persona._persona.cache_clear()
+
+    def test_system_prompt_is_persona_md(self, tmp_path, monkeypatch):
+        from starlib.ai_chat import persona
+
+        text = "# 星羽\n\n測試用的角色設定。\n第二段。\n"
+        path = tmp_path / "persona.md"
+        path.write_text(text, encoding="utf-8")
+        monkeypatch.setattr(persona, "PERSONA_PATH", path)
+
+        assert persona.system_prompt(next_guild_id()) == text
+
+    def test_missing_persona_md_raises_with_copy_hint(self, tmp_path, monkeypatch):
+        from starlib.ai_chat import persona
+
+        monkeypatch.setattr(persona, "PERSONA_PATH", tmp_path / "persona.md")
+
+        with pytest.raises(FileNotFoundError) as exc_info:
+            persona.system_prompt(next_guild_id())
+        assert "persona.example.md" in str(exc_info.value)
+
+    def test_persona_md_ignored_and_example_committed(self):
+        ignored = subprocess.run(
+            ["git", "check-ignore", "-q", "starlib/ai_chat/persona.md"], cwd=ROOT, capture_output=True
+        )
+        assert ignored.returncode == 0, "starlib/ai_chat/persona.md 要被 .gitignore 排除"
+
+        example = ROOT / "starlib" / "ai_chat" / "persona.example.md"
+        assert example.is_file(), "repo 要附 persona.example.md 範本"
+        assert example.read_text(encoding="utf-8").strip(), "persona.example.md 不能是空的"
 
 
 # ── 伺服器開關 ────────────────────────────────────────────
