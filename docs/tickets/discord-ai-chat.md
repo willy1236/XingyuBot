@@ -15,7 +15,7 @@
   - **指令慣例**：cog 繼承 `Cog_Extension`，`starDiscord/cmds/` 每個檔自動載入；`SlashCommandGroup("channel", "<中文說明>", name_localizations=ChoiceList.name("channel"))`，名稱的中文在 `database/command_name.json`。只允許發起者操作的 View 先例：`starDiscord/uiElement/view.py` 的 `OwnerOnlyView`、`ConfirmView`。
   - **排程與保留期**：`starDiscord/cmds/task.py` 的 `on_ready` 註冊 job（`debug_mode` 時不註冊）；30 天保留的先例是 `starlib/twitch_enforcement.py`（`RETENTION_DAYS`、`_cutoff()`、`purge_expired()`，每天 04:10 的 `purge_twitch_enforcement_log`）。時區：`starlib.utils.nowtz()` 是固定 +8。
   - **快取**：同一個 process，後台改完直接更新 bot 的記憶體狀態（例：`settings.py` 寫完呼叫 `sqldb.refresh_voice_time_counter_cache()`）。`starlib/database/postgresql/cache.py` 有 `TTLCache`。
-  - **Minecraft 伺服器**：`starDiscord/cmds/owner.py` 的 `/mcserver` 指令群組只註冊在 `starlib/instance.py` 的 `mcserver_guilds`（啟動時從 DB 讀）。`panel`（`starDiscord/uiElement/view.py` 的 `McServerPanel`）經 `mcsm_api`（`starlib/providers/general/others.py` 的 `McsManagerAPI`）啟動、停止、更新實例，權限是 Level2（`starDiscord/checks.py` 的 `has_privilege_level`）或伺服器層級 Manage Channels。`McsManagerAPI` 是同步的 `requests`（每個請求逾時 15 秒），啟動與停止只送出指令，面板每 10 秒查一次狀態、最多 20 次。`quary`（查任意 IP）與 `list`（掃區網）不經 MCSM。實例設定的寫入端點是 `PUT /api/protected_instance/instance_update`（一般使用者的 key 可用，每 3 秒限一次；沒帶的欄位保留原值）；bot 目前沒有呼叫它。
+  - **Minecraft 伺服器**：`starDiscord/cmds/owner.py` 的 `/mcserver` 指令群組只註冊在 `starlib/instance.py` 的 `mcserver_guilds`（啟動時從 DB 讀）。`panel`（`starDiscord/uiElement/view.py` 的 `McServerPanel`）經 `mcsm_api`（`starlib/providers/general/others.py` 的 `McsManagerAPI`）啟動、停止、更新實例，權限是伺服器層級 Manage Channels 或 bot 擁有者（`starDiscord/checks.py` 的 `mcserver_operator`）。`McsManagerAPI` 是同步的 `requests`（每個請求逾時 15 秒），啟動與停止只送出指令，面板每 10 秒查一次狀態、最多 20 次。`quary`（查任意 IP）與 `list`（掃區網）不經 MCSM。實例設定的寫入端點是 `PUT /api/protected_instance/instance_update`（一般使用者的 key 可用，每 3 秒限一次；沒帶的欄位保留原值）；bot 目前沒有呼叫它。
   - **回報頻道**：`DiscordBot.error` 送 `ERROR_REPORT`，`_report_channel(channel_id, purpose)` 會處理頻道不存在。
   - **DB 遷移**：沒有遷移工具；`create_sqldb()` 對所有 model 的 schema 執行 `CREATE SCHEMA IF NOT EXISTS` 後 `create_all`，新表與新 schema 自動建立，既有表加欄位要手動 `ALTER TABLE`。
   - **測試**：`tests/<功能>/`，`repo` fixture 包外層交易；後台測試用 `dashboard_env`，ops 測試用 `FakeBot` 掛在 `sclient.bot`（`tests/dashboard/test_ops_system.py`）；假憑證在 `tests/helpers/seed.py`。Pydantic AI 測試用它自帶的 `TestModel`／`FunctionModel` 搭配 `agent.override(model=...)`，不打真的 Gemini。
@@ -821,7 +821,7 @@ graph LR
 - [ ] 幾分鐘前問過、伺服器之後被別人關掉，再問一次：bot 重新查詢，回答目前的狀態。
 - [ ] 問某個 IP 或沒登記的伺服器：bot 回覆只能查已登記的伺服器，不對該位址發出任何連線。
 - [ ] 不在 `mcserver_guilds` 的伺服器：模型沒有查詢與操作的 tool，被問到時說這裡沒有提供，不透露、也不編造任何伺服器狀態。
-- [x] Level2 或有伺服器層級 Manage Channels 的成員說「把 <名稱> 開起來」：回覆附提案「Minecraft 伺服器 <名稱>：離線 → 運行」；本人按確認後該項顯示套用中，伺服器進入運行後標 ✅。停止同理。
+- [x] bot 擁有者或有伺服器層級 Manage Channels 的成員說「把 <名稱> 開起來」：回覆附提案「Minecraft 伺服器 <名稱>：離線 → 運行」；本人按確認後該項顯示套用中，伺服器進入運行後標 ✅。停止同理。
 - [x] 啟動請求逾時，但伺服器實際已在啟動：照常等到運行後標 ✅。
 - [x] 有權限的成員說「更新 <名稱>」，該伺服器是離線且 MCSM 設有更新指令：提案「Minecraft 伺服器 <名稱>：離線 → 更新」；確認後該項顯示套用中直到 MCSM 的更新流程結束，標 ✅ 並附註「更新流程已結束，結果請查看 MCSManager 終端輸出」。
 - [x] 送出更新後 MCSM 沒有進入更新（例如送出前一刻有人用面板啟動了伺服器）：該項不標 ✅；伺服器仍離線時標「更新沒有開始，請到 MCSManager 查看」，狀態已變時標「設定已被變更，目前：<狀態>」。
@@ -831,7 +831,7 @@ graph LR
 - [x] 要求更新運行中的伺服器（前面沒有排停止）：bot 說明只有停止時能更新，不貼提案；要求更新沒設更新指令的伺服器：bot 說明沒有設定更新指令，不貼提案。
 - [x] 一則提案同時有人格微調與「開生存服」：人格微調先套用並寫回 ✅，伺服器那項顯示套用中，完成後再更新結果。
 - [x] 兩則提案在幾秒內先後確認啟動同一台：先確認的標 ✅，後確認的標「設定已被變更，目前：運行」，不標拒絕。
-- [x] 兩種權限都沒有的成員：不貼提案、也不查 MCSM，bot 說明需要 Manage Channels 或 Level2；MCSM 連不上時也是這個說明。
+- [x] 兩種權限都沒有的成員：不貼提案、也不查 MCSM，bot 說明需要 Manage Channels 或 bot 擁有者；MCSM 連不上時也是這個說明。
 - [x] 確認前失去權限：該項標「權限不足」，不送出任何指令。
 - [x] 確認前伺服器狀態已被別人改變：該項標「設定已被變更，目前：<狀態>」，不送出指令；確認前實例在 MCSM 被刪除：標「設定已被變更，目前：伺服器已不存在」。
 - [x] 確認前更新指令被清掉：該項標「這台伺服器沒有設定更新指令」，不送出更新指令。
@@ -841,7 +841,7 @@ graph LR
 - [x] 名稱對到多台或對不到：bot 列出可選的名稱反問，不貼提案。
 - [x] MCSM 連不上：查詢、提案、套用都回「目前連不到 MCSManager」；MCSM 節點離線（含提案後、確認前才斷線）：回「MCSManager 節點目前離線」；MCSM 拒絕操作（例如啟動失敗）：該項標「MCSManager 拒絕了這個操作，請到 MCSManager 查看」。以上都不標「套用失敗」、不送 Sentry；回覆、embed 與 log 都不含 API key 或帶 key 的網址。
 - [x] 面板網頁或 `/mcserver panel` 用同一個 MCSM 帳號剛送出更新，3 秒內 AI 也送出：AI 那項自動等一下再送一次，不標失敗。
-- [x] `/mcserver panel` 的權限行為不變，且與 AI 判斷有權限的成員是同一群人（測試斷言）。
+- [x] `/mcserver panel` 與 AI 判斷有權限的成員是同一群人：伺服器層級 Manage Channels 或 bot 擁有者（測試斷言）。
 
 **實作設計**
 - 後端：
@@ -859,17 +859,17 @@ graph LR
       - 其他狀態碼（MCSM 把操作錯誤一律回 500 加原因）：再查一次 `get_servers()`。該實例是佔位 → `McServerNodeOffline`；不在清單 → `get` 回 None、`send` 丟 `McServerMissing`；其他 → `McServerRejected`「MCSManager 拒絕了這個操作，請到 MCSManager 查看」。這次查清單本身失敗 → `McServerUnavailable`。
       - 限流：`update_server` 與 A-19 的寫入端點有 MCSM 的每 3 秒一次限制（同一個 MCSM 使用者加路徑，不分實例），撞到時也是 500。`send("update")` 遇到 500 時等 `RATE_LIMIT_RETRY_SECONDS = 3.5` 秒重送一次，仍失敗才進上面的分類。限流在執行前檢查，被擋的請求沒有執行，重送不會重複。bot 自己的寫入每條路徑一把 lock 與一個時間戳，同一路徑兩次至少隔 3 秒，不同路徑不互相等。
       - 節流：MCSM 每個 session 每秒限 8 次請求（`permission.ts` 的 `requestSpeedLimit`），超過回 500，與操作被拒分不開；bot 所有 `APICaller` 共用 `requests.Session` 的 cookie，面板也算同一份額度。本模組每次請求前經 `_pace()`，滑動一秒內最多 `REQUESTS_PER_SECOND = 6` 次，超過就睡到最舊那次滿一秒。
-  - `starDiscord/checks.py`：抽出 `async has_privilege(user_id, level) -> bool` 給 `has_privilege_level` 用，另加 `async is_mcserver_operator(member) -> bool`（`member.guild_permissions.manage_channels` 或 `has_privilege(member.id, PrivilegeLevel.Level2)`）與 `mcserver_operator()` check（沒過丟與現在相同的權限錯誤訊息）。身分服務連不上且沒有紀錄時視為一般使用者。
+  - `starDiscord/checks.py`：`async is_mcserver_operator(bot, member) -> bool`（`member.guild_permissions.manage_channels` 或 `await bot.is_owner(member)`）與 `mcserver_operator()` check（沒過丟「權限錯誤：你沒有權限使用此指令」的 `ApplicationCommandError`）。
   - `starDiscord/cmds/owner.py`：`/mcserver panel` 的 `check_any(...)` 換成 `mcserver_operator()`，面板與 AI 只有一份定義。
   - `starDiscord/ai_chat/proposal.py`：
-    - `Permission` 加 `"mcserver_operator"`，`PERMISSION_NAMES` 對應「Manage Channels 或 Level2」；`_has_permission` 改成 async 的 `has_permission`，以 `match` 窮舉每個 `Permission`（`assert_never` 讓型別檢查擋住漏掉的值）：`mcserver_operator` 走 `is_mcserver_operator`，其他值看 `guild_permissions` 的對應欄位。`propose`、`_apply` 與 tool 的事前檢查都經這一個函式，tool 改呼叫公開的 `has_permission`。
+    - `Permission` 加 `"mcserver_operator"`，`PERMISSION_NAMES` 對應「Manage Channels 或 bot 擁有者」；`_has_permission` 改成 async 的 `has_permission(bot, member, permission)`，以 `match` 窮舉每個 `Permission`（`assert_never` 讓型別檢查擋住漏掉的值）：`mcserver_operator` 走 `is_mcserver_operator`（所以要帶 bot；`ProposalView` 建立時傳入 bot），其他值看 `guild_permissions` 的對應欄位。`propose`、`_apply` 與 tool 的事前檢查都經這一個函式，tool 改呼叫公開的 `has_permission`。
     - `ChangeItem` 加類別屬性 `slow: bool = False` 與欄位 `after_key: str | None = None`（必須先成功的前一項的 key）。
     - `confirm` 以 key 記下每項的成敗。套用某項前，`after_key` 那項失敗或沒套用時直接標「前一項（<前一項的 label>：<前一項的 after>）沒有完成，這項沒有執行」，不呼叫 `apply`、也不查權限。前後相依只由框架判斷，`apply` 不從伺服器狀態推論前一項的成敗。
     - 套用順序：先依提案順序套用 `slow` 為 False 的項目；有 `slow` 項目時，先把結果寫回一次（已套用的標 ✅／❌，`slow` 項目標「⏳ 套用中」，footer「套用中…」），再依提案順序逐項套用 `slow` 項目，每完成一項就寫回一次，最後 footer「已套用」並寫 `ai_proposal`。沒有 `slow` 項目時行為與現在相同。
   - `starDiscord/ai_chat/tools/mcserver.py`（新），所有 tool 都用 `Tool(..., prepare=...)` 在 `ctx.deps.guild.id not in mcserver_guilds` 時回 None，其他伺服器的請求裡沒有它們。MCSM 呼叫一律 `await run_mcsm(...)`，每次只佔 worker 一個 HTTP 請求；四種 MCSM 例外轉成各自的文字回給模型（`McServerMissing` 回名稱對不到）。
     - `query_mcserver_status(server: str | None)`：`async with asyncio.timeout(FIND_DEADLINE_SECONDS)`（30 秒，含在 executor 排隊的時間）包住 `run_mcsm(find, ...)`，逾時回「目前連不到 MCSManager」，thread 裡的請求自己結束。有符合時回 `list[ServerState]`，有幾台沒查到時改回 `{"servers": [...], "unavailable": [名稱]}`；沒有符合時回附上可查名稱的文字。狀態碼與 `reachable` 的意思寫在 tool 說明裡。
     - `propose_mcserver_action(server: str, action: Literal["start", "stop", "update"])`，`sequential=True`。
-      - 進 tool 先 `has_permission(speaker, "mcserver_operator")`，沒有就回 `permission_denied("mcserver_operator")`，不查 MCSM。
+      - 進 tool 先 `has_permission(bot, speaker, "mcserver_operator")`，沒有就回 `permission_denied("mcserver_operator")`，不查 MCSM。
       - 用名稱解析出唯一一台，模型不必先查詢；不是唯一一台時回名稱清單、不加入。
       - 預期狀態：提案中這台已有動作時，取最後一個動作的結束狀態（啟動 → 運行，停止與更新 → 離線），否則取目前狀態。啟動與更新要求預期狀態是離線、停止要求是運行，更新另要求 `updatable`；不符時回原因、不加入。
       - `key="mcserver:<server_id>:<action>"`；這個 key 已在提案中時回「這台伺服器的<動作>已在提案中」，不呼叫 `propose`。同一台最多三個不同動作，依加入順序套用。
@@ -892,6 +892,7 @@ graph LR
 
 **風險 / 實作注意**：
 - 以下是使用者的決定：
+  - 操作 Minecraft 伺服器的權限是伺服器層級 Manage Channels 或 bot 擁有者，`/mcserver panel` 與 AI 共用 `is_mcserver_operator`；bot 不設權限等級。
   - 查詢與啟停的對象是 MCSM 登記的全部實例，與面板選單相同，不另外濾掉非 Minecraft 的實例。
   - 查狀態不回連線 IP，要 IP 用面板的「取得IP位置」。
   - 提案裡的 Minecraft 操作排在其他項目之後套用：其他項目先寫回結果，Minecraft 操作逐項完成後再更新訊息。
@@ -936,7 +937,7 @@ graph LR
 - [x] 新的次數上限不是 -1 或 1～100：bot 說明範圍，不貼提案；目前值是 0 或大於 100 時照樣能顯示與修改。
 - [x] 自動重啟關閉時改次數上限：提案該項附註「自動重啟目前關閉，這個上限不會生效」，不擋套用。
 - [ ] 要求改啟動指令、停止指令、工作目錄、環境變數或 RCON：bot 回覆這項不能用對話改，不貼提案。
-- [x] 沒有 Manage Channels 也沒有 Level2：不貼提案、不查 MCSM，說明需要的權限；確認前失去權限標「權限不足」。
+- [x] 不是 bot 擁有者也沒有 Manage Channels：不貼提案、不查 MCSM，說明需要的權限；確認前失去權限標「權限不足」。
 - [x] 確認前有人在 MCSManager 改了同一項：該項標「設定已被變更，目前：<值>」；實例被刪除：標「設定已被變更，目前：伺服器已不存在」。
 - [x] 提案後 MCSM 連不上或節點離線，再按確認：該項標「目前連不到 MCSManager」或「MCSManager 節點目前離線」，不標「套用失敗」。
 - [x] 面板網頁用同一個 MCSM 帳號剛改過設定，3 秒內 AI 也送出：AI 那項自動等一下再送一次，不標失敗。

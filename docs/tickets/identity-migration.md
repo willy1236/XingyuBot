@@ -10,7 +10,6 @@
   - 掛在 `cloud_user.id` 的業務資料：`music_playlist.user_id`、`netbird_binding.user_id`（PK）、`external_account` 的非 Discord 列、`cloud_user` 自己的雲端資料夾欄位。
   - 入口：[checks.py](../../starDiscord/checks.py) 的 `ensure_registered()` 把 `CloudUser` 掛到 `ctx.cuser`，未註冊就跳 `RegisterView`（建新帳號或用綁定碼綁舊帳號）；`has_privilege_level()` 查 `cloud_user.privilege_level`，以 `_user_cache`（記憶體 TTL 300 秒）快取。
   - auth server 內部 API：`GET /v1/passports/discord/{id}` 回 `accountId`、`username`、`name`、`roles`（身分組代號）、`passports`、`suspended`，查無此人 404；`GET /v1/accounts/{id}` 對被併掉的 id 回存續者並帶 `mergedFrom`。以 `Authorization: Bearer <金鑰>` 呼叫，compose 把它發布在 host 的 `127.0.0.1:8002`。auth.env 的 `DOMALYZE_IDENTITY_INTERNAL_API_KEYS` 已有 `xingyubot` 這把金鑰。
-  - 身分組代號規則是 `^[a-z0-9][a-z0-9-]{0,63}$`，只能小寫，`PrivilegeLevel` 的名稱（`Level1`）不能直接當代號。
 - 這次會動到的既有部位：
   - `starlib/database/postgresql/models.py`、`client.py`（`UserRepository`、`MusicPlaylistRepository`）
   - `starlib/settings.py`、`.env.example`
@@ -26,7 +25,7 @@
   - 業務資料綁域民（`account_id`），不綁 Discord 或其他外部 ID。Discord 帳號改連到別的域民，只改變它登入哪一位域民，兩位域民各自的資料都不動；只有域民合併、或臨時 ID 轉正式時才搬資料。
   - 重查 TTL：臨時與正式 ID 都是 1 小時。
   - 雲端資料夾（`/drive`）的資料改存新表 `drive_share`，掛新使用者 ID，照「一人一筆」規則轉換與合併。
-  - 權限這次只接上 auth server 的身分組：身分組代號對照權限等級的表由設定提供，代號之後再定；對照沒設定前所有人都是一般使用者。
+  - bot 不設權限等級（使用者決定）：管理操作看 Discord 伺服器權限或 bot 擁有者，不讀 auth server 的身分組。
   - 合併時捨棄的 NetBird 綁定，NetBird 上的群組不動，記 log 給管理員整理。
   - 上線時機：T-01～T-07 完成就切換，不等大撈油水杯。
   - 轉換驗收：各表轉換前後筆數相符，加上抽查所有管理員與 5 位歌單最多的使用者。
@@ -51,7 +50,7 @@ flowchart LR
 | 1 | T-01 | [共用] 身分解析器：由 Discord ID 取得使用者 ID | 無 | — | T-02～T-07 依賴 |
 | 2 | T-02 | 沒註冊的人也能直接建立和使用歌單 | T-01 | — | 骨架切片，第一次打通 auth server |
 | 3 | T-03 | 沒註冊的人也能用 VPN、NetBird、Minecraft、雲端資料夾綁定 | T-01 | A | |
-| 4 | T-05 | 管理員權限改由 auth server 的身分組決定 | T-01 | A | |
+| 4 | T-05 | 管理操作只看 Discord 權限或 bot 擁有者 | 無 | A | |
 | 5 | T-06 | 被停權的人不能用需要使用者 ID 的功能 | T-02 | A | |
 | 6 | T-04 | `/user_info` 顯示析域帳號狀態 | T-03 | B | |
 | 7 | T-07 | 註冊析域帳號後，bot 裡的資料自動接到正式帳號 | T-02、T-03 | B | |
@@ -61,18 +60,17 @@ flowchart LR
 flowchart TD
     T01[T-01 共用 身分解析器] --> T02[T-02 歌單 骨架]
     T01 --> T03[T-03 VPN NetBird MC 雲端資料夾]
-    T01 --> T05[T-05 權限]
     T02 --> T06[T-06 停權]
     T03 --> T04[T-04 user_info]
     T02 --> T07[T-07 資料自動接上]
     T03 --> T07
     T04 --> T08[T-08 轉換與上線]
-    T05 --> T08
+    T05[T-05 權限] --> T08
     T06 --> T08
     T07 --> T08
 ```
 
-T-03、T-05 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再開工。
+T-03 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再開工。
 
 ## 任務卡
 
@@ -82,7 +80,7 @@ T-03、T-05 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再�
 
 **範圍**
 - 包含：auth server adapter、`discord_identity` 表、規格〈解析流程〉的全部分支、新的指令 decorator `with_identity()`、設定項。
-- 不包含：ID 改變時搬資料的內容（T-07，這裡只呼叫介面）；停權擋下（T-06）；身分組換算權限（T-05）；移除舊的 `ensure_registered`（T-08）。
+- 不包含：ID 改變時搬資料的內容（T-07，這裡只呼叫介面）；停權擋下（T-06）；移除舊的 `ensure_registered`（T-08）。
 
 **驗收條件**
 - [x] auth server 回 404 且沒有紀錄：發一個新的臨時 ID 並寫入紀錄；同一個 Discord ID 再呼叫拿到同一個 ID。
@@ -242,41 +240,38 @@ T-03、T-05 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再�
 
 
 
-### T-05 管理員權限改由 auth server 的身分組決定
+### T-05 管理操作只看 Discord 權限或 bot 擁有者
 
-**使用者價值**：管理員在 auth server 加減身分組、在 bot 設定好對照，就能調整 bot 權限，不必改 bot 資料庫。
+**使用者價值**：操作 Minecraft 伺服器與除錯指令的權限只看 Discord 伺服器權限與 bot 擁有者，不必註冊析域帳號，也不必在 auth server 維護任何身分組。
 
 **範圍**
-- 包含：`has_privilege_level` 改讀身分組；身分組代號對照表的設定項；`mcserver panel` 拿掉 `ensure_registered`。
-- 不包含：決定身分組代號、在 auth server 建身分組與指派管理員（之後另行設定，不擋這次上線）。
+- 包含：bot 不設權限等級（使用者決定）；`/mcserver panel` 看伺服器層級 Manage Channels 或 bot 擁有者，不需要註冊；除錯指令只限 bot 擁有者。
+- 不包含：auth server 身分組的應用，T-01 紀錄裡的 `roles` 照樣保存，bot 不據以判斷權限。
 
 **驗收條件**
-- [ ] 對照表設定某身分組為 Level2 後，有該身分組的人能用 `/mcserver panel`，沒有的人收到權限錯誤。
-- [x] 對照表沒設定時所有人都是一般使用者，bot 照常啟動。
-- [x] 同時有多個對應身分組時取最高等級。
-- [x] 臨時使用者一律當一般使用者。
-- [ ] auth server 連不上、沒有紀錄的人當一般使用者；有紀錄的人沿用紀錄裡的身分組。
-- [x] 停權中的人當一般使用者。
-- [x] 沒用過 bot 的人執行權限指令時不會被發臨時 ID。
+- [x] 有伺服器層級 Manage Channels 的成員能用 `/mcserver panel`。
+- [x] bot 擁有者沒有 Manage Channels 也能用 `/mcserver panel`。
+- [x] 兩者都不是的成員收到權限錯誤；只在頻道層級有 Manage Channels 不算。
+- [x] 沒用過 bot 的人執行 `/mcserver panel` 不會被發臨時 ID。
+- [x] 除錯指令只有 bot 擁有者能用。
 
 **實作設計**
-- 資料：無異動，用 T-01 紀錄裡的 `roles`。
-- 後端：`starlib/settings.py` 加 `PRIVILEGE_ROLES`（JSON，身分組代號 → 等級數字，例如 `{"some-role": 2}`，預設 `{}`），啟動時驗證數字是合法的 `PrivilegeLevel`；`starlib/identity` 加 `privilege_of(identity: BotIdentity | None) -> PrivilegeLevel`。`.env.example` 同步。
-- 前端：[checks.py](../../starDiscord/checks.py) `has_privilege_level` 改成 async predicate，呼叫 `resolve_identity(ctx.author.id, create=False)`，`IdentityUnavailable` 當 `None`。[owner.py:342](../../starDiscord/cmds/owner.py#L342) 拿掉 `@ensure_registered()`，該指令沒用到 `ctx.cuser`。[debug.py:183](../../starDiscord/cmds/debug.py#L183) 不用改。
+- 資料：無異動。
+- 後端：無；設定裡沒有權限相關的項目。
+- 前端：[checks.py](../../starDiscord/checks.py) 的 `is_mcserver_operator(bot, member)`：伺服器層級 `manage_channels` 或 `bot.is_owner(member)`；指令 check `mcserver_operator()` 呼叫它，失敗丟 `ApplicationCommandError`。`/mcserver panel`（[owner.py](../../starDiscord/cmds/owner.py)）掛 `mcserver_operator()`、不掛 `ensure_registered`；AI 對話的 Minecraft 提案（discord-ai-chat A-18、A-19）也呼叫 `is_mcserver_operator`，面板與 AI 只有一份定義。[debug.py](../../starDiscord/cmds/debug.py) 的除錯指令用 `commands.is_owner()`。
 
-**依賴**：T-01（`roles` 來源）
+**依賴**：無
 
-**風險 / 實作注意**：`commands.check_any` 搭 async predicate 在 py-cord 可用，改完確認 `check_any(has_privilege_level, has_guild_permissions)` 兩邊仍是 OR。
+**風險 / 實作注意**
+- 同一個指令疊兩層 `commands.check` 會讓 check 失效（`/mcserver panel` 曾因此不設防），權限只用單一 check 表達。
+- `mcserver_operator()` 不呼叫身分解析，所以沒用過 bot 的人執行時不會被發臨時 ID。
 
-**進度**：實作完成（2026-10-21）
-- commit：0ca3c53、943d571、7aa1907
+**進度**：實作完成（2026-12-10）
+- commit：b20009c1
 - 使用者決定：
-  - 範圍擴大到 `starDiscord/cmds/error.py`，`CheckAnyFailure` 回權限錯誤。
-  - `PRIVILEGE_ROLES` 的鍵也驗證身分組代號規則。
-  - `CheckAnyFailure` 不補測試。
-- 發現：原本的 `/mcserver panel` 因雙層 `commands.check` 實際上不設防，現在已修正。`PRIVILEGE_ROLES` 設好之前，只有有 `manage_channels` 的人能用。
-- 實作細節：`VALID_PRIVILEGE_VALUES` 寫死在 `settings.py`，避免循環 import，由 `test_valid_values_match_enum` 守住。
-- 驗收勾選依據 `test/test_privilege.py`。沒勾的兩條：第 1 條要 `/mcserver panel` 本身的實測（測試只到 `has_privilege_level` 與 `check_any` 的 OR 行為）；第 5 條只測到連不上當一般使用者，「有紀錄的人沿用紀錄」是解析器行為，不在這三個測試檔內。
+  - bot 不設權限等級；操作 Minecraft 伺服器看伺服器層級 Manage Channels 或 bot 擁有者；除錯指令只限 bot 擁有者。
+  - 範圍擴大到 `starDiscord/cmds/error.py`，`CheckAnyFailure` 回權限錯誤，不補測試。
+- 驗收勾選依據 `tests/ai_chat/test_mcserver_operator.py`（面板 check 與 `is_mcserver_operator` 對照 Manage Channels、bot 擁有者、頻道層級權限）；「不發臨時 ID」與「除錯指令」依程式碼：`mcserver_operator()` 不呼叫 `resolve_identity`，除錯指令只掛 `commands.is_owner()`。
 - 未驗：`/mcserver panel` 的真 bot 實測。
 
 ### T-06 被停權的人不能用需要使用者 ID 的功能
@@ -285,7 +280,6 @@ T-03、T-05 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再�
 
 **範圍**
 - 包含：`with_identity` 擋停權；歌單 autocomplete 與音樂面板歌單按鈕擋停權。
-- 不包含：權限降級（T-05）。
 
 **驗收條件**
 - [ ] 停權中的人執行 `/playlist`、`/game netbird`、`/minecraft set`、`/user_info` 收到「你的析域帳號已停權，無法使用此功能」。
@@ -368,7 +362,7 @@ T-03、T-05 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再�
 
 **範圍**
 - 包含：一次性轉換腳本、正式機 schema 異動、上線前置（env、備份）、移除舊的身分程式碼。
-- 不包含：網站登入恢復（規格非目標，另案 OIDC）；權限身分組的設定（T-05 已說明，之後另行設定）。
+- 不包含：網站登入恢復（規格非目標，另案 OIDC）。
 
 **驗收條件**
 - [x] 轉換腳本 `--dry-run` 列出每個 `cloud_user` 的主帳號、轉換結果（正式 `account_id` 或臨時）、各表要搬的筆數、`privilege_level > 0` 的管理員與其析域帳號，資料庫不變。
@@ -424,7 +418,6 @@ T-03、T-05 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再�
 - 上線紀錄（2026-10-21）：`/etc/xingyubot/env` 補上兩個變數（第一次填的金鑰少一個字元，auth server 回 401、dry-run 中止且資料庫未變動，改由指令直接從 auth.env 取值後通過）→ 備份 → 停 bot → 部署 `3db9dd1` → dry-run → 正式轉換 → 啟動。30 個 `cloud_user` 中正式 1、臨時 29，沒有撞號、沒有略過，筆數前後相符。報告存在 shark 的 `~/identity-dry-run.json`、`~/identity-migration.json`。
 - 上線順序與卡片不同：先停 bot 再 push `main`，因為 service 每次啟動前會 `git pull` 且 `Restart=on-failure`，提早 push 的話 bot 一當掉就會拉新版、在舊 schema 上發臨時 ID，轉換腳本就會中止。
 - shark-ansible `docs/deploy-checklist.md` 不用改：XingyuBot 段寫的是「變數見 `.env.example`」，切換步驟只跑一次。
-- 待處理：管理員 cloud_user 1 的 `roles` 為空、cloud_user 6 尚未註冊；`PRIVILEGE_ROLES` 設定好之前 bot 裡沒有管理員。
 - 未驗：第 3、6 條要在真 bot 上實測。
 
 ## 開工前待決
