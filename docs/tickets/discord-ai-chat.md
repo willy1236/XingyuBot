@@ -845,26 +845,29 @@ graph LR
 
 **實作設計**
 - 後端：
-  - `starlib/providers/general/models.py`：`McsmServerSummary` 加 `status: McsmInstanceStatus`（`/api/auth?advanced=true` 的實例項目有這個欄位），佔位判斷要用。
-  - `starlib/mcserver.py`（新）：MCSM 單次呼叫的唯一入口，同步函式，由呼叫端放 thread；不在這裡睡眠或等待。
+  - `starlib/providers/general/models.py`：`McsmServerSummary` 加 `status: McsmInstanceStatus`（`/api/auth?advanced=true` 的實例項目有這個欄位），佔位判斷要用；佔位名稱 `MCSM_PLACEHOLDER_NAME = "-- Unknown --"` 定義在這裡。
+  - `starlib/providers/general/others.py`：`McsManagerAPI.get_servers` 在 advanced 清單之外再查一次不帶 advanced 的 `GET /api/auth`（不問節點），advanced 清單沒列到的實例補成佔位項目（`MCSM_PLACEHOLDER_NAME`、狀態 `Busy`）。MCSM v10.22.2 的 advanced 清單逐台問節點，節點回應太慢的那台直接略過，不補的話會被當成實例不存在。
+  - `starlib/mcserver.py`（新）：MCSM 單次呼叫的唯一入口，同步函式，由呼叫端放 thread；不在這裡等待狀態變化，只有限流與節流的睡眠在這裡。
     - `ServerState`（frozen dataclass）：`server_id`、`name`、`status: McsmInstanceStatus`、`reachable: bool`（`info.mcPingOnline`，運行但為 False 表示 Minecraft 還在啟動）、`players: int`、`max_players: int`、`version: str | None`、`updatable: bool`（`config.updateCommand` 去空白後非空）。`name` 與 `version` 是外部可改的文字，建立時去掉換行、截到 64 字。只有這些欄位會交給模型與寫進 log；`McsmInstance.config` 含 `rconPassword` 與各種指令，不得離開本模組。
-    - `find(name: str | None) -> list[ServerState]`：以 `mcsm_api.get_servers()` 的清單比對名稱（不分大小寫，完全相同優先，否則子字串），只對符合的呼叫 `get_server_detail`；`None` 回全部。清單裡 `nickname == "-- Unknown --"` 且狀態為 `Busy` 的項目是節點離線時 MCSM 回的佔位，不當成伺服器；全部都是時丟 `McServerNodeOffline`。
+    - `find(name: str | None) -> Found`：以 `mcsm_api.get_servers()` 的清單比對名稱（不分大小寫，完全相同優先，否則子字串），只對符合的呼叫 `get_server_detail`；`None` 回全部。清單裡 `nickname == "-- Unknown --"` 且狀態為 `Busy` 的項目是節點離線或沒回應時的佔位，不當成伺服器；全部都是時丟 `McServerNodeOffline`；有名稱、對不到、但清單裡有佔位時也丟 `McServerNodeOffline`（看不到名稱的那台可能就是要找的）。`Found` 是 `list[ServerState]` 加上 `unavailable: list[str]`：查多台時單台查細節失敗，只把名稱記進 `unavailable`，全部失敗才丟例外。
+    - `ServerState.event_setting(setting: EventSetting) -> bool | int`：以 `match` 窮舉三個設定，A-19 讀寫設定值都經這裡。
     - `get(server_id) -> ServerState | None`：實例不存在回 None。MCSM 對不存在的實例回 500 而不是 404，所以由下面的錯誤分類判斷。
     - `send(server_id, action: Literal["start", "stop", "update"])`：啟停呼叫 `excute_action`，更新呼叫 `update_server`；實例不存在丟 `McServerMissing`。
     - 錯誤分類由一個輔助函式統一處理，對外只有四種例外，皆 `raise ... from None`，不帶原始字串（`requests` 的例外字串含帶 `apikey` 的網址，`from exc` 會在 `exc_info` 的 chain 印出）；另記一筆只含端點路徑與狀態碼的 warning log：
       - `APINetworkError` 沒有 HTTP 狀態碼（連線失敗、逾時），或狀態碼是 502、503、504：`McServerUnavailable`「目前連不到 MCSManager」。
       - `daemon_id` 的 `RuntimeError`：`McServerNodeOffline`「MCSManager 節點目前離線」。
       - 其他狀態碼（MCSM 把操作錯誤一律回 500 加原因）：再查一次 `get_servers()`。該實例是佔位 → `McServerNodeOffline`；不在清單 → `get` 回 None、`send` 丟 `McServerMissing`；其他 → `McServerRejected`「MCSManager 拒絕了這個操作，請到 MCSManager 查看」。這次查清單本身失敗 → `McServerUnavailable`。
-      - 限流：`update_server` 與 A-19 的寫入端點有 MCSM 的每 3 秒一次限制（同一個 MCSM 使用者加路徑，不分實例），撞到時也是 500。`send("update")` 遇到 500 時等 `RATE_LIMIT_RETRY_SECONDS = 3.5` 秒重送一次，仍失敗才進上面的分類。限流在執行前檢查，被擋的請求沒有執行，重送不會重複。bot 自己的呼叫經模組層級的 lock 與時間戳，同一路徑兩次至少隔 3 秒。
+      - 限流：`update_server` 與 A-19 的寫入端點有 MCSM 的每 3 秒一次限制（同一個 MCSM 使用者加路徑，不分實例），撞到時也是 500。`send("update")` 遇到 500 時等 `RATE_LIMIT_RETRY_SECONDS = 3.5` 秒重送一次，仍失敗才進上面的分類。限流在執行前檢查，被擋的請求沒有執行，重送不會重複。bot 自己的寫入每條路徑一把 lock 與一個時間戳，同一路徑兩次至少隔 3 秒，不同路徑不互相等。
+      - 節流：MCSM 每個 session 每秒限 8 次請求（`permission.ts` 的 `requestSpeedLimit`），超過回 500，與操作被拒分不開；bot 所有 `APICaller` 共用 `requests.Session` 的 cookie，面板也算同一份額度。本模組每次請求前經 `_pace()`，滑動一秒內最多 `REQUESTS_PER_SECOND = 6` 次，超過就睡到最舊那次滿一秒。
   - `starDiscord/checks.py`：抽出 `async has_privilege(user_id, level) -> bool` 給 `has_privilege_level` 用，另加 `async is_mcserver_operator(member) -> bool`（`member.guild_permissions.manage_channels` 或 `has_privilege(member.id, PrivilegeLevel.Level2)`）與 `mcserver_operator()` check（沒過丟與現在相同的權限錯誤訊息）。身分服務連不上且沒有紀錄時視為一般使用者。
   - `starDiscord/cmds/owner.py`：`/mcserver panel` 的 `check_any(...)` 換成 `mcserver_operator()`，面板與 AI 只有一份定義。
   - `starDiscord/ai_chat/proposal.py`：
-    - `Permission` 加 `"mcserver_operator"`，`PERMISSION_NAMES` 對應「Manage Channels 或 Level2」；`_has_permission` 改成 async，這個值走 `is_mcserver_operator`，其他值維持看 `guild_permissions`。`propose`、`_apply` 與 tool 的事前檢查都經這一個函式，tool 改呼叫公開的 `has_permission`。
+    - `Permission` 加 `"mcserver_operator"`，`PERMISSION_NAMES` 對應「Manage Channels 或 Level2」；`_has_permission` 改成 async 的 `has_permission`，以 `match` 窮舉每個 `Permission`（`assert_never` 讓型別檢查擋住漏掉的值）：`mcserver_operator` 走 `is_mcserver_operator`，其他值看 `guild_permissions` 的對應欄位。`propose`、`_apply` 與 tool 的事前檢查都經這一個函式，tool 改呼叫公開的 `has_permission`。
     - `ChangeItem` 加類別屬性 `slow: bool = False` 與欄位 `after_key: str | None = None`（必須先成功的前一項的 key）。
     - `confirm` 以 key 記下每項的成敗。套用某項前，`after_key` 那項失敗或沒套用時直接標「前一項（<前一項的 label>：<前一項的 after>）沒有完成，這項沒有執行」，不呼叫 `apply`、也不查權限。前後相依只由框架判斷，`apply` 不從伺服器狀態推論前一項的成敗。
     - 套用順序：先依提案順序套用 `slow` 為 False 的項目；有 `slow` 項目時，先把結果寫回一次（已套用的標 ✅／❌，`slow` 項目標「⏳ 套用中」，footer「套用中…」），再依提案順序逐項套用 `slow` 項目，每完成一項就寫回一次，最後 footer「已套用」並寫 `ai_proposal`。沒有 `slow` 項目時行為與現在相同。
   - `starDiscord/ai_chat/tools/mcserver.py`（新），所有 tool 都用 `Tool(..., prepare=...)` 在 `ctx.deps.guild.id not in mcserver_guilds` 時回 None，其他伺服器的請求裡沒有它們。MCSM 呼叫一律 `await run_mcsm(...)`，每次只佔 worker 一個 HTTP 請求；四種 MCSM 例外轉成各自的文字回給模型（`McServerMissing` 回名稱對不到）。
-    - `query_mcserver_status(server: str | None)`：`async with asyncio.timeout(FIND_DEADLINE_SECONDS)`（30 秒，含在 executor 排隊的時間）包住 `run_mcsm(find, ...)`，逾時回「目前連不到 MCSManager」，thread 裡的請求自己結束。一次回傳全部符合伺服器的 `ServerState`；沒有符合時附上可查的名稱。
+    - `query_mcserver_status(server: str | None)`：`async with asyncio.timeout(FIND_DEADLINE_SECONDS)`（30 秒，含在 executor 排隊的時間）包住 `run_mcsm(find, ...)`，逾時回「目前連不到 MCSManager」，thread 裡的請求自己結束。有符合時回 `list[ServerState]`，有幾台沒查到時改回 `{"servers": [...], "unavailable": [名稱]}`；沒有符合時回附上可查名稱的文字。狀態碼與 `reachable` 的意思寫在 tool 說明裡。
     - `propose_mcserver_action(server: str, action: Literal["start", "stop", "update"])`，`sequential=True`。
       - 進 tool 先 `has_permission(speaker, "mcserver_operator")`，沒有就回 `permission_denied("mcserver_operator")`，不查 MCSM。
       - 用名稱解析出唯一一台，模型不必先查詢；不是唯一一台時回名稱清單、不加入。
@@ -872,11 +875,12 @@ graph LR
       - `key="mcserver:<server_id>:<action>"`；這個 key 已在提案中時回「這台伺服器的<動作>已在提案中」，不呼叫 `propose`。同一台最多三個不同動作，依加入順序套用。
       - 建立 `McServerChange`（`slow=True`、`label="Minecraft 伺服器 <名稱>"`、`before` 預期狀態、`after` 目標狀態或「更新」、`after_key` 同一台前一個動作的 key 或 None、`permission="mcserver_operator"`）。
     - `wait_for(server_id, done, deadline, interval)`：async，`asyncio.sleep(interval)` 後 `await run_mcsm(get, ...)`；單次查詢的 MCSM 例外記 log 後繼續；到 `monotonic()` 截止時間仍不符合回 None。常數 `ACTION_DEADLINE_SECONDS = 200`、`UPDATE_DEADLINE_SECONDS = 800`、`POLL_INTERVAL_SECONDS = 10`、`UPDATE_START_SECONDS = 15`、`UPDATE_START_INTERVAL = 1`，截止時間從送出指令起算。
+    - MCSM 上的變更項目共用基底 `_McsmItem(ChangeItem)`：`apply` 固定拿伺服器 lock 並轉換例外，子類別只實作 `_apply`。
     - `McServerChange.apply`，整段包在以 `server_id` 為 key 的 `asyncio.Lock` 裡（只管 bot 自己的提案，面板維持現狀），兩則提案同時確認同一台時，後者等前者做完再重讀；整段的 MCSM 例外都轉 `SettingError`（`code="invalid_request"`，原因是例外的對外訊息），`McServerMissing` 轉 `SettingConflict(None)`：
       - 重讀；`get` 回 None 丟 `SettingConflict(None)`，狀態不是 `before` 丟 `SettingConflict({"status": <中文狀態>})`。更新時 `updatable` 已為 False 丟 `SettingError`「這台伺服器沒有設定更新指令」。
-      - `send`；丟例外時先重讀一次，啟動時已是啟動中或運行、停止時已是停止中或離線，就當作已送出（請求逾時被自動重送、第二次被拒的情況），否則照分類丟出。
+      - `send`；丟例外時（含 `McServerMissing`）先重讀一次，啟動時已是啟動中或運行、停止時已是停止中或離線，就當作已送出（請求逾時被自動重送、第二次被拒的情況），否則照分類丟出。
       - 啟停：`wait_for` 等到目標狀態回 None，期限到丟「尚未確認完成，請查看伺服器狀態」。
-      - 更新：先以 `UPDATE_START_INTERVAL` 觀察最多 `UPDATE_START_SECONDS` 是否進入 `Busy`（MCSM 的更新請求立刻回成功，真正的前置檢查失敗不會回報）。沒看到 `Busy`：仍離線丟「更新沒有開始，請到 MCSManager 查看」，其他狀態丟 `SettingConflict`。看到 `Busy` 後 `wait_for` 等它離開，回附註「更新流程已結束，結果請查看 MCSManager 終端輸出」；期限到丟「更新仍未結束，請到 MCSManager 確認進度」。
+      - 更新：送出請求回來之後，以 `UPDATE_START_INTERVAL` 觀察最多 `UPDATE_START_SECONDS` 是否進入 `Busy`（MCSM 的更新請求立刻回成功，真正的前置檢查失敗不會回報）；觀察窗從請求回來起算，送出時花在排隊與限流的時間不算在裡面，800 秒的總期限仍從送出起算。沒看到 `Busy`：重讀已在 `Busy` 就當作已開始，仍離線丟「更新沒有開始，請到 MCSManager 查看」，其他狀態丟 `SettingConflict`。看到 `Busy` 後 `wait_for` 等它離開，回附註「更新流程已結束，結果請查看 MCSManager 終端輸出」；期限到丟「更新仍未結束，請到 MCSManager 確認進度」。
       - `render_current(current)`：None 顯示「伺服器已不存在」，否則顯示 `current["status"]`。
   - `starDiscord/ai_chat/agent.py`：`_instructions` 在 `deps.guild.id in mcserver_guilds` 時附 `MCSERVER_RULES`：伺服器狀態一律呼叫 `query_mcserver_status`，不沿用對話紀錄裡的狀態；運行但 `reachable` 為 False 時說還在啟動；啟動、停止、更新用 `propose_mcserver_action`，不能說已經開好；同一台要做多件事時依成員要的順序逐一呼叫。其他伺服器附一句：這裡沒有提供 Minecraft 伺服器的查詢與操作，被問到時照實說，不要猜狀態。
   - `starDiscord/setting_changes/__init__.py`：新增 `run_mcsm`（自己的 3 worker executor），MCSM 慢的時候不佔住 DB 寫入與 AI 對話用的 executor。
@@ -901,18 +905,18 @@ graph LR
 - 手動停止時 MCSM 會略過一次自動重啟，A-19 開了自動重啟也不會把 AI 剛停掉的伺服器拉回來。
 - 伺服器級的 lock 只擋 bot 自己的兩則提案；面板與 AI 同時操作時，重讀與送出之間沒有互斥，後送出的可能被 MCSM 拒絕，經「送出失敗後重讀」多半會當作已送出。
 - 依序執行：pydantic-ai 2.59.0 的 `_segment_by_barriers`（`_tool_execution.py:287`）把同一回應內的 tool call 依發出順序切段，`sequential=True` 的呼叫單獨一段、前段做完才開始，`is_sequential`（`tool_manager.py:389`）讀的是經 `prepare` 後的 tool 定義，兩者可並用。順序仍取決於模型發出的順序；模型若先發啟動再發更新，更新會因預期狀態是運行被拒，提案只剩啟動，成員看得到可取消。barrier 會把同一回應裡其他 propose tool 切成前後兩段，只多一點延遲。升級 pydantic-ai 時由「同一回應平行呼叫更新與啟動」的測試把關。
-- MCSM 對每個 session 有每秒 8 次的請求上限（`permission.ts` 的 `requestSpeedLimit`），`APICaller` 共用的 `requests.Session` 若保留了 MCSM 的 session cookie，bot 所有呼叫共用這個額度；登記 8 台以上時 `find(None)` 逐台查 detail 可能撞到。實作時先實測，成立的話 detail 呼叫間隔至少 125 毫秒，或確認清單端點是否已含狀態與人數、能用清單就不逐台查。
+- MCSM 每 session 每秒 8 次的上限：bot 端節流只管得到經 `starlib.mcserver` 的呼叫，`/mcserver panel` 直接呼叫 `mcsm_api`，兩邊同時大量查詢時仍可能撞到，撞到時讀取與啟停被分類成「拒絕」或「連不到」。啟停的 500 不重送（避免重複送出操作）。正式機要實測 session 是否真的共用、撞到時 500 的 body 是否為 `TXT_CODE_permission.tooFast` 的翻譯文字；文字依 MCSM 語系而變，不拿來辨認。
+- 查全部伺服器時，advanced 清單會逐台問節點（1 加 N 次節點請求），`find` 再逐台查細節；登記台數多時 30 秒期限夠不夠要在正式機確認。
 - 提案 embed 標題「設定變更提案」對啟停與更新不完全貼切，用詞由實作決定。
 - 實作時的決定：
   - `query_mcserver_status` 有符合時直接回 `list[ServerState]`，狀態碼（-1～3）與「運行但 `reachable` 為 False 是還在啟動」的語意寫在 tool 說明裡給模型讀。
   - 還沒有結果的 slow 項目行首標「⏳ 套用中」，footer「套用中…」。
-  - 限流的等待（同路徑間隔 3 秒、500 後 3.5 秒重送）在 `starlib.mcserver` 的 thread 裡睡，最多佔 `run_mcsm` 一個 worker 約 6.5 秒；寫入以模組層級 lock 序列化。
-  - MCSM 每 session 每秒 8 次的上限沒有在正式機實測，`find` 逐台查細節時固定間隔 `DETAIL_INTERVAL_SECONDS = 0.125`。
+  - 限流的等待（同路徑間隔 3 秒、500 後 3.5 秒重送）在 `starlib.mcserver` 的 thread 裡睡，最多佔 `run_mcsm` 一個 worker 約 6.5 秒。
   - `has_permission` 公開後，A-12 的 `propose_community_notify` 事前檢查也改呼叫它。
 
 **進度**：實作完成（2026-12-10）
-- commit：6bf3b78a、a627f24e；驗收測試 a6a1666f
-- 未驗：模型行為要用真 Gemini 手動驗（查詢時回答「啟動中」、再問時重新查詢、問 IP 時說明只能查已登記的、非 `mcserver_guilds` 時照實說沒有提供、「更新完再開」時依序呼叫、名稱對不到時反問、權限不足的說明）；MCSM 每 session 請求上限的正式機實測；真 MCSManager 的啟停與更新；獨立審查；完整 CI 待合併回 main 前
+- commit：6bf3b78a、a627f24e、edb96538（審查修正）；驗收測試 a6a1666f
+- 未驗：模型行為要用真 Gemini 手動驗（查詢時回答「啟動中」、再問時重新查詢、問 IP 時說明只能查已登記的、非 `mcserver_guilds` 時照實說沒有提供、「更新完再開」時依序呼叫、名稱對不到時反問、權限不足的說明）；MCSM 每 session 請求上限與 30 秒查詢期限的正式機實測；真 MCSManager 的啟停與更新；設定項目與另一則提案的啟停共用 lock 的取捨待使用者決定；完整 CI 待合併回 main 前
 ### A-19 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟
 
 **使用者價值**：管理的人說「生存服當掉要自己開回來」，按一下確認就設好，不必進 MCSManager。
@@ -944,10 +948,10 @@ graph LR
   - `starlib/providers/general/models.py`：`McsmEventTask` 加 `autoRestartMaxTimes: int | None = -1`；MCSM 舊設定沒有這個值時會存成 null，寫成 `int` 會讓 `get_server_detail` 驗證失敗、連面板一起壞掉。None 視同 -1。
   - `starlib/mcserver.py`：
     - `type EventSetting = Literal["autoStart", "autoRestart", "autoRestartMaxTimes"]`，定義在這裡、由 `others.py` 引用，是唯一能寫入的欄位清單。
-    - `ServerState` 加 `auto_start`、`auto_restart`、`auto_restart_max_times`，`query_mcserver_status` 一併回傳。
+    - `ServerState` 加 `auto_start`、`auto_restart`、`auto_restart_max_times`，`query_mcserver_status` 一併回傳；依設定名稱取值一律經 `ServerState.event_setting`。
     - `set_event_setting(server_id, setting, value)`：單次寫入，沿用 A-18 的路徑間隔、限流重送一次與錯誤分類（含實例不存在丟 `McServerMissing`）。
-  - `starDiscord/ai_chat/tools/mcserver.py`：`propose_mcserver_settings(server: str, auto_start: bool | None, auto_restart: bool | None, auto_restart_max_times: int | None)`，與 A-14 的 `propose_server_settings` 同形，同樣用 `prepare` 限 `mcserver_guilds`、先查權限再查 MCSM。每個非 None 且與目前值不同的欄位建立一個 `McSettingChange`（`key="mcserver:<server_id>:<setting>"`、`permission="mcserver_operator"`）；任一值超出範圍時整次不加入。改次數上限且（目前或同次提出的）自動重啟為關閉時，附 `notes`「自動重啟目前關閉，這個上限不會生效」。tool 說明寫明次數上限是「從上次手動啟動以來最多自動重啟幾次」，-1 為不限。
-    - `apply`，與 A-18 共用同一把伺服器級 lock，整段的 MCSM 例外照 A-18 轉換（`McServerMissing` 轉 `SettingConflict(None)`）：重讀；`get` 回 None 丟 `SettingConflict(None)`，值與提案時不同丟 `SettingConflict({setting: 目前值})`；寫入後重讀，值沒生效丟 `SettingError`（`code="invalid_request"`，原因「設定沒有生效」）。
+  - `starDiscord/ai_chat/tools/mcserver.py`：`propose_mcserver_settings(server: str, auto_start: bool | None, auto_restart: bool | None, auto_restart_max_times: int | None)`，與 A-14 的 `propose_server_settings` 同形，同樣用 `prepare` 限 `mcserver_guilds`、先查權限再查 MCSM。每個非 None 且與目前值不同的欄位建立一個 `McSettingChange`（`key="mcserver:<server_id>:<setting>"`、`permission="mcserver_operator"`）；任一值超出範圍時整次不加入。改次數上限且自動重啟為關閉時（依序看同次呼叫的值、同一則提案稍早提出的值、目前的值），附 `notes`「自動重啟目前關閉，這個上限不會生效」。tool 說明寫明次數上限是「從上次手動啟動以來最多自動重啟幾次」，-1 為不限。
+    - `McSettingChange` 繼承 A-18 的 `_McsmItem`：`apply` 與 A-18 共用同一把伺服器級 lock，整段的 MCSM 例外照 A-18 轉換（`McServerMissing` 轉 `SettingConflict(None)`）：重讀；`get` 回 None 丟 `SettingConflict(None)`，值與提案時不同丟 `SettingConflict({setting: 目前值})`；寫入後重讀，值沒生效丟 `SettingError`（`code="invalid_request"`，原因「設定沒有生效」）。
     - `render_current(current)`：None 顯示「伺服器已不存在」，否則以中文顯示該項的值。
   - `MCSERVER_RULES` 補一句：自動啟動、自動重啟用 `propose_mcserver_settings`，其他實例設定不能用對話改。
 - 資料：不新增表。
@@ -966,13 +970,14 @@ graph LR
 - 端點行為依 MCSManager v10.22.2 原始碼：沒帶的欄位保留原值。實作時先查正式機版本，舊版行為不同就會覆蓋其他欄位，所以保留上面的手動比對。
 - 次數上限只在自動重啟開啟時有作用；計數只在手動啟動時歸零。
 - 實例細節含 `rconPassword` 與各種指令，log 與給模型的文字只用 `ServerState`。
+- 手動比對套用前後的實例設定時：MCSM v10.22.2 的 `Instance.parameters()` 每次更新都會把 `stopTimeout` 正規化（非有限或負數變 0、取整數），`basePort` 為空時分配新 port。這是 MCSM 對任何設定更新的固有行為（網頁也一樣），看到這兩項改變不算 bot 送了多餘的欄位。
 - 實作時的決定：
   - `McSettingChange` 不是 slow 項目，與其他設定一起先套用；跟同一台的啟停共用伺服器 lock，同一則提案裡設定會先於啟停完成，不會排在等待後面。
   - 提案行的 label 是「Minecraft 伺服器 <名稱>：<設定名稱>」，整行顯示成「Minecraft 伺服器 <名稱>：自動重啟：關閉 → 開啟」。
   - 查詢時次數上限 -1／0 的意思寫在 `query_mcserver_status` 的 tool 說明，由模型轉成「不限」「不自動重啟」。
 
 **進度**：實作完成（2026-12-10）
-- commit：6b1d9ba2；驗收測試 c27a463d
+- commit：6b1d9ba2、edb96538（審查修正）；驗收測試 c27a463d
 - 未驗：模型行為要用真 Gemini 手動驗（次數上限顯示「不限」「不自動重啟」、要求改啟動指令等時說明不能改）；套用前後比對實例設定（正式機 MCSManager 版本手動驗，先確認版本與 v10.22.2 的端點行為相同）；獨立審查；完整 CI 待合併回 main 前
 ## 開工前待決
 
