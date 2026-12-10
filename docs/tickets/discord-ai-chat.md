@@ -184,6 +184,7 @@ graph LR
 - `on_message` 呼叫 `handle_message` 丟例外時記 log、視為 AI 已處理（不出介紹 embed），貢丸防制照跑。
 - 會查 DB 的同步接縫經 `starDiscord/ai_chat/__init__.py` 的 `off_loop` 放 thread，結束時 `release_session()`。
 - 伺服器開關的記憶體集合在 worker thread 寫、bot loop 讀，寫入時整個集合換新，不原地修改。
+- `persona.md` 是 `D:/Ink_Mist_OS/20_Areas/追憶幻境/星羽.md` 的全文，後面另加一節「說話規則」：回覆只寫星羽說出口的話，不寫括號內的動作、神態、服裝或場景描寫，口語、簡短。這是使用者的決定，因為只有原文時 Gemini 會在回覆裡寫括號動作描寫。兩份檔案從此不是逐字相同的副本；原文更新時，同步的是「說話規則」以上的部分，這一節要保留。
 - 部署：`ai_chat` schema 與 `ai_guild` 表由 bot 啟動時的 `create_sqldb` 自動建立。正式 DB 要先插入 Gemini key，再開放伺服器（A-03 上線前用 SQL，執行後重啟 bot）：
 
   ```sql
