@@ -182,33 +182,58 @@ def record(guild_id: int, user_id: int | None, tokens: int, *, count_call: bool)
             )
         )
         if count_call:
-            key_stmt = pg_insert(AIKeyUsageDaily).values(day=key_day, calls=1)
-            session.execute(
-                key_stmt.on_conflict_do_update(index_elements=["day"], set_={"calls": AIKeyUsageDaily.calls + 1})
-            )
+            _add_key_calls(key_day, 1)
         session.commit()
     except BaseException:
         session.rollback()
         raise
 
-    global _day, _guild_tokens, _key_day, _key_calls
+    global _day, _guild_tokens
     with _lock:
-        if day != _day:
-            _day, _guild_tokens = day, {}
-        _guild_tokens[guild_id] = _guild_tokens.get(guild_id, 0) + tokens
+        # 跨日前開始、跨日後才寫完的呼叫只留在 DB，不能把記憶體換回前一天
+        if day == _today():
+            if day != _day:
+                _day, _guild_tokens = day, {}
+            _guild_tokens[guild_id] = _guild_tokens.get(guild_id, 0) + tokens
         if count_call:
-            if key_day != _key_day:
-                _key_day, _key_calls = key_day, 0
-            _key_calls += 1
+            _count_key_calls(key_day, 1)
+
+
+def record_key_calls(calls: int) -> None:
+    """只累加整把 key 的呼叫次數：一次觸發裡超過一次的模型請求，與沒有回覆的請求。"""
+    key_day = _key_today()
+    session = sqldb.session
+    try:
+        _add_key_calls(key_day, calls)
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+    with _lock:
+        _count_key_calls(key_day, calls)
+
+
+def _add_key_calls(key_day: date, calls: int) -> None:
+    stmt = pg_insert(AIKeyUsageDaily).values(day=key_day, calls=calls)
+    sqldb.session.execute(
+        stmt.on_conflict_do_update(index_elements=["day"], set_={"calls": AIKeyUsageDaily.calls + calls})
+    )
+
+
+def _count_key_calls(key_day: date, count: int) -> None:
+    """呼叫端持有 `_lock`。"""
+    global _key_day, _key_calls
+    if key_day != _key_today():
+        return
+    if key_day != _key_day:
+        _key_day, _key_calls = key_day, 0
+    _key_calls += count
 
 
 def load() -> None:
     """bot ready 時呼叫：讀上限設定、台灣今天各伺服器的 token 合計、太平洋今天整把 key 的呼叫次數。"""
     session = sqldb.session
-    # 用欄位查詢而非 session.get：測試以 SQL 直接改表時，identity map 裡的舊物件不會反映新值
-    cols = [getattr(AIRuntimeConfig, f.name) for f in fields(QuotaConfig)]
-    row = session.execute(select(*cols).where(AIRuntimeConfig.id == 1)).first()
-    cfg = DEFAULT_CONFIG if row is None else QuotaConfig(*row)
+    cfg = read_config()
     now = nowtz()
     day, key_day = now.date(), now.astimezone(PACIFIC).date()
     tokens = session.execute(
@@ -216,17 +241,38 @@ def load() -> None:
         .where(AIUsageDaily.day == day)
         .group_by(AIUsageDaily.guild_id)
     ).all()
-    key_calls = session.execute(select(AIKeyUsageDaily.calls).where(AIKeyUsageDaily.day == key_day)).scalar()
+    key_calls = read_key_usage().calls
 
     global _config, _day, _guild_tokens, _key_day, _key_calls
     with _lock:
         _config = cfg
         _day, _guild_tokens = day, {gid: int(total) for gid, total in tokens}
-        _key_day, _key_calls = key_day, key_calls or 0
+        _key_day, _key_calls = key_day, key_calls
 
 
 def get_config() -> QuotaConfig:
     return _config
+
+
+def read_config() -> QuotaConfig:
+    """DB 裡的設定。後台用這個：bot 還沒 `load()` 時記憶體是預設值，照著存回去會蓋掉自訂的上限。"""
+    # 用欄位查詢而非 session.get：測試以 SQL 直接改表時，identity map 裡的舊物件不會反映新值
+    cols = [getattr(AIRuntimeConfig, f.name) for f in fields(QuotaConfig)]
+    row = sqldb.session.execute(select(*cols).where(AIRuntimeConfig.id == 1)).first()
+    if row is None:
+        return DEFAULT_CONFIG
+    try:
+        return QuotaConfig(*row)
+    except ValueError:
+        _log.error("ai_runtime_config is invalid, using defaults", exc_info=True)
+        return DEFAULT_CONFIG
+
+
+def read_key_usage() -> KeyUsage:
+    """DB 裡整把 key 太平洋今天的呼叫次數。"""
+    key_day = _key_today()
+    calls = sqldb.session.execute(select(AIKeyUsageDaily.calls).where(AIKeyUsageDaily.day == key_day)).scalar()
+    return KeyUsage(day=key_day, calls=calls or 0)
 
 
 def set_config(

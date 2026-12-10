@@ -7,7 +7,8 @@ import pkgutil
 
 import discord
 from pydantic_ai import Agent, RunContext, Tool
-from pydantic_ai.capabilities import RaiseContentFilterError
+from pydantic_ai.capabilities import AbstractCapability, RaiseContentFilterError
+from pydantic_ai.models import ModelRequestContext
 
 from starlib.ai_chat import memory, persona
 
@@ -38,6 +39,16 @@ def _collect_tools() -> list[Tool[ChatDeps]]:
     return collected
 
 
+class _CountRequests(AbstractCapability[ChatDeps]):
+    """`RunUsage.requests` 只算有回應的請求；Google 的每日次數連 429、500、被擋的都算，所以在送出前計數。"""
+
+    async def before_model_request(
+        self, ctx: RunContext[ChatDeps], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        ctx.deps.model_requests += 1
+        return request_context
+
+
 # retries output=0：空回應不再打第二次模型，直接當失敗（驗收條件「不重試」）
 # RaiseContentFilterError：safety 在已產出部分文字後才觸發時，也丟例外，不把半截文字回出去
 reply_agent = Agent(
@@ -46,7 +57,7 @@ reply_agent = Agent(
     output_type=str,
     tools=_collect_tools(),
     retries={"output": 0},
-    capabilities=[RaiseContentFilterError()],
+    capabilities=[RaiseContentFilterError(), _CountRequests()],
 )
 
 

@@ -138,7 +138,7 @@ graph LR
   - `starlib/ai_chat/persona.md`：星羽的共用角色設定，bot 擁有者撰寫，不進 repo，部署時手動放到正式機；repo 附範本 `persona.example.md`。
   - 接縫（各卡填實作，A-02 先寫 no-op 預設與型別）。全部是同步函式，標「讀記憶體」的可直接在 bot loop 呼叫，其餘放 `asyncio.to_thread` 並在 `finally` 呼叫 `sqldb.release_session()`：
     - `starlib/ai_chat/access.py`：`load()`（bot ready 時從 DB 載入）、`guild_enabled(guild_id) -> bool`（讀記憶體，A-02 實作）、`set_guild_enabled(guild_id, enabled)`（寫 DB 再更新記憶體，A-02 實作，A-03 使用）、`channel_enabled(channel_id) -> bool`（讀記憶體，預設 True，A-03 實作）、`user_blocked(user_id) -> bool`（讀記憶體，預設 False，A-03 實作）。
-    - `starlib/ai_chat/quota.py`：`check(guild_id, user_id) -> Literal["ok", "limited"]`（讀記憶體，預設 ok）、`check_guild(guild_id) -> Literal["ok", "limited"]`（給主動插話用）、`record(guild_id, user_id: int | None, tokens: int, *, count_call: bool)`（DB；`count_call` 為真時 `calls` 加一，主回覆與主動插話傳 True，記憶抽取傳 False）。A-06 實作。
+    - `starlib/ai_chat/quota.py`：`check(guild_id, user_id) -> Literal["ok", "limited"]`（讀記憶體，預設 ok）、`check_guild(guild_id) -> Literal["ok", "limited"]`（給主動插話用）、`record(guild_id, user_id: int | None, tokens: int, *, count_call: bool)`（DB；`count_call` 為真時 `calls` 加一，有回覆的主回覆與主動插話傳 True，記憶抽取與沒有回覆的觸發傳 False）、`record_key_calls(calls: int)`（DB；只累加整把 key 的呼叫次數）。A-06 實作。
     - `starlib/ai_chat/log.py`：`record_exchange(ex: Exchange)`（DB，預設 no-op，A-04 實作）。`Exchange` 是 frozen dataclass：`guild_id`、`channel_id`、`kind: Literal["reply", "proactive"]`、`trigger_message_id`、`trigger_author_id`、`trigger_content`、`trigger_at`、`reply_message_id | None`、`reply_content | None`、`outcome: Literal["replied", "limited", "error", "safety_blocked"]`。
     - `starlib/ai_chat/notices.py`：`NoticeKind = Literal["log_retention", "memory_hint"]`；`take_notices(user_id, candidates: set[NoticeKind]) -> list[str]`（DB；回傳該成員從沒看過的告知文字並標記為已看過，預設回空串列，A-04 實作）。
     - `starlib/ai_chat/persona.py`：`system_prompt(guild_id) -> str`（A-02 回傳 `persona.md` 全文，A-05 加上伺服器補充）。
@@ -150,20 +150,21 @@ graph LR
   - 頻道 ID：訊息在 thread 裡時，頻道開關、定時通知、插話頻道的判斷一律用父頻道的 ID（`channel.parent_id`），對話紀錄則記實際的 thread ID。
   - `starDiscord/ai_chat/agent.py`：`ChatDeps` dataclass（`bot`、`guild`、`channel`、`speaker: discord.Member`、`trigger: discord.Message`）；`reply_agent` 用 `chat_model()`、`model_settings()`，system prompt 由 `persona.system_prompt` 加上 `memory.context_for` 組成；tools 由 `starDiscord/ai_chat/tools/` 套件的每個模組的 `TOOLS: list[Tool[ChatDeps]]` 收集（`pkgutil.iter_modules`，同後台 router 的作法），A-02 時套件是空的。加 tool 一律在這個套件新增模組，不改 `agent.py`。
   - tool 參數與 agent 結構化輸出（`output_type`）裡的 Discord ID（頻道、身分組、成員、訊息）一律宣告為 `str`，在程式內轉 int，轉不了就回錯誤訊息給模型或放棄。Gemini function call 的參數經 protobuf Struct 傳遞，數字是 double，19 位數的 snowflake 會失去精度；Pydantic AI 的結構化輸出預設也走 output tool。測試檢查：所有 `TOOLS` 的參數 schema 與所有 agent 的 `output_type` schema 裡，名稱以 `_id` 或 `_ids` 結尾的欄位都必須是字串型別。
-  - `starDiscord/ai_chat/context.py`：`async build(message) -> str`：觸發訊息所在的整條回覆鏈（沿 `message.reference` 往上，優先用 `resolved`，否則 `fetch_message`，最多 50 層、遇到刪除就停）＋ `channel.history(limit=20, before=message)`，去重後依時間排序，每則寫成 `[顯示名稱 (user_id)] 內容`，標出觸發訊息與它回覆的訊息。
+  - `starDiscord/ai_chat/context.py`：`async build(message, parent=None) -> str`（`parent` 是 pipeline 判斷觸發時已取得的父訊息，不再 fetch 第二次）：觸發訊息所在的整條回覆鏈（沿 `message.reference` 往上，優先用 `resolved`，否則 `fetch_message`，最多 50 層、遇到刪除就停）＋ `channel.history(limit=20, before=message)`，去重後依時間排序，每則寫成 `[顯示名稱 (user_id)] 內容`，標出觸發訊息與它回覆的訊息。
   - `starDiscord/ai_chat/pipeline.py`：`async handle_message(bot, message) -> bool`（回傳 True 表示這則訊息歸 AI 處理，`on_message` 不再往下做介紹 embed）。判斷順序固定如下：
-    1. 不是觸發（不在伺服器、`message.author.bot` 或 `message.webhook_id`、沒有 @bot 且不是回覆 bot 的訊息）→ False。
+    1. 不是觸發（不在伺服器、`message.author.bot` 或 `message.webhook_id`、沒有 @bot 且不是回覆 bot 的訊息）→ False。伺服器未開放時在 fetch 父訊息之前就回 False；轉發訊息的 reference 不算回覆。
     2. `guild_enabled` 為否 → False；`channel_enabled` 為否 → False（行為同未開放）。
     3. `scheduled.is_scheduled_channel` 為真 → True（不回應）。
     4. `user_blocked` → True（不回應、不加 reaction）。
-    5. bot 在該頻道不能 Send Messages → True。
+    5. bot 在該頻道不能 Send Messages（討論串為 Send Messages in Threads）或不能 Read Message History → True。
     6. `quota.check` 為 limited → 加 ⏳、`record_exchange(outcome="limited")` → True。
-    7. 開背景 task 跑 `memory.extract(...)`（去掉 mention 後沒有文字時不跑），再於 `async with channel.typing()` 跑 `reply_agent.run(...)`；回覆不等抽取。
-    8. 模型失敗：`classify_failure(exc) -> Literal["safety", "error"]`，加 ❌；safety 時呼叫 `report_blocked`；`record_exchange` 記對應 outcome → True。
+    7. 開背景 task 跑 `memory.extract(...)`（去掉 mention 後沒有文字時不跑），再於 `async with channel.typing()` 跑 `context.build`、`chat_model()`、`reply_agent.run(..., usage_limits=UsageLimits(request_limit=REQUEST_LIMIT))`（`REQUEST_LIMIT = 5`）；回覆不等抽取。run 結束後、送出回覆前就記用量（A-06）。
+    8. 三者任一失敗：`classify_failure(exc) -> Literal["safety", "error"]`；safety 時取消抽取 task、呼叫 `report_blocked`；`record_exchange` 記對應 outcome，最後加 ❌ → True。
     9. 回覆：`message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())`，內容超過 2000 字截斷並以「…」結尾；`take_notices(author, {"log_retention"})` 回傳的每則以 `-# ` 小字附在回覆最後（含告知後仍不超過 2000 字）。送出後另開背景 task 等抽取結束，有新記憶時 `take_notices(author, {"memory_hint"})` 拿到就編輯該則回覆補上。
-    10. `quota.record(..., count_call=True)`（主回覆的 token；抽取的 token 由 `memory.extract` 以 `count_call=False` 自己記）、`record_exchange(outcome="replied")`。
-  - 送訊息一律經 `pipeline` 的同一個 `send_reply` 函式，`allowed_mentions` 寫死在那裡；測試斷言 AI 送出的每則訊息都是 `AllowedMentions.none()`。
-  - `bot_event.py`：`on_message` 在 DM 處理之後呼叫 `handle_message`；回 True 時只跳過介紹 embed，不 return，貢丸防制照跑。`ai_access_guilds` 與註解掉的 `ai_trigger` 刪除。`owner.py` 的 `/resetaichat` 刪除，`README.md` 的 `starAI.py`、`starAgent.py` 兩行改成新模組。
+    10. 送出回覆失敗（`discord.HTTPException`）時記 `record_exchange(outcome="error")`、加 ❌；成功時記 `record_exchange(outcome="replied")`。
+  - reaction 一律在紀錄寫完後加，加不上（觸發訊息已刪、沒有 Add Reactions 權限）只記 log。
+  - 送訊息與改寫訊息一律經 `pipeline` 的 `send_reply`、`edit_reply`，`allowed_mentions` 寫死在那裡；測試斷言 AI 送出的每則訊息都是 `AllowedMentions.none()`。
+  - `bot_event.py`：`on_message` 在 DM 處理之後先跑貢丸防制（禁言不能等模型回應），再呼叫 `handle_message`；回 True 時只跳過介紹 embed。`ai_access_guilds` 與註解掉的 `ai_trigger` 刪除。`owner.py` 的 `/resetaichat` 刪除，`README.md` 的 `starAI.py`、`starAgent.py` 兩行改成新模組。
 - 邊界：模型只在 `model.py` 建立；測試以 Pydantic AI 的 `agent.override(model=FunctionModel(...))` 替換，不新增自己的 port。
 
 **依賴**：A-01（定時通知頻道判斷用 `starlib.notify_fields`）
@@ -175,6 +176,8 @@ graph LR
 - safety 實測（2026-12-10，gemini-3.5-flash-lite、`BLOCK_LOW_AND_ABOVE`）：回應被擋時 HTTP 200、parts 為空、`provider_details.finish_reason == "SAFETY"`，Pydantic AI 丟 `ContentFilterError`（`UnexpectedModelBehavior` 子類），訊息 `Content filter triggered. Finish reason: 'SAFETY'`。直接要求辱罵時模型多半自行拒答，不會觸發 safety。prompt 被擋（`block_reason`）的路徑沒有實測到，依原始碼判斷。
 - `classify_failure` 放在 `starlib/ai_chat/model.py`，讓之後的記憶抽取、主動插話共用。`ContentFilterError` 的 finish reason 屬於 SAFETY、BLOCKLIST、PROHIBITED_CONTENT、SPII、IMAGE_SAFETY、IMAGE_PROHIBITED_CONTENT、MODEL_ARMOR，或帶任何 `block_reason` 時判為 safety。RECITATION 與其他例外（含 `ModelAPIError` 家族）判為 error。
 - `reply_agent` 設 `retries={"output": 0}`、`capabilities=[RaiseContentFilterError()]`，`model_settings()` 設 `max_retries=0`。空回應時 Pydantic AI 預設會再打一次模型；safety 在已產出部分文字後才觸發時，預設會把半截文字當成輸出。
+- `chat_model()` 帶 `timeout=CHAT_TIMEOUT_SECONDS`（30 秒，單次請求），逾時歸 error。`model_settings()` 不帶逾時：記憶抽取的 Gemma 要 18～55 秒以上，由 `EXTRACT_TIMEOUT_SECONDS` 限制。
+- Gemini key 第一次讀取後快取在行程裡，在 DB 換 key（例如外洩後重發）要重啟 bot 才生效。
 - `reply_agent` 建立時不帶模型（`Agent(None)`），每次 run 傳 `chat_model()`；`agent.override(model=...)` 的優先權高於 run 傳入的模型。
 - 送給模型的對話文字以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後。內容的成員 mention 換成 `@顯示名稱`，頻道與身分組 mention 寫成名稱加原始 mention（`#公告 <#id>`、`@直播 <@&id>`），設定類 tool 從這裡取得 ID。
 - `BlockedEvent.channel_id` 與 `Exchange.channel_id` 一樣記實際頻道 ID（thread 時是 thread ID）；`Exchange.reply_content` 記實際送出的內容（含告知小字）。
@@ -353,16 +356,20 @@ graph LR
     - `load()`：讀 `ai_runtime_config`、`ai_usage_daily` 台灣當天各伺服器 token 合計、`ai_key_usage_daily` 太平洋當天的 calls；由 A-02 的 `lifecycle.on_ready` 呼叫。
     - `check`：成員 60 秒內次數、伺服器當天 token、整把 key 當天 calls 任一已達上限就回 limited；放行時記一次觸發時間；被擋時把 `limited` 加一（寫 DB 放到 thread）。
     - `check_guild`：看伺服器 token 與整把 key 的 calls，不記 `limited`。
-    - `record`：`INSERT … ON CONFLICT DO UPDATE` 累加 `ai_usage_daily`；`count_call` 為真時同時累加 `ai_key_usage_daily`；commit 後更新記憶體。
+    - `record`：`INSERT … ON CONFLICT DO UPDATE` 累加 `ai_usage_daily`；`count_call` 為真時同時把 `ai_key_usage_daily` 加一；commit 後更新記憶體。
+    - `record_key_calls(calls)`：只累加 `ai_key_usage_daily`。
+    - 記憶體只收「寫入日期仍是今天」的值：跨日前開始、跨日後才寫完的呼叫只留在 DB，不把記憶體換回前一天。
+    - `read_config()`、`read_key_usage()`：直接讀 DB。`ai_runtime_config` 的值不是正整數時（例如手動 SQL 寫成 0）記 error、用預設值。
     - `get_config()`、`set_config(*, daily_token_limit, per_minute_limit, proactive_cooldown_seconds, daily_call_limit)`（寫 DB 後替換記憶體中的設定物件；不是 1～2^31-1 的整數丟 `ValueError`）。
-    - 給 ops 的查詢：`usage_by_guild(day)`、`usage_by_member(day, guild_id)`（`Usage` 依 token 由多到少）、`key_usage()`（讀記憶體）。
-  - `starServer/dashboard/ops_ai_usage.py`（prefix `/dashboard/ops/ai`，router 層 `Depends(require_bot_owner)`）：`GET /usage?day=YYYY-MM-DD`（預設台灣今天；伺服器名稱經 `bot.submit` 讀快取）、`GET /usage/{guild_id}/members?day=`、`GET /config`、`PUT /config`（四個欄位皆必填正整數，否則 400 `invalid_request`）。
+    - 給 ops 的查詢：`usage_by_guild(day)`、`usage_by_member(day, guild_id)`（`Usage` 依 token 由多到少）。
+  - 呼叫次數的算法：整把 key 算每一次模型請求，含 tool 輪次、429、500 與被 safety 擋下的。`reply_agent` 掛一個在每次請求送出前累加 `ChatDeps.model_requests` 的 capability（`RunUsage.requests` 不算失敗的請求）。pipeline 在有回覆時呼叫 `record(count_call=True)` 再以 `record_key_calls` 補足其餘請求；沒有回覆時以 `record_key_calls` 記全部，有 token 就以 `record(count_call=False)` 計入伺服器上限。伺服器與成員的 `calls` 只算有回覆的觸發。用量寫入失敗只記 log。
+  - `starServer/dashboard/ops_ai_usage.py`（prefix `/dashboard/ops/ai`，router 層 `Depends(require_bot_owner)`）：`GET /usage?day=YYYY-MM-DD`（預設台灣今天；伺服器名稱經 `bot.submit` 讀快取）、`GET /usage/{guild_id}/members?day=`、`GET /config`、`PUT /config`（四個欄位皆必填正整數，否則 400 `invalid_request`）。設定與整把 key 的呼叫數一律讀 DB（`read_config`、`read_key_usage`），bot 還沒 `load()` 時也是正確值。
 - 前端：`app/dashboard/ops/ai/usage/page.tsx`、`components/dashboard/ops/ops-ai-usage.tsx`（日期選擇、伺服器表格可展開、整把 key 今天的呼叫數、設定表單）、`lib/dashboard-ops-ai-usage.ts`＋`.test.ts`。
 
 **依賴**：A-02（`quota.py` 接縫）、A-03（AI 分頁與子分頁導覽；後端不依賴）
 
 **風險 / 實作注意**：
-- 上限在呼叫前檢查，最後一次呼叫可能讓用量超過上限一點；token 數取 Pydantic AI `result.usage` 的總數。
+- 上限在呼叫前檢查，最後一次觸發可能讓用量超過上限一點：整把 key 每個進行中的觸發最多多出 `REQUEST_LIMIT - 1` 次，同時進行的觸發越多超出越多，預設留的 10 次餘裕不保證夠。token 數取 Pydantic AI `result.usage` 的總數。
 - `daily_call_limit` 預設 490：模型 `gemini-3.5-flash-lite` 的免費方案每日 500 次，留一點餘裕。Google 的每日次數（RPD）以 project 計算，在太平洋時間午夜重置（[rate limits](https://aistudio.google.com/docs/rate-limits)），所以呼叫數依太平洋日期計、另開 `ai_key_usage_daily`；用量頁的其他數字仍依台灣日期。這是使用者的決定。
 - Discord AI 與 LINE 防詐的 key 在同一個 Google project，共用每日次數；這裡只計 Discord AI 的呼叫，LINE 用掉的次數不算進來，兩邊合計超過 500 次時 Gemini 回 429，管線出 ❌。使用者決定不處理，預設仍 490。
 - 記憶抽取走 Gemma 4，每日次數另計，不佔 flash-lite 的額度，也不計入 `daily_call_limit`。
@@ -370,7 +377,7 @@ graph LR
 - 記憶體在 bot loop 讀、在 worker thread 寫，用一把 `threading.Lock` 保護（伺服器 token 字典要累加，無法整個替換）；臨界區不含 DB。
 - 被擋時的 `limited` 用 `loop.run_in_executor` 立即交給 executor，不用 `create_task`：loop 關閉時還沒開始的 task 會被取消、寫入遺失。`limited` 寫入失敗只記 log。
 - 閒置超過 60 秒的成員在每次 `check` 時從視窗字典移除，記憶體不會無限增長。
-- `GET /usage` 的 `at_limit` 是該伺服器當天 tokens ≥ 目前的 `daily_token_limit`；查過去的日期也用目前的上限比較。整把 key 的狀態看 `key_usage`。
+- `GET /usage` 的 `at_limit` 是該伺服器當天 tokens ≥ 目前的 `daily_token_limit`；查過去的日期也用目前的上限比較。整把 key 的狀態看 `GET /usage` 的 `key_usage`。
 - `ops_discord._parse_id` 放行到 2^64-1，但 `guild_id` 是 signed bigint；超過 2^63-1 的 `guild_id` 不查 DB，直接回空清單。
 - 回應欄位（ID 一律字串）：
   - `GET /usage` → `{"day", "key_usage": {"day"（太平洋日期）, "calls", "limit"}, "guilds": [{"id", "name"（bot 不在該伺服器或未 ready 時 null）, "calls", "tokens", "limited", "at_limit"}]}`，`guilds` 依 tokens 由多到少。
@@ -456,6 +463,7 @@ graph LR
     - 抽取輸入用 `clean_content`。
     - 背景 task 由模組層級的 set 持有參考，結束時移除；`drain_background()` 等全部結束。
     - 抽取逾時 `EXTRACT_TIMEOUT_SECONDS = 120`；逾時與失敗只記 log，不加 ❌。
+    - 主回覆被 safety 擋下時取消抽取 task，被擋下的內容不寫進記憶；其他失敗照常抽取。
     - 抽取回 True 且 `take_notices` 拿到 `memory_hint` 時，編輯回覆補上「-# 我記住了，可以用 `/memory` 管理」。
   - tool 模組從 `starDiscord/ai_chat/deps.py` 取 `ChatDeps`（見 A-07），不 import `agent.py`。
   - 觸發來源只有 `pipeline.py` 呼叫 `extract` 的那一處，主動插話（A-16）不呼叫 `extract`；回覆 bot 的訊息本身就是觸發訊息，所以「回覆 bot 的訊息」也會被抽取。

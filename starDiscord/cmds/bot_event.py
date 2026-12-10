@@ -275,7 +275,10 @@ class event(Cog_Extension):
             await self.bot.dm(message)
             return
 
-        # AI 對話；歸 AI 處理的訊息不出介紹 embed，但貢丸防制照跑
+        # 貢丸防制排在 AI 之前：AI 回覆要等模型，禁言不能跟著晚
+        await self._meatball_guard(message, is_owner)
+
+        # AI 對話；歸 AI 處理的訊息不出介紹 embed
         try:
             handled_by_ai = await handle_message(self.bot, message)
         except Exception:
@@ -287,6 +290,7 @@ class event(Cog_Extension):
             await message.reply(embed=self.bot.about_embed())
             return
 
+    async def _meatball_guard(self, message: discord.Message, is_owner: bool):
         if message.guild and message.guild.id == happycamp_guild[0] and not message.author.bot:
             # 貢丸防制
             if not is_owner:
