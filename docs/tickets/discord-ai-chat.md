@@ -176,7 +176,7 @@ graph LR
 - `classify_failure` 放在 `starlib/ai_chat/model.py`，讓之後的記憶抽取、主動插話共用。`ContentFilterError` 的 finish reason 屬於 SAFETY、BLOCKLIST、PROHIBITED_CONTENT、SPII、IMAGE_SAFETY、IMAGE_PROHIBITED_CONTENT、MODEL_ARMOR，或帶任何 `block_reason` 時判為 safety。RECITATION 與其他例外（含 `ModelAPIError` 家族）判為 error。
 - `reply_agent` 設 `retries={"output": 0}`、`capabilities=[RaiseContentFilterError()]`，`model_settings()` 設 `max_retries=0`。空回應時 Pydantic AI 預設會再打一次模型；safety 在已產出部分文字後才觸發時，預設會把半截文字當成輸出。
 - `reply_agent` 建立時不帶模型（`Agent(None)`），每次 run 傳 `chat_model()`；`agent.override(model=...)` 的優先權高於 run 傳入的模型。
-- 送給模型的對話文字以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後，內容用 `clean_content`。
+- 送給模型的對話文字以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後。內容的成員 mention 換成 `@顯示名稱`，頻道與身分組 mention 寫成名稱加原始 mention（`#公告 <#id>`、`@直播 <@&id>`），設定類 tool 從這裡取得 ID。
 - `BlockedEvent.channel_id` 與 `Exchange.channel_id` 一樣記實際頻道 ID（thread 時是 thread ID）；`Exchange.reply_content` 記實際送出的內容（含告知小字）。
 - 觸發的頻道類型限文字頻道、語音與舞台頻道的文字聊天、討論串（`agent.ChatChannel`）。
 - 未開放的伺服器不為了判斷「是否回覆 bot」去 `fetch_message`；只有回覆鏈第一層不在快取時才 fetch。
@@ -604,6 +604,7 @@ graph LR
 **依賴**：A-07（提案框架）
 
 **風險 / 實作注意**：`resolve_account` 可能阻塞數十秒，只能在 thread 跑；這段期間 typing 指示會持續。
+- 頻道與身分組的 ID 只來自訊息裡的 mention；成員只打字沒用 mention 時 bot 反問（A-11、A-13 同）。
 
 **進度**：未完成
 
