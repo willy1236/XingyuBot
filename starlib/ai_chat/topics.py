@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -21,12 +22,12 @@ from pydantic_ai.capabilities import RaiseContentFilterError
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.models import Model
 from pydantic_ai.models.google import GoogleModelSettings
-from sqlalchemy import delete, update
+from sqlalchemy import ColumnElement, delete, func, update
 from sqlmodel import Session, col, select
 
 from starlib.ai_chat import config_version, log, memory
 from starlib.ai_chat.model import MEMORY_MODEL_NAME, classify_failure, memory_model, model_settings
-from starlib.database import AIMessageLog, AITopic, sqldb
+from starlib.database import AIConfigVersion, AIMessageLog, AITopic, sqldb
 from starlib.threads import off_loop
 from starlib.utils import nowtz
 
@@ -53,6 +54,8 @@ RETRY_DELAYS = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
 
 BLOCKED_TEXT = "（這則訊息被安全機制擋下）"
 _MEMBER_LABELS = "甲乙丙丁戊己庚辛壬癸"
+#: 話題的問題類別；`tool` 由程式依 tool 紀錄判定，不由模型填
+CATEGORIES = ("none", "tool", "persona", "knowledge", "other")
 _MENTIONS = {r"<@&\d+>": "某身分組", r"<@!?\d+>": "某成員", r"<#\d+>": "某頻道"}
 
 INSTRUCTIONS = """\
@@ -387,17 +390,90 @@ def _cutoff() -> datetime:
     return nowtz() - timedelta(days=RETENTION_DAYS)
 
 
-def list_page(session: Session, offset: int = 0) -> list[AITopic]:
+def _filters(guild_id: int | None, version: str | None) -> list[ColumnElement[bool] | bool]:
+    """保留期內，再依伺服器與設定版本篩選；`version` 是全域版本時包含它底下的所有完整版本。"""
+    filters: list[ColumnElement[bool] | bool] = [col(AITopic.ended_at) >= _cutoff()]
+    if guild_id is not None:
+        filters.append(col(AITopic.guild_id) == guild_id)
+    if version is not None:
+        under_base = select(AIConfigVersion.version).where(AIConfigVersion.base_version == version)
+        filters.append((col(AITopic.config_version) == version) | col(AITopic.config_version).in_(under_base))
+    return filters
+
+
+def list_page(
+    session: Session,
+    offset: int = 0,
+    guild_id: int | None = None,
+    category: str | None = None,
+    version: str | None = None,
+) -> list[AITopic]:
     """保留期內的話題，新的在前；多讀一筆以判斷有沒有下一頁。"""
+    filters = _filters(guild_id, version)
+    if category is not None:
+        filters.append(col(AITopic.category) == category)
     stmt = (
         select(AITopic)
-        .where(col(AITopic.ended_at) >= _cutoff())
+        .where(*filters)
         .order_by(col(AITopic.ended_at).desc(), col(AITopic.id).desc())
         .offset(max(offset, 0))
         .limit(PAGE_SIZE + 1)
         .execution_options(populate_existing=True)
     )
     return list(session.exec(stmt).all())
+
+
+@dataclass(frozen=True)
+class Stats:
+    #: 分析完成的話題數；下面的比例都以它為分母
+    analyzed: int
+    categories: dict[str, int]
+    unresolved: int
+    corrected: int
+    dissatisfied: int
+    skipped: int
+    failed: int
+    analyzer_versions: list[str]
+
+
+def stats(guild_id: int | None = None, version: str | None = None, *, exclude_mixed: bool = False) -> Stats:
+    """篩選範圍內的統計；比較兩個版本時用 `exclude_mixed` 拿掉中途換版本的話題。"""
+    filters = _filters(guild_id, version)
+    if exclude_mixed:
+        filters.append(col(AITopic.mixed_version).is_(False))
+    stmt = select(AITopic).where(*filters).execution_options(populate_existing=True)
+    rows = sqldb.session.exec(stmt).all()
+    done = [r for r in rows if r.status == "done"]
+    categories = Counter(r.category for r in done)
+    return Stats(
+        analyzed=len(done),
+        categories={c: categories[c] for c in CATEGORIES},
+        unresolved=sum(r.resolved == "no" for r in done),
+        corrected=sum(bool(r.corrected) for r in done),
+        dissatisfied=sum(bool(r.dissatisfied) for r in done),
+        skipped=sum(r.status == "skipped" for r in rows),
+        failed=sum(r.status == "failed" for r in rows),
+        analyzer_versions=sorted({r.analyzer_version for r in done if r.analyzer_version is not None}),
+    )
+
+
+def get(topic_id: int) -> tuple[AITopic, list[AIMessageLog]] | None:
+    """話題與它還沒過期的對話紀錄（舊的在前）；話題不存在或超過保留期回 None。"""
+    topic = sqldb.session.get(AITopic, topic_id, populate_existing=True)
+    if topic is None or topic.ended_at < _cutoff():
+        return None
+    cutoff = nowtz() - timedelta(days=log.RETENTION_DAYS)
+    return topic, [r for r in _topic_rows(sqldb.session, topic_id) if r.at >= cutoff]
+
+
+def topic_counts() -> dict[str, int]:
+    """保留期內各完整版本的話題數。"""
+    stmt = (
+        select(AITopic.config_version, func.count())
+        .where(col(AITopic.ended_at) >= _cutoff(), col(AITopic.config_version).is_not(None))
+        .group_by(col(AITopic.config_version))
+    )
+    return dict(sqldb.session.exec(stmt).all())  # type: ignore[arg-type]
 
 
 def purge_expired() -> int:

@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
@@ -18,6 +20,8 @@ from starlib.utils import nowtz
 
 _log = logging.getLogger(__name__)
 
+#: 快照裡各伺服器自己的部分，全域版本不含
+_SERVER_KEYS = ("supplement", "serves_mcserver")
 #: 已確定寫進 DB 的版本，不再查
 _stored: set[str] = set()
 
@@ -58,3 +62,44 @@ def base_versions(session: Session, versions: set[str]) -> dict[str, str]:
         col(AIConfigVersion.version).in_(versions)
     )
     return dict(session.exec(stmt).all())
+
+
+@dataclass(frozen=True)
+class Version:
+    version: str
+    base_version: str
+    first_seen_at: datetime
+
+
+@dataclass(frozen=True)
+class Content:
+    version: str
+    base_version: str
+    first_seen_at: datetime
+    snapshot: dict[str, Any]
+
+
+def list_all(session: Session) -> list[Version]:
+    """所有完整版本，新的在前。"""
+    stmt = select(AIConfigVersion.version, AIConfigVersion.base_version, AIConfigVersion.first_seen_at).order_by(
+        col(AIConfigVersion.first_seen_at).desc(), col(AIConfigVersion.version)
+    )
+    return [Version(*row) for row in session.exec(stmt).all()]
+
+
+def get_content(session: Session, version: str) -> Content | None:
+    """版本內容；兩層版本都接受。全域版本的內容不含伺服器自己的部分，時間取底下最早的。"""
+    row = session.get(AIConfigVersion, version, populate_existing=True)
+    if row is not None:
+        return Content(row.version, row.base_version, row.first_seen_at, row.snapshot)
+    stmt = (
+        select(AIConfigVersion)
+        .where(AIConfigVersion.base_version == version)
+        .order_by(col(AIConfigVersion.first_seen_at))
+        .limit(1)
+    )
+    row = session.exec(stmt).first()
+    if row is None:
+        return None
+    shared = {k: v for k, v in row.snapshot.items() if k not in _SERVER_KEYS}
+    return Content(version, version, row.first_seen_at, shared)
