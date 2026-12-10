@@ -179,3 +179,61 @@ def real_memory():
     yield users
     if users:
         delete_rows_if_table(sqldb.engine, "ai_chat.ai_memory", "user_id = ANY(:ids)", {"ids": users})
+
+
+# ── A-18、A-19：Minecraft 伺服器 ──────────────────────────
+
+
+@pytest.fixture
+def mcsm(monkeypatch):
+    """假的 MCSManager：替換 `starlib.mcserver.mcsm_api`，`starlib.mcserver` 的 `monotonic`／`sleep` 換成不真的睡的時鐘。"""
+    from starlib import mcserver
+    from tests.ai_chat.mcsm_fakes import FAKE_CLOCK, FakeMcsm
+
+    fake = FakeMcsm()
+    monkeypatch.setattr(mcserver, "mcsm_api", fake)
+    monkeypatch.setattr(mcserver, "monotonic", FAKE_CLOCK.monotonic)
+    monkeypatch.setattr(mcserver, "sleep", FAKE_CLOCK.sleep)
+    FAKE_CLOCK.sleeps.clear()
+    return fake
+
+
+@pytest.fixture
+def mcserver_guild():
+    """`mcserver_guild(guild_id)`：把伺服器加進 `starlib.instance.mcserver_guilds`（就地修改同一個 list），測試結束移除。"""
+    from starlib.instance import mcserver_guilds
+
+    added: list[int] = []
+
+    def _add(guild_id: int) -> None:
+        mcserver_guilds.append(guild_id)
+        added.append(guild_id)
+
+    yield _add
+    for guild_id in added:
+        mcserver_guilds.remove(guild_id)
+
+
+@pytest.fixture
+def privileges(monkeypatch):
+    """權限等級的替身：`levels` 填 `{user_id: PrivilegeLevel}`，`unavailable` 裡的成員身分服務連不上。
+
+    替換 `starDiscord.checks` 的 `resolve_identity` 與 `privilege_of`，`has_privilege`、面板的 check
+    與 `is_mcserver_operator` 都經過真的判斷邏輯。"""
+    from starDiscord import checks
+    from starlib.database import PrivilegeLevel
+    from starlib.identity import IdentityUnavailable
+
+    levels: dict[int, PrivilegeLevel] = {}
+    unavailable: set[int] = set()
+
+    async def fake_resolve(discord_id, *args, **kwargs):
+        if discord_id in unavailable:
+            raise IdentityUnavailable
+        return levels.get(discord_id)
+
+    monkeypatch.setattr(checks, "resolve_identity", fake_resolve)
+    monkeypatch.setattr(checks, "privilege_of", lambda identity: PrivilegeLevel.User if identity is None else identity)
+    from types import SimpleNamespace
+
+    return SimpleNamespace(levels=levels, unavailable=unavailable)
