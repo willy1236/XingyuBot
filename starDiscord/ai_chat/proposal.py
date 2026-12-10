@@ -13,10 +13,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import discord
 
+from starDiscord.checks import is_mcserver_operator
 from starDiscord.setting_changes.errors import SettingConflict, SettingError, SettingExists
 from starlib.ai_chat import proposals
 from starlib.notify_fields import parse_key
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger(__name__)
 
-type Permission = Literal["manage_channels", "manage_guild"]
+type Permission = Literal["manage_channels", "manage_guild", "mcserver_operator"]
 
 #: 提案貼出後多久失效（秒），點擊不延長
 EXPIRE_SECONDS = 300
@@ -39,7 +40,11 @@ MAX_ITEMS = 20
 #: Discord embed description 的字數上限
 _EMBED_LIMIT = 4096
 
-PERMISSION_NAMES: dict[Permission, str] = {"manage_guild": "Manage Server", "manage_channels": "Manage Channels"}
+PERMISSION_NAMES: dict[Permission, str] = {
+    "manage_guild": "Manage Server",
+    "manage_channels": "Manage Channels",
+    "mcserver_operator": "Manage Channels 或 Level2",
+}
 
 NONE_MARK = "（無）"
 DELETE_MARK = "🗑 刪除"
@@ -50,6 +55,8 @@ PERMISSION_DENIED = "權限不足"
 APPLY_FAILED = "套用失敗"
 TOO_MANY = f"一則提案最多 {MAX_ITEMS} 項，這項沒有加入；請告訴發話者確認目前的提案後再分次提出"
 RESULT_OK = "ok"
+APPLYING = "套用中…"
+APPLIED = "已套用"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,6 +75,10 @@ class ChangeItem(ABC):
     #: 不擋套用的提醒，例如 bot 缺權限的影響
     notes: tuple[str, ...] = ()
     permission: Permission
+    #: 必須先成功的前一項的 key；那項失敗或沒套用時，這項不執行
+    after_key: str | None = None
+    #: 耗時的項目：排在其他項目之後逐項套用，每完成一項就把結果寫回訊息
+    slow: ClassVar[bool] = False
 
     @abstractmethod
     async def apply(self, guild: discord.Guild) -> str | None:
@@ -82,15 +93,20 @@ def permission_denied(permission: Permission) -> str:
     return f"發話者沒有 {PERMISSION_NAMES[permission]} 權限，不能提出這項變更"
 
 
-def _has_permission(member: discord.Member | None, permission: Permission) -> bool:
+async def has_permission(member: discord.Member | None, permission: Permission) -> bool:
+    """提案、套用與 tool 的事前檢查都經這裡。"""
+    if member is None:
+        return False
+    if permission == "mcserver_operator":
+        return await is_mcserver_operator(member)
     # 一律看伺服器層級：在某頻道有權限、伺服器層級沒有時不算
-    return member is not None and bool(getattr(member.guild_permissions, permission))
+    return bool(getattr(member.guild_permissions, permission))
 
 
 async def propose(ctx: RunContext[ChatDeps], item: ChangeItem) -> str:
     """tool 一律經這裡加入提案；回傳給模型的文字。"""
     deps = ctx.deps
-    if not _has_permission(deps.speaker, item.permission):
+    if not await has_permission(deps.speaker, item.permission):
         return permission_denied(item.permission)
     for i, existing in enumerate(deps.proposal):
         if existing.key == item.key:
@@ -136,12 +152,21 @@ def proposal_embed(items: list[ChangeItem], status: str = "請在 5 分鐘內按
     return embed
 
 
-def _result_embed(items: list[ChangeItem], results: list[tuple[bool, str | None]]) -> discord.Embed:
-    rows = [
-        (item, "✅ " if ok else "❌ ", (text,) if text else ()) for item, (ok, text) in zip(items, results, strict=True)
-    ]
+type Result = tuple[bool, str | None]
+
+
+def _result_row(item: ChangeItem, result: Result | None) -> tuple[ChangeItem, str, tuple[str, ...]]:
+    if result is None:
+        return item, "⏳ 套用中 ", ()
+    ok, text = result
+    return item, "✅ " if ok else "❌ ", (text,) if text else ()
+
+
+def _result_embed(items: list[ChangeItem], results: list[Result | None], status: str = APPLIED) -> discord.Embed:
+    """套用結果，`results` 與 `items` 逐項對應；None 是還沒有結果的項目，標「⏳ 套用中」。"""
+    rows = [_result_row(item, result) for item, result in zip(items, results, strict=True)]
     embed = discord.Embed(title="設定變更提案", description=_description(rows), color=discord.Color.green())
-    embed.set_footer(text="已套用")
+    embed.set_footer(text=status)
     return embed
 
 
@@ -241,18 +266,47 @@ class ProposalView(discord.ui.View):
             return
         self._finish()
         # 套用可能超過 Discord 的 3 秒回應期限（YouTube push 訂閱最長約 70 秒），先回「套用中」，結果之後再寫回
-        await interaction.response.edit_message(embed=proposal_embed(self.items, "套用中…"), view=self)
-        results = [await self._apply(item) for item in self.items]
-        await self._show(_result_embed(self.items, results))
+        await interaction.response.edit_message(embed=proposal_embed(self.items, APPLYING), view=self)
+        results: dict[str, Result] = {}
+        for item in self.items:
+            if not item.slow:
+                results[item.key] = await self._apply(item, results)
+        slow = [item for item in self.items if item.slow]
+        if slow:
+            # 耗時項目（例如等 Minecraft 伺服器開好）可能要好幾分鐘，先讓成員看到其他項目的結果
+            await self._show(_result_embed(self.items, self._in_order(results), APPLYING))
+            for item in slow:
+                results[item.key] = await self._apply(item, results)
+                await self._show(
+                    _result_embed(self.items, self._in_order(results), APPLIED if item is slow[-1] else APPLYING)
+                )
+        else:
+            await self._show(_result_embed(self.items, self._in_order(results)))
         records = [
-            item_record(item, RESULT_OK if ok else text) for item, (ok, text) in zip(self.items, results, strict=True)
+            item_record(item, RESULT_OK if results[item.key][0] else results[item.key][1]) for item in self.items
         ]
         await self._record("applied", records)
 
-    async def _apply(self, item: ChangeItem) -> tuple[bool, str | None]:
+    def _in_order(self, results: dict[str, Result]) -> list[Result | None]:
+        return [results.get(item.key) for item in self.items]
+
+    def _unfinished_prerequisite(self, item: ChangeItem, results: dict[str, Result]) -> str | None:
+        """前後相依只由這裡判斷，`apply` 不從外部狀態推論前一項的成敗。"""
+        if item.after_key is None:
+            return None
+        done = results.get(item.after_key)
+        if done is not None and done[0]:
+            return None
+        before = next((i for i in self.items if i.key == item.after_key), None)
+        what = item.after_key if before is None else f"{before.label}：{before.after}"
+        return f"前一項（{what}）沒有完成，這項沒有執行"
+
+    async def _apply(self, item: ChangeItem, results: dict[str, Result]) -> Result:
         """回傳（是否成功、成功的附註或失敗原因）。"""
+        if (blocked := self._unfinished_prerequisite(item, results)) is not None:
+            return False, blocked
         # 確認時重新取成員：不在伺服器視為無權限
-        if not _has_permission(self.guild.get_member(self.user_id), item.permission):
+        if not await has_permission(self.guild.get_member(self.user_id), item.permission):
             return False, PERMISSION_DENIED
         try:
             return True, await item.apply(self.guild)
