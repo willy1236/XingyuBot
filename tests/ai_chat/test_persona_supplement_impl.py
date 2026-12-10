@@ -7,6 +7,9 @@ import pytest
 from starlib.ai_chat import persona
 from tests.ai_chat.fakes import next_guild_id
 
+# conftest 預設把 persona.get_supplement 換成 no-op；這裡要測真的補充說明讀寫
+pytestmark = pytest.mark.usefixtures("real_persona")
+
 PERSONA = "# 星羽\n\n測試用的角色設定。\n"
 
 
