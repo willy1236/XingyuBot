@@ -174,8 +174,8 @@ graph LR
 - `extract` 是 A-08 才有實作，A-02 時 `gather` 只多一個立即完成的 coroutine。
 
 **進度**：進行中（2026-12-10）
-- commit：資料表與 seed、`starlib/ai_chat/`（model、persona、access、scheduled、no-op 接縫）
-- 續做：`starDiscord/ai_chat/`（safety、agent、context、pipeline、lifecycle、tools）與 cog `starDiscord/cmds/ai_chat.py`，之後 `on_message` 接線、刪死碼
+- commit：資料表與 seed、`starlib/ai_chat/`、`starDiscord/ai_chat/` 管線與 cog `AIChat`
+- 續做：`starDiscord/cmds/bot_event.py` 的 `on_message` 接上 `handle_message`，再刪 `ai_access_guilds`、`ai_trigger`、`/resetaichat`，改 `README.md`
 
 ### A-03 bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員
 
