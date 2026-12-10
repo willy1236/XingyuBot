@@ -162,20 +162,19 @@ class TestDisabled:
         assert extract(["我喜歡貓"], user, next_guild_id()) is False
         assert contents(user) == set()
 
-    @pytest.mark.parametrize("proactive", [False, True])
-    def test_not_used_but_kept_and_restored(self, user, proactive):
+    def test_not_used_but_kept_and_restored(self, user):
         guild = next_guild_id()
         add_memory(user, guild, "我喜歡貓")
 
         call("set_disabled", user, True)
 
-        assert call("context_for", user, guild, proactive=proactive) is None
+        assert call("context_for", user, guild) is None
         assert call("memories_in_guild", user, guild) == []
         assert [r.content for r in call("list_for", user)] == ["我喜歡貓"]
 
         call("set_disabled", user, False)
 
-        assert "我喜歡貓" in call("context_for", user, guild, proactive=proactive)
+        assert "我喜歡貓" in call("context_for", user, guild)
         assert call("memories_in_guild", user, guild) == ["我喜歡貓"]
 
     def test_delete_works_while_disabled(self, user):
