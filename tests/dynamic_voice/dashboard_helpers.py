@@ -8,6 +8,7 @@ import discord
 import pytest
 from fastapi.testclient import TestClient
 
+from starDiscord.setting_changes import dynamic_voice as lobby_service
 from starlib import sclient
 from starServer.dashboard import dynamic_voice
 from tests.helpers.dashboard_auth import make_app, make_session
@@ -60,6 +61,7 @@ def client(discord_env, repo, dashboard_env, monkeypatch) -> TestClient:
     make_session(repo)
     discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
     monkeypatch.setattr(dynamic_voice, "sqldb", repo)
+    monkeypatch.setattr(lobby_service, "sqldb", repo)
     monkeypatch.setattr(sclient, "bot", fake_bot(fake_voice_guild()))
     repo.cache.dynamic_voice_lobby.load({})
     repo.cache.dynamic_voice_room.load([])

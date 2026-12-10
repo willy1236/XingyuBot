@@ -3,10 +3,11 @@
 import discord
 from fastapi import APIRouter, Depends, Query
 
+from starlib.guild_validity import channel_invalid_reason, role_invalid_reason
+from starlib.notify_fields import parse_key
+
 from .access import on_guild, require_guild_access
 from .errors import DashboardError
-from .notify_fields import parse_key
-from .validity import channel_invalid_reason, role_invalid_reason
 
 router = APIRouter(prefix="/dashboard")
 

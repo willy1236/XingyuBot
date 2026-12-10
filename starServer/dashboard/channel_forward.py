@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from starlib import sclient, sqldb, twitch_audit
 from starlib.database import TwitchBotJoinChannel
+from starlib.guild_validity import channel_invalid_reason
 
 from .access import ensure_guild_available, on_guild
 from .channels import DEFAULT_STATE, ChannelAccess, forward_access, require_channel, require_owner_channel
@@ -26,7 +27,6 @@ from .db import run_db
 from .errors import DashboardError
 from .guilds import bot_guild_ids, guild_perms
 from .session import DiscordSessionInfo, SessionInfo, require_any_session
-from .validity import channel_invalid_reason
 
 router = APIRouter(prefix="/dashboard")
 

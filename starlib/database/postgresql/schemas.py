@@ -86,3 +86,8 @@ class GuildsSchema(BaseSchema):
 class LookupsSchema(BaseSchema):
     __abstract__ = True
     __table_args__ = {"schema": "lookups"}
+
+
+class AIChatSchema(BaseSchema):
+    __abstract__ = True
+    __table_args__ = {"schema": "ai_chat"}

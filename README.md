@@ -69,6 +69,7 @@ XingyuBot/
 │   ├── checks.py               # 權限檢查與裝飾器
 │   ├── command_options.py       # 指令選項定義
 │   ├── extension.py             # Cog 擴充基底類別
+│   ├── ai_chat/                 # Discord AI 對話管線：觸發判斷、context、回覆
 │   ├── cmds/                    # Slash Command 指令集
 │   └── uiElement/               # UI 元件
 ├── starlib/                     # 核心函式庫
@@ -89,8 +90,7 @@ XingyuBot/
 │   ├── exceptions.py            # 自訂例外
 │   ├── instance.py              # 全域 API 實例與設定
 │   ├── settings.py              # 時區等基礎設定
-│   ├── starAI.py                # Google Gemini AI 整合
-│   ├── starAgent.py             # Pydantic AI Agent（Discord）
+│   ├── ai_chat/                 # Discord AI 對話：Gemini 模型、角色設定、開關與各功能的資料層
 │   └── starAgent_line.py        # Pydantic AI Agent（LINE 防詐分析）
 ├── starServer/                  # 伺服器服務
 │   ├── auth.py                  # OAuth 客戶端設定（Authlib）

@@ -595,6 +595,196 @@ class TwitchModerationSetting(BasicSchema, table=True):
     )
 
 
+class AIGuild(AIChatSchema, table=True):
+    """開放 AI 對話的伺服器；沒有列等同未開放"""
+
+    __tablename__ = "ai_guild"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    enabled: bool = Field(sa_column=Column(Boolean, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIChannelDisabled(AIChatSchema, table=True):
+    """關閉 AI 對話的頻道（討論串以父頻道判斷）；沒有列等同開啟"""
+
+    __tablename__ = "ai_channel_disabled"
+
+    channel_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    disabled_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIBlockedUser(AIChatSchema, table=True):
+    """被 bot 擁有者封鎖、在所有伺服器都不會得到 AI 回應的使用者"""
+
+    __tablename__ = "ai_blocked_user"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    blocked_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    note: str | None = Field(default=None, sa_column=Column(String(200), nullable=True))
+
+
+class AIMessageLog(AIChatSchema, table=True):
+    """AI 對話的每次觸發，含 ⏳、❌；保留 30 天。"""
+
+    __tablename__ = "ai_message_log"
+    __table_args__ = (
+        Index("ix_ai_message_log_at", "at"),
+        Index("ix_ai_message_log_guild_id_at", "guild_id", "at"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    #: 觸發訊息的時間
+    at: datetime = Field(sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 實際的頻道 ID，thread 裡是 thread ID
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    kind: str = Field(nullable=False)
+    trigger_message_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    trigger_author_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    trigger_content: str = Field(sa_column=Column(Text, nullable=False))
+    reply_message_id: int | None = Field(default=None, sa_column=Column(BigInteger))
+    reply_content: str | None = Field(default=None, sa_column=Column(Text))
+    outcome: str = Field(nullable=False)
+    reply_deleted_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+
+
+class AIMemberNotice(AIChatSchema, table=True):
+    """成員看過的 AI 告知；有列表示看過，不分伺服器。"""
+
+    __tablename__ = "ai_member_notice"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    kind: str = Field(sa_column=Column(String, primary_key=True))
+    shown_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIGuildPersona(AIChatSchema, table=True):
+    """伺服器的人格補充說明；沒有列等同沒有補充"""
+
+    __tablename__ = "ai_guild_persona"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    supplement: str = Field(sa_column=Column(Text, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIRuntimeConfig(AIChatSchema, table=True):
+    """AI 用量上限設定，只有 id=1 一列；沒有列時用 `starlib.ai_chat.quota` 的預設值"""
+
+    __tablename__ = "ai_runtime_config"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_ai_runtime_config_single_row"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int = Field(sa_column=Column(Integer, primary_key=True, autoincrement=False))
+    daily_token_limit: int = Field(sa_column=Column(Integer, nullable=False))
+    per_minute_limit: int = Field(sa_column=Column(Integer, nullable=False))
+    proactive_cooldown_seconds: int = Field(sa_column=Column(Integer, nullable=False))
+    daily_call_limit: int = Field(sa_column=Column(Integer, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIUsageDaily(AIChatSchema, table=True):
+    """每個台灣日期、伺服器、成員的 AI 用量；主動插話記在 user_id=0。永久保留。"""
+
+    __tablename__ = "ai_usage_daily"
+
+    day: date = Field(sa_column=Column(Date, primary_key=True))
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    calls: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+    tokens: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+    limited: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+
+
+class AIKeyUsageDaily(AIChatSchema, table=True):
+    """整把 Gemini key 每個太平洋日期的呼叫次數（Google 的每日次數在太平洋時間午夜重置）"""
+
+    __tablename__ = "ai_key_usage_daily"
+
+    day: date = Field(sa_column=Column(Date, primary_key=True))
+    calls: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+
+
+class AIProposal(AIChatSchema, table=True):
+    """AI 對話提出的設定變更提案；View 以 `message_id` 找到該列更新狀態。"""
+
+    __tablename__ = "ai_proposal"
+    __table_args__ = (
+        Index("ix_ai_proposal_message_id", "message_id"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    created_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    user_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 貼出提案的 bot 訊息
+    message_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: `[{key, label, before, after, result}]`；result 在確認前為 null，確認後成功為 "ok"，失敗為顯示的原因
+    items: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
+    #: pending、applied、cancelled、expired
+    status: str = Field(nullable=False)
+    decided_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+
+
+class AISafetyEvent(AIChatSchema, table=True):
+    """被 Gemini safety 擋下的 AI 對話；保留 30 天。"""
+
+    __tablename__ = "ai_safety_event"
+    __table_args__ = (
+        Index("ix_ai_safety_event_at", "at"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    #: 寫入的時間，與觸發只差模型呼叫的時間；要對照對話紀錄用 trigger_message_id
+    at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 實際的頻道 ID，thread 裡是 thread ID
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 主動插話時為 None
+    user_id: int | None = Field(default=None, sa_column=Column(BigInteger))
+    kind: str = Field(nullable=False)
+    trigger_message_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 送給模型的完整對話文字
+    context: str = Field(sa_column=Column(Text, nullable=False))
+    #: 模型例外的完整文字（含 provider 回應），擋下原因由 `starlib.ai_chat.model.failure_reason` 解析
+    detail: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class AIMemory(AIChatSchema, table=True):
+    """成員本人說過關於自己的事；跨伺服器共用，每人最多 100 條，超過時刪最舊的。"""
+
+    __tablename__ = "ai_memory"
+    __table_args__ = (
+        Index("ix_ai_memory_user_id", "user_id"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    user_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    content: str = Field(sa_column=Column(String(200), nullable=False))
+    #: 這條記憶是在哪個伺服器說的；其他人問起時只回答同一個伺服器的記憶
+    source_guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    created_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIMemoryPref(AIChatSchema, table=True):
+    """成員的記憶偏好；沒有列等同開啟記憶。"""
+
+    __tablename__ = "ai_memory_pref"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    disabled: bool = Field(sa_column=Column(Boolean, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 

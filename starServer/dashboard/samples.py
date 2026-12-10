@@ -17,9 +17,8 @@ import discord
 
 from starlib.database import NotifyChannelType, NotifyCommunityType
 from starlib.fileDatabase import Jsondb
+from starlib.notify_fields import NotifySpec, parse_key
 from starlib.utils import BotEmbed
-
-from .notify_fields import NotifySpec, parse_key
 
 #: 沒有傳入成員時用的範例成員。預覽元件把這個提及顯示成「@範例成員」
 SAMPLE_MEMBER_ID = 100000000000000000
