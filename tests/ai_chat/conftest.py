@@ -7,11 +7,11 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 from starlib import sqldb
 from starlib.database import NotifyChannel, NotifyChannelType
-from tests.ai_chat.fakes import ModelSpy, make_bot
+from tests.ai_chat.fakes import ModelSpy, make_bot, patch_seam
 
 
 @pytest.fixture
@@ -64,3 +64,91 @@ def model():
     spy = ModelSpy()
     with reply_agent.override(model=spy.model):
         yield spy
+
+
+# ── A-03：頻道開關與封鎖 ──────────────────────────────────
+
+
+@pytest.fixture
+def disable_channel():
+    """`disable_channel(guild_id, channel_id)`：以 `access.set_channel_enabled` 關閉頻道，測試結束開回去。"""
+    from starlib.ai_chat import access
+
+    disabled: list[tuple[int, int]] = []
+
+    def _disable(guild_id: int, channel_id: int) -> None:
+        access.set_channel_enabled(guild_id, channel_id, False)
+        disabled.append((guild_id, channel_id))
+
+    yield _disable
+    for guild_id, channel_id in disabled:
+        access.set_channel_enabled(guild_id, channel_id, True)
+
+
+@pytest.fixture
+def block_user():
+    """`block_user(user_id)`：以 `access.set_blocked` 封鎖成員，測試結束解除。"""
+    from starlib.ai_chat import access
+
+    blocked: list[int] = []
+
+    def _block(user_id: int) -> None:
+        access.set_blocked(user_id, True)
+        blocked.append(user_id)
+
+    yield _block
+    for user_id in blocked:
+        access.set_blocked(user_id, False)
+
+
+# ── 後續卡的接縫隔離 ──────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _isolate_later_seams(request, monkeypatch):
+    """A-04～A-06 實作的接縫預設換成 A-02 的 no-op 行為，A-02 的測試前提（回覆文字等於模型輸出、不受上限影響、
+    prompt 只有 persona）才不會因後續卡上線而失效。要測真的接縫時請求對應的 fixture：
+    `real_notices`（告知）、`real_log`（對話紀錄）、`real_quota`（上限與用量）、`real_persona`（伺服器補充說明）。
+    A-03 的頻道開關與封鎖只看記憶體，未設定時就是 A-02 的預設，不需要隔離。"""
+    from starlib.ai_chat import log, notices, persona, quota
+
+    names = set(request.fixturenames)
+    if "real_notices" not in names:
+        patch_seam(monkeypatch, notices, "take_notices", lambda user_id, candidates: [])
+    if "real_log" not in names:
+        patch_seam(monkeypatch, log, "record_exchange", lambda ex: None)
+    if "real_quota" not in names:
+        patch_seam(monkeypatch, quota, "check", lambda guild_id, user_id: "ok")
+        patch_seam(monkeypatch, quota, "check_guild", lambda guild_id: "ok")
+        patch_seam(monkeypatch, quota, "record", lambda guild_id, user_id, tokens, *, count_call: None)
+    if "real_persona" not in names:
+        # A-05 才新增；system_prompt 經模組全域的 get_supplement 讀補充說明
+        monkeypatch.setattr(persona, "get_supplement", lambda guild_id: None, raising=False)
+
+
+@pytest.fixture
+def real_notices():
+    """用真的 `take_notices`（真的測試資料庫）；把用到的成員 ID 加進回傳的串列，測試結束刪掉他們的告知紀錄。"""
+    users: list[int] = []
+    yield users
+    if users:
+        with sqldb.engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM ai_chat.ai_member_notice WHERE user_id = ANY(:ids)"),
+                {"ids": users},
+            )
+
+
+@pytest.fixture
+def real_log():
+    """用真的 `log.record_exchange`；資料的清理由使用的測試負責。"""
+
+
+@pytest.fixture
+def real_quota():
+    """用真的 `quota.check`／`check_guild`／`record`；資料與記憶體狀態的還原由使用的測試負責。"""
+
+
+@pytest.fixture
+def real_persona():
+    """用真的 `persona.get_supplement`；資料的清理由使用的測試負責。"""
