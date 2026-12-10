@@ -184,10 +184,10 @@ graph LR
 - `on_message` 呼叫 `handle_message` 丟例外時記 log、視為 AI 已處理（不出介紹 embed），貢丸防制照跑。
 - 會查 DB 的同步接縫經 `starDiscord/ai_chat/__init__.py` 的 `off_loop` 放 thread，結束時 `release_session()`。
 - 伺服器開關的記憶體集合在 worker thread 寫、bot loop 讀，寫入時整個集合換新，不原地修改。
-- `persona.md` 是 `D:/Ink_Mist_OS/20_Areas/追憶幻境/星羽.md` 的全文，後面另加一節「說話規則」：回覆只寫星羽說出口的話，不寫括號內的動作、神態、服裝或場景描寫，口語自然、被問問題就回答內容、不要只回一個字。這是使用者的決定，因為只有原文時 Gemini 會在回覆裡寫括號動作描寫，改成「簡短」後又常只回「嗯」。原文更新時，同步的是「說話規則」以上的部分，這一節要保留。
-- `persona.md` 不進 repo（`.gitignore` 排除），repo 只附結構範本與「說話規則」的 `persona.example.md`。部署時要手動把 `persona.md` 放到正式機的 `starlib/ai_chat/`；缺檔時 bot 照常啟動，在第一次 AI 回覆時丟 `FileNotFoundError`，訊息提示從 `persona.example.md` 複製。
+- `persona.md` 採 SOUL.md 形式：`# 名字`、一句意象、一句在 Discord 裡的角色，接著 `## 我是誰`、`## 我是什麼樣的人`、`## 我怎麼說話`、`## Never`。角色內容依人設正本 `D:/Ink_Mist_OS/20_Areas/追憶幻境/星羽.md` 改寫，不是逐字副本。`## 我怎麼說話` 規定：回覆只寫說出口的話，不寫括號內的動作、神態、服裝或場景描寫；口語自然，被問問題就回答內容，不要只回一個字。這是使用者的決定，理由是只給人設原文時，Gemini 會在回覆裡寫括號動作描寫，要求「簡短」時又常只回「嗯」。
+- `persona.md` 不進 repo（`.gitignore` 排除），repo 只附 `persona.example.md`，其中角色內容是佔位說明，`## 我怎麼說話`、`## Never` 兩節是通用規則。部署時要手動把 `persona.md` 放到正式機的 `starlib/ai_chat/`；缺檔時 bot 照常啟動，在第一次 AI 回覆時丟 `FileNotFoundError`，訊息提示從 `persona.example.md` 複製。
 - `reply_agent` 的 system prompt 由 persona 加上程式產生的情境說明組成（`agent.situation`，放在記憶之前）：伺服器與頻道（討論串時含父頻道）名稱、bot 在該伺服器的顯示名稱與 ID（對話紀錄裡這個帳號的訊息是自己說的）、只回覆 `【觸發訊息】`、回覆對象的顯示名稱與 ID、不要加 `[名稱 (ID)]` 前綴。名稱與 ID 取自 `ChatDeps`，ID 寫成文字。理由：在真 Discord 測試時，模型分不清 bot 帳號就是自己，也分不清該回哪一則，會去接頻道裡別人的話。
-- `persona.md` 不放外觀描述與服裝（`persona.example.md` 也沒有這兩節）。這是使用者的決定：在真 Discord 測試時，「聊聊你」「都可以」的回覆被 Gemini 以 safety 擋下（`finish_reason` SAFETY、`output_tokens` 0，safety_ratings：SEXUALLY_EXPLICIT MEDIUM、HARASSMENT LOW），推測是 persona 的服裝描寫引導模型去描述外表。
+- `persona.md` 不放外觀與服裝描寫。這是使用者的決定：在真 Discord 測試時，「聊聊你」「都可以」的回覆被 Gemini 以 safety 擋下（`finish_reason` SAFETY、`output_tokens` 0，safety_ratings：SEXUALLY_EXPLICIT MEDIUM、HARASSMENT LOW），推測是 persona 的服裝描寫引導模型去描述外表。
 - 部署：`ai_chat` schema 與 `ai_guild` 表由 bot 啟動時的 `create_sqldb` 自動建立。正式 DB 要先插入 Gemini key，再開放伺服器（A-03 上線前用 SQL，執行後重啟 bot）：
 
   ```sql
