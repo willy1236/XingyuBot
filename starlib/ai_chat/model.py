@@ -54,6 +54,8 @@ _SAFETY_FINISH_REASONS = frozenset(
     {"SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "MODEL_ARMOR"}
 )
 _REASON_IN_MESSAGE = re.compile(r"(Finish|Block) reason: '([A-Z_]+)'")
+# `UnexpectedModelBehavior.__str__` 在 message 與 body 之間放的分隔
+_BODY_SEPARATOR = ", body:\n"
 
 
 def classify_failure(exc: BaseException) -> Literal["safety", "error"]:
@@ -71,14 +73,28 @@ def classify_failure(exc: BaseException) -> Literal["safety", "error"]:
     return "error"
 
 
+def failure_reason(detail: str) -> str | None:
+    """從 `str(exc)` 取出擋下原因（block reason 優先於 finish reason）；取不到回 None。"""
+    finish_reason, block_reason = _parse_reasons(detail, None)
+    return block_reason or finish_reason
+
+
 def _reasons(exc: ContentFilterError) -> tuple[str | None, str | None]:
+    return _parse_reasons(exc.message, exc.body)
+
+
+def _parse_reasons(message: str, body: str | None) -> tuple[str | None, str | None]:
+    """`body` 是序列化的 ModelResponse 清單；沒給時從 `message` 裡找 `str(exc)` 附上的 body。"""
+    if body is None:
+        message, sep, rest = message.partition(_BODY_SEPARATOR)
+        body = rest if sep else None
     try:
-        responses = json.loads(exc.body or "")
+        responses = json.loads(body or "")
         details = responses[-1].get("provider_details") or {}
         return details.get("finish_reason"), details.get("block_reason")
     except ValueError, LookupError, AttributeError, TypeError:
         pass
-    m = _REASON_IN_MESSAGE.search(exc.message)
+    m = _REASON_IN_MESSAGE.search(message)
     if m is None:
         return None, None
     return (m[2], None) if m[1] == "Finish" else (None, m[2])
