@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -47,8 +48,10 @@ def register(base: dict[str, Any], supplement: str | None, serves_mcserver: bool
         )
         sqldb.commit()
     except Exception:
-        sqldb.session.rollback()
         _log.exception("config version write failed", extra={"version": version})
+        # 連 session 都拿不到時 rollback 也會失敗，版本仍要回傳
+        with suppress(Exception):
+            sqldb.session.rollback()
     else:
         _stored.add(version)
     return version
