@@ -47,8 +47,8 @@
 | 10 | A-10 | 實作完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
 | 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
 | 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
-| 13 | A-13 | 未完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
-| 14 | A-14 | 未完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
+| 13 | A-13 | 實作完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
+| 14 | A-14 | 實作完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
 | 15 | A-15 | 未完成 | 成員能用 `/memory` 查看、刪除、關閉自己的記憶 | A-08 | D | |
 | 16 | A-16 | 未完成 | 管理員能指定插話頻道，bot 在那裡有理由時主動插話 | A-06、A-07、A-08 | D | |
 | 17 | A-17 | 未完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
@@ -617,22 +617,30 @@ graph LR
 - 不包含：房間管理（`dynamic_voice_rooms.py`）。
 
 **驗收條件**
-- [ ] 設定或修改大廳頻道與房名樣板：提案列出舊值 → 新值；確認後生效，後台與 `/channel voice` 看到相同結果。
-- [ ] 移除大廳：提案標示 🗑，確認後移除。
-- [ ] 指定的不是語音頻道、是現有的動態房間，或樣板超過 100 字元：bot 說明原因，不加入提案；確認前才變成這樣的，該項標示原因。
-- [ ] bot 在該頻道缺少權限：提案在該項下附上缺權限的影響（例如「無法建立房間」），不擋套用。
-- [ ] 確認前有人從後台改過：標示「設定已被變更」並顯示目前的值。
-- [ ] 後台的動態語音行為不變（既有測試通過）。
+- [x] 設定或修改大廳頻道與房名樣板：提案列出舊值 → 新值；確認後生效，後台與 `/channel voice` 看到相同結果。
+- [x] 移除大廳：提案標示 🗑，確認後移除。
+- [x] 指定的不是語音頻道、是現有的動態房間，或樣板超過 100 字元：bot 說明原因，不加入提案；確認前才變成這樣的，該項標示原因。
+- [x] bot 在該頻道缺少權限：提案在該項下附上缺權限的影響（例如「無法建立房間」），不擋套用。
+- [x] 確認前有人從後台改過：標示「設定已被變更」並顯示目前的值。
+- [x] 後台的動態語音行為不變（既有測試通過）。
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/dynamic_voice.py`：`async save(guild, values, original | None)`、`async remove(guild, original)`、`current(guild_id)`；從 `dynamic_voice.py` 的 `put_dynamic_voice`、`delete_dynamic_voice`、`_check_lobby_choice`、`current_values` 搬出。錯誤一律 `code="invalid_request"`（後台現在的回應碼）：樣板過長 `("template", "超過 100 個字元的上限")`；頻道不存在 `("channel_id", "頻道不存在")`；不是語音頻道 `("channel_id", "不是語音頻道")`；是現有的動態房間 `("channel_id", "這是目前存在的動態語音房間，不能當大廳")`。
-  - `starServer/dashboard/dynamic_voice.py`：handler 改呼叫服務並轉錯誤。
-  - `starDiscord/ai_chat/tools/dynamic_voice.py`：`propose_dynamic_voice(channel_id: str | None, template: str | None, delete: bool)`；`notes` 由 `lobby_permission_issues` 的 `consequence` 組成。
+  - `starDiscord/setting_changes/dynamic_voice.py`：`async save(guild, values, original | None)`、`async remove(guild, original)`、同步 `current(guild_id)`；`values`、`original`、`current` 同形狀 `{"channel_id": str, "template": str | None}`。`save` 正規化 `values.template`，`original.template` 以原始值比對。新增遇到已存在丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。`save`、`remove` 在 bot loop 呼叫，DB 寫入走 `asyncio.to_thread`。
+  - 檢查函式 `check_template(template)`、`check_lobby(guild, channel_id)` 由 `save`、後台與 tool 共用，丟 `code="invalid_request"` 的 `SettingError`：樣板過長 `("template", "超過 100 個字元的上限")`；頻道不存在 `("channel_id", "頻道不存在")`；不是語音頻道 `("channel_id", "不是語音頻道")`；是現有的動態房間 `("channel_id", "這是目前存在的動態語音房間，不能當大廳")`。
+  - `starServer/dashboard/dynamic_voice.py`：handler 經 `access.on_guild_async` 呼叫服務並轉錯誤；樣板長度在取 guild 之前檢查。
+  - `starDiscord/ai_chat/tools/dynamic_voice.py`：`propose_dynamic_voice(channel_id: str | None, template: str | None, delete: bool)`，None 沿用目前值，`template=""` 清除樣板。一個提案項目 `DynamicVoiceChange`（`key="dynamic_voice"`、`permission="manage_channels"`）。沒有大廳卻要刪除、沒有大廳又沒給頻道、與目前相同、`channel_id` 不是數字時回說明文字、不加入。`notes` 由 `lobby_permission_issues` 組成「缺少 <權限>：<後果>」。
 
 **依賴**：A-07（提案框架）
 
-**進度**：未完成
+**風險 / 實作注意**：
+- 後台大廳的 PUT、DELETE 經 bot loop 寫入，bot 未 ready 或不在伺服器時回 503／404、不寫入。這是使用者的決定。
+- DB 寫入在 `asyncio.to_thread`，與後台的 `run_db` executor 共用同一個連線池。
+- 服務模組自己 `from starlib import sqldb`，測試要替換的是服務模組的 `sqldb`。
+
+**進度**：實作完成（2026-12-10）
+- commit：a9ede409、74e7f74e，加上這次的卡片回寫
+- 未驗：真 Discord 與真 Gemini 的手動驗證（資訊不足先反問、無權限時的說明、後台與 `/channel voice` 畫面一致）；pyright（環境沒有安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-14 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言
 
@@ -643,22 +651,29 @@ graph LR
 - 不包含：其他基本設定欄位。
 
 **驗收條件**
-- [ ] 修改語音時數統計開關、自動禁言開關、次數、秒數：每個欄位是提案的一項，列出舊值 → 新值；確認後生效，後台與 `/server setting` 看到相同結果。
-- [ ] 次數不在 1～20、秒數不是整分鐘或不在 1 分鐘～7 天：bot 說明範圍，不加入提案。
-- [ ] 沒有伺服器層級 Manage Server：bot 不貼提案並說明需要的權限。
-- [ ] 確認前有人從後台改了同一欄位：該項標示「設定已被變更」並顯示目前的值；其他欄位照常套用。
-- [ ] bot 沒有 Moderate Members 權限時，開啟自動禁言的項目附上提醒。
-- [ ] 後台的基本設定行為不變（既有測試通過）。
+- [x] 修改語音時數統計開關、自動禁言開關、次數、秒數：每個欄位是提案的一項，列出舊值 → 新值；確認後生效，後台與 `/server setting` 看到相同結果。
+- [x] 次數不在 1～20、秒數不是整分鐘或不在 1 分鐘～7 天：bot 說明範圍，不加入提案。
+- [x] 沒有伺服器層級 Manage Server：bot 不貼提案並說明需要的權限。
+- [x] 確認前有人從後台改了同一欄位：該項標示「設定已被變更」並顯示目前的值；其他欄位照常套用。
+- [x] bot 沒有 Moderate Members 權限時，開啟自動禁言的項目附上提醒。
+- [x] 後台的基本設定行為不變（既有測試通過）。
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/server_settings.py`：`async save(guild, values, original)`、`current(guild_id)`；從 `settings.py` 的 `put_settings`、`_current_values`、`_COLUMNS` 搬出，含「沒有設定列時 original 要等於預設值」與寫入後 `refresh_voice_time_counter_cache()`。驗證用 `starlib/auto_timeout.py` 的 `valid_times`、`valid_seconds`，錯誤一律 `code="invalid_request"`（後台現在的回應碼）：`("auto_timeout_times", "次數要在 1～20 之間")`、`("auto_timeout_seconds", "秒數要是整分鐘，介於 1 分鐘到 7 天")`；`values` 為空或欄位不在 `original` 裡為 `(None, "沒有要修改的欄位")`。
-  - `starServer/dashboard/settings.py`：handler 改呼叫服務並轉錯誤。
-  - `starDiscord/ai_chat/tools/server_settings.py`：`propose_server_settings(voice_time_counter: bool | None, auto_timeout_enabled: bool | None, auto_timeout_times: int | None, auto_timeout_seconds: int | None)`；每個非 None 的欄位建立一個 `ServerSettingChange`（`permission="manage_guild"`），各自以單一欄位的 original 條件式寫入；`notes` 用 `moderate_members_issue`。
+  - `starDiscord/setting_changes/server_settings.py`：`async save(guild, values, original)`、同步 `current(guild_id)`（四個欄位的有效值）；含「沒有設定列時 original 要等於預設值」與寫入後 `refresh_voice_time_counter_cache()`。衝突時 `SettingConflict.current` 只含 `original` 有的欄位。
+  - 檢查函式 `validate(values, original)` 由 `save`、後台與 tool 共用，丟 `code="invalid_request"` 的 `SettingError`：`("auto_timeout_times", "次數要在 1～20 之間")`、`("auto_timeout_seconds", "秒數要是整分鐘，介於 1 分鐘到 7 天")`；`values` 為空或欄位不在 `original` 裡為 `(None, "沒有要修改的欄位")`。
+  - `starServer/dashboard/settings.py`：handler 經 `access.on_guild_async` 呼叫服務並轉錯誤；數值檢查在取 guild 之前，`field` 為 None 時回應不帶 `field`。
+  - `starDiscord/ai_chat/tools/server_settings.py`：`propose_server_settings(voice_time_counter, auto_timeout_enabled, auto_timeout_times, auto_timeout_seconds)`；每個非 None 且與目前不同的欄位建立一個 `ServerSettingChange`（`key="server_setting:<欄位>"`、`permission="manage_guild"`），各自以單一欄位的 original 條件式寫入。任一值超出範圍時整次不加入。`notes` 只掛在開啟自動禁言的項目。
 
 **依賴**：A-07（提案框架）
 
-**進度**：未完成
+**風險 / 實作注意**：
+- 後台基本設定的 PUT 經 bot loop 寫入，bot 未 ready 或不在伺服器時回 503／404、不寫入。這是使用者的決定。
+- 對話路徑跟後台一樣只寫指定的欄位；啟用自動禁言時不補寫次數與時長的預設值（`/server setting` 會補寫），有效值相同。
+
+**進度**：實作完成（2026-12-10）
+- commit：23020f02、0e70f3cf，加上這次的卡片回寫
+- 未驗：真 Discord 與真 Gemini 的手動驗證（資訊不足先反問、無權限時的說明、後台與 `/server setting` 畫面一致）；pyright（環境沒有安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-15 成員能用 `/memory` 查看、刪除、關閉自己的記憶
 
