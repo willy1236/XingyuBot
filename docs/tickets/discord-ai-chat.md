@@ -56,11 +56,11 @@
 | 18 | A-18 | 實作完成 | 成員能用對話查 Minecraft 伺服器狀態，有權限的人能啟動、停止、更新 | A-07 | — | 只在 `mcserver_guilds` |
 | 19 | A-19 | 實作完成 | 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟 | A-18 | — | 只在 `mcserver_guilds` |
 | 20 | A-20 | 未完成 | bot 擁有者能在對話紀錄看到每則回覆的失敗原因、用量、耗時與當時的設定版本 | A-09 | — | 部署前 `ALTER TABLE` |
-| 21 | A-21 | 未完成 | bot 擁有者能在對話紀錄看到每則回覆呼叫了哪些 tool | A-20 | E | 部署前 `ALTER TABLE` |
-| 22 | A-22 | 未完成 | 話題結束後自動分析，bot 擁有者能在 ops console 看到每段話題的結果 | A-20 | E | 部署前 `ALTER TABLE` |
-| 23 | A-23 | 未完成 | bot 擁有者能依問題類別與設定版本比較話題分析，並點進原始對話 | A-21、A-22 | — | |
+| 21 | A-21 | 未完成 | bot 擁有者能在對話紀錄看到每則回覆呼叫了哪些 tool | A-20 | — | 部署前 `ALTER TABLE` |
+| 22 | A-22 | 未完成 | 話題結束後自動分析，bot 擁有者能在 ops console 看到每段話題的結果 | A-21 | — | 部署時停 bot 跑 SQL |
+| 23 | A-23 | 未完成 | bot 擁有者能依問題類別與設定版本比較話題分析，並點進原始對話 | A-22 | — | |
 
-並行組內的卡動到的檔案互不重疊，例外是 `models.py`、`database/command_name.json` 與 ops AI 的前後端契約 fixture、契約測試：各卡只新增自己的 model class、欄位、指令名稱項目或契約項目，git 衝突只會是相鄰新增，合併時兩邊都留。
+並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
 
 ```mermaid
 graph LR
@@ -77,9 +77,9 @@ graph LR
   A15 --> A17[A-17 記憶頁]
   A03 --> A17
   A09 --> A20[A-20 版本與用量]
-  A20 --> A21[A-21 tool 紀錄] & A22[A-22 話題分析]
-  A21 --> A23[A-23 比較]
-  A22 --> A23
+  A20 --> A21[A-21 tool 紀錄]
+  A21 --> A22[A-22 話題分析]
+  A22 --> A23[A-23 比較]
   A07 --> A18[A-18 Minecraft]
   A18 --> A19[A-19 實例設定]
 ```
@@ -781,6 +781,7 @@ graph LR
   - `starDiscord/cmds/ai_chat.py`：`/ai` 底下新增子群組 `channels` 的 `view`、`add`（`channel` 參數限文字頻道）、`remove`；與 A-05 相同，在指令本體內先檢查 `guild_enabled`，再檢查 `ctx.author.guild_permissions.manage_channels`；`add`／`remove` 呼叫 `setting_changes.proactive_channels`，`SettingError` 的 `reason` 以 ephemeral 回覆。
   - `starDiscord/ai_chat/tools/proactive_channels.py`：`propose_proactive_channel(channel_id: str, action: Literal["add", "remove"])`，`permission="manage_channels"`，提案當下檢查頻道、上限與定時通知頻道，`apply` 呼叫 `setting_changes.proactive_channels` 的 `add`／`remove`。
   - `database/command_name.json`：`ai_channels` 與各子指令的中文名稱。
+  - 插話寫對話紀錄時，A-20、A-21 的欄位（失敗原因、請求次數、token、耗時、設定版本、tool 呼叫）照回覆路徑填。
 
 **依賴**：A-06（`check_guild`、冷卻設定）、A-07（提案框架、`/ai` 群組由 A-05 建立）、A-08（`context_for`）。另用到 A-01 的錯誤型別與 A-02 的 `scheduled`、`proactive_channels` 接縫，已由上述依賴間接涵蓋。
 
@@ -998,12 +999,13 @@ graph LR
 
 **驗收條件**
 - [ ] 成功回覆的紀錄顯示：模型請求次數、輸入與輸出 token 數、從收到觸發到送出回覆的秒數、設定版本。
-- [ ] 模型 503 重試後仍失敗、逾時、429、撞到請求上限、被 safety 擋下、Discord 送出失敗，各自顯示不同的失敗原因。
+- [ ] 模型 503 重試後仍失敗、逾時、Google 429、撞到請求上限、被 safety 擋下、Discord 送出失敗，各自顯示不同的失敗原因。
 - [ ] 503 重試後仍失敗的紀錄，請求次數為 2。
 - [ ] 撞到請求上限但仍貼出部分提案的紀錄，結果是已回覆，失敗原因同時標示請求上限。
-- [ ] 同一伺服器、設定沒變的兩則回覆版本相同；改了人格補充說明、`persona.md`（重啟後）、safety 門檻、模型名稱或任一 tool 的說明之後，版本不同。
-- [ ] 兩個伺服器只有補充說明不同時，完整版本不同、全域版本相同。
-- [ ] 部署前的舊紀錄與 ⏳ 紀錄，新欄位顯示「—」，頁面不出錯。
+- [ ] 同一伺服器、設定沒變的兩則回覆版本相同；改了人格補充說明、`persona.md`（重啟後）、任一段 Minecraft 規則、safety 門檻、模型名稱或任一 tool 的說明之後，版本不同。
+- [ ] 兩個伺服器只有補充說明不同，或只有「是否提供 Minecraft」不同時，完整版本不同、全域版本相同。
+- [ ] 版本內容寫入失敗時，回覆照常送出。
+- [ ] 部署前的舊紀錄顯示「—」；⏳ 紀錄的請求次數為 0，沒有版本與耗時，頁面不出錯。
 
 **實作設計**
 - 資料：
@@ -1012,19 +1014,37 @@ graph LR
     ```sql
     ALTER TABLE ai_chat.ai_message_log
         ADD COLUMN failure_kind varchar,
-        ADD COLUMN model_requests integer,
+        ADD COLUMN sent_requests integer,
         ADD COLUMN input_tokens integer,
         ADD COLUMN output_tokens integer,
         ADD COLUMN duration_ms integer,
         ADD COLUMN config_version varchar(12);
     ```
-  - 新表 `ai_config_version`（`create_all` 自動建立）：`version` PK、`base_version`、`first_seen_at`、`snapshot` jsonb（`persona`、`supplement`、`rules`、`tools`、`model`、`safety`、`request_limit`）。不清除。
+  - 新表 `ai_config_version`（`create_all` 自動建立）：`version` PK、`base_version`、`first_seen_at`、`snapshot` jsonb（`persona`、`rules`（`SETTING_RULES`、`MCSERVER_RULES`、`NO_MCSERVER_RULE`）、`tools`、`model`、`safety`、`request_limit`、`supplement`、`serves_mcserver`）。不清除。
 - 後端：
-  - `starlib/ai_chat/config_version.py`：`register(base: dict, supplement: str | None) -> str`。`base_version` 是 `base` 以固定序列化（`sort_keys`、`ensure_ascii=False`）後的 SHA-256 前 12 碼；回傳的 `version` 是 `base_version` 加補充說明的同一種雜湊。第一次看到的版本寫入表（`ON CONFLICT DO NOTHING`），已寫過的記在記憶體不再查。
-  - `starDiscord/ai_chat/agent.py`：組出 `base`（`persona.md` 全文、`SETTING_RULES`、`MCSERVER_RULES`、全部已註冊 tool 的名稱、說明與參數 schema、`MODEL_NAME`、`model_settings()` 的 safety、`REQUEST_LIMIT`），與伺服器無關，process 內算一次。`_instructions` 用同一次讀到的補充說明組 prompt 與版本，寫進 `ChatDeps.config_version`；`persona` 為此提供回傳補充說明的入口，不另查第二次。
-  - `starlib/ai_chat/model.py`：`classify_failure` 的回傳改成 `FailureKind = Literal["safety", "unavailable", "timeout", "rate_limited", "connection", "context_too_long", "api_error", "request_limit", "bad_response", "send_failed", "internal"]`，依 Pydantic AI 的例外型別判斷（timeout 的型別是 connection 的子類，先判）。失敗分類只有這一個函式；`send_failed` 由 pipeline 在 `discord.HTTPException` 分支直接指定。
-  - `starDiscord/ai_chat/deps.py`：加 `sent_requests`，每次送出模型請求加一、含 503。`model_requests` 是配額用的計數，語意不變。
-  - `starDiscord/ai_chat/pipeline.py`：耗時以 `time.monotonic()` 從 `handle_message` 開頭量到回覆送出或加上 ❌。
+  - `starlib/ai_chat/config_version.py`：
+    - `digest(content: dict) -> str`：固定序列化（`sort_keys`、`ensure_ascii=False`）後的 SHA-256 前 12 碼。A-22 的分析器版本用同一個函式。
+    - `register(base: dict, supplement: str | None, serves_mcserver: bool) -> str`：`base_version = digest(base)`，完整版本是 `base_version`、補充說明與 `serves_mcserver` 的 `digest`。第一次看到的版本寫入表（`ON CONFLICT DO NOTHING`），寫成功的記在記憶體不再查。DB 失敗只記 log，照樣回傳算好的版本。
+  - `REQUEST_LIMIT` 移到 `starDiscord/ai_chat/agent.py`，`pipeline.py` 引用它；`agent.py` 不 import `pipeline.py`。
+  - `starDiscord/ai_chat/agent.py`：組出 `base`（`persona.md` 全文、三段規則、全部已註冊 tool 的名稱、說明與參數 schema、`MODEL_NAME`、`model_settings()` 的 safety、`REQUEST_LIMIT`），與伺服器無關，process 內算一次。`_instructions` 用同一次讀到的補充說明組 prompt 與版本，`register` 放 thread，結果寫進 `ChatDeps.config_version`；`persona` 為此提供回傳補充說明的入口，不另查第二次。
+  - `starlib/ai_chat/model.py`：`classify_failure` 回傳 `FailureKind`，是失敗分類的唯一函式。依下表由上往下判斷：
+
+    | 例外 | `FailureKind` |
+    |---|---|
+    | `ContentFilterError` 且擋下原因屬於 safety | `safety` |
+    | `UsageLimitExceeded` | `request_limit` |
+    | `ModelTimeoutError`、`ModelRequestTimeout`、`RunTimedOut`、`TimeoutError` | `timeout` |
+    | `ModelUnavailableError`（含 `ModelOverloadedError`） | `unavailable` |
+    | `ModelRateLimitError`、`ModelQuotaExceededError` | `rate_limited` |
+    | `ModelContextWindowExceededError` | `context_too_long` |
+    | `ModelConnectionError` | `connection` |
+    | 其他 `ModelAPIError`（含 `ModelServerError`） | `api_error` |
+    | 其他 `UnexpectedModelBehavior`（含非 safety 的 `ContentFilterError`） | `bad_response` |
+    | 其他例外 | `internal` |
+
+    `FailureKind` 另有 `send_failed`，由 pipeline 的 `discord.HTTPException` 分支直接指定。`rate_limited` 是 Google 的 429；bot 自己的 ⏳ 仍以 `outcome=limited` 表示。`tests/ai_chat/test_classify_failure.py` 改成逐列驗這張表。
+  - `starDiscord/ai_chat/deps.py`：加 `sent_requests`，含 503。要在兩處加一：`before_model_request`，以及 `on_model_request_error` 裡重送之前（重送直接呼叫模型，不經 `before_model_request`）。`model_requests` 是配額用的計數，語意不變。
+  - `starDiscord/ai_chat/pipeline.py`：耗時以 `time.monotonic()` 從 `handle_message` 開頭量到回覆送出或加上 ❌。⏳ 紀錄的 `sent_requests` 寫 0。
   - `starlib/ai_chat/log.py`：`Exchange` 加上述欄位，預設 None。
   - `starServer/dashboard/ops_ai_logs.py`：`_entry_json` 帶出新欄位，另帶 `base_version`（join `ai_config_version`）。
 - 前端：`lib/dashboard-ops-ai-logs.ts` 加型別與失敗原因中文標籤（`Record<FailureKind, string>`，漏一個 tsc 失敗）；`components/dashboard/ops/ops-ai-logs.tsx` 在結果欄顯示失敗原因，其下一行小字列請求次數、token、秒數、版本。契約 fixture `lib/dashboard-ops-ai-contract.fixture.json` 與 `tests/dashboard/test_ops_ai_contract.py` 一起改。
@@ -1034,7 +1054,6 @@ graph LR
 **風險 / 實作注意**：
 - 版本只涵蓋 `snapshot` 列出的內容。`situation()`、對話脈絡組法與 tool 內部行為的程式改動不會換版本。
 - 沒有收到模型回應的失敗，token 數是 0。
-- A-16 尚未實作；插話路徑寫紀錄時要填同一組欄位。
 
 **進度**：未完成
 
@@ -1044,7 +1063,7 @@ graph LR
 
 **範圍**
 - 包含：記下每次 tool 呼叫的名稱、參數、結果摘要，遮蔽與截斷，「對話紀錄」頁展開查看。
-- 不包含：依 tool 統計（A-23 只依問題類別與版本）。
+- 不包含：依 tool 統計。
 
 **驗收條件**
 - [ ] 問 Minecraft 狀態後，該筆紀錄展開看得到 `query_mcserver_status`、參數與結果摘要。
@@ -1053,6 +1072,7 @@ graph LR
 - [ ] 參數驗證沒過、模型呼叫了不存在的 tool，也列出並標示失敗。
 - [ ] 參數或結果超過 300 字時截斷並標示「…」。
 - [ ] 參數或結果含 IPv4、IPv6、API key、token、網址帳密時，紀錄裡是「[遮蔽]」。
+- [ ] 敏感值跨在第 300 字上時，紀錄裡沒有它的任何片段。
 - [ ] 查記憶的 tool 只記「回傳 N 條記憶」，紀錄裡沒有記憶內容。
 
 **實作設計**
@@ -1062,16 +1082,18 @@ graph LR
   ALTER TABLE ai_chat.ai_message_log ADD COLUMN tool_calls jsonb;
   ```
 
-  內容是 `[{"name", "args", "result", "ok"}]`，隨紀錄 30 天清除。
+  內容是 `[{"name", "args", "result", "ok"}]`，隨紀錄 30 天清除。`ok` 為 false 表示這次呼叫沒有成功回傳（`RetryPromptPart` 或失敗的 `ToolReturnPart`）。
 - 後端：
-  - `starlib/ai_chat/tool_trace.py`：唯一產生這個欄位的地方。收呼叫名稱、參數、結果，做遮蔽與截斷。每個 tool 的結果要記全文摘要還是只記條數，寫在這裡的一張表；測試比對已註冊的 tool 與這張表，新 tool 沒登記就失敗。
+  - `starlib/ai_chat/tool_trace.py`：唯一產生這個欄位的地方。收呼叫名稱、參數、結果，先遮蔽完整字串，再截斷。每個 tool 的結果要記全文摘要還是只記條數，寫在這裡的一張表；測試比對已註冊的 tool 與這張表，新 tool 沒登記就失敗。
   - `starDiscord/ai_chat/pipeline.py`：用 `pydantic_ai.capture_run_messages()` 包住 `reply_agent.run`，成功與失敗都從 `ToolCallPart`、`ToolReturnPart`、`RetryPromptPart` 取出呼叫。不在各 tool 裡各自記錄。
   - `starlib/ai_chat/log.py`、`starServer/dashboard/ops_ai_logs.py`：帶出 `tool_calls`。
 - 前端：`ops-ai-logs.tsx` 有 tool 呼叫的列顯示「tool N」，點開列出；契約 fixture 與 `lib/dashboard-ops-ai-logs.ts` 一起改。
 
 **依賴**：A-20
 
-**風險 / 實作注意**：遮蔽靠格式比對，認不出沒有固定格式的敏感值。`trigger_content` 與 `reply_content` 維持原樣，不做遮蔽。
+**風險 / 實作注意**：
+- 遮蔽靠格式比對，認不出沒有固定格式的敏感值。`trigger_content` 與 `reply_content` 維持原樣，不做遮蔽。
+- A-16 的插話紀錄要填同一個欄位。
 
 **進度**：未完成
 
@@ -1080,50 +1102,65 @@ graph LR
 **使用者價值**：bot 擁有者不必逐則讀紀錄，就知道哪些對話沒解決、成員在哪裡糾正或不滿。
 
 **範圍**
-- 包含：切話題、Gemma 4 分析、結果表與保留期、排除關閉記憶的成員、「話題分析」頁列表、告知文字。
+- 包含：切話題、Gemma 4 分析、結果表與保留期、排除關閉記憶的成員、「話題分析」頁列表、分析告知、`/memory` 的說明文字。
 - 不包含：統計、版本比較、點進原始對話（A-23）；成員對回覆的 reaction 與即時重問偵測。
 
 **驗收條件**
-- [ ] 同一頻道相隔 30 分鐘以內的對話屬於同一話題，超過 30 分鐘切成兩個；討論串與父頻道分開算。
-- [ ] 話題最後一則超過 30 分鐘後，排程跑過一輪，「話題分析」頁出現一筆：時間、伺服器、頻道、則數、是否解決、有無糾正或重問、有無不滿、問題類別、一句摘要。
-- [ ] 分析只收到各則的觸發訊息、bot 回覆與失敗原因，沒有頻道其他訊息、tool 紀錄與成員名稱。
-- [ ] `/memory off` 成員的對話不在送給模型的內容裡；同話題其他人的對話照常分析；整段只有他時標「略過」，不呼叫模型。
+- [ ] 同一頻道相隔 30 分鐘以內（含剛好 30 分鐘）的對話屬於同一話題，超過才切開；跨午夜不切；討論串與父頻道分開算。
+- [ ] 回覆花了幾分鐘才寫入的紀錄，仍歸在原本的話題。
+- [ ] 話題累積到 20 則，或下一則距話題第一則超過 3 小時，就切成新話題。
+- [ ] 話題最後一則超過 35 分鐘後，排程跑過一輪，「話題分析」頁出現一筆：時間、伺服器、頻道、則數、是否解決、有無糾正或重問、有無不滿、問題類別、一句摘要。
+- [ ] 分析只收到各則的觸發訊息、bot 回覆與失敗原因，沒有頻道其他訊息與 tool 紀錄。
+- [ ] 送給模型的內容與存下的摘要沒有 mention 格式與話題成員的名稱。
+- [ ] 話題裡有失敗的 tool 呼叫，或有 tool 呼叫且判定未解決時，問題類別是「tool」。
+- [ ] ⏳ 的紀錄不送進模型，則數不計。
+- [ ] `/memory off` 成員的對話不在送給模型的內容裡，則數不計；同話題其他人的對話照常分析；沒有可送的紀錄時標「略過」，不呼叫模型。
+- [ ] 話題開頭的紀錄已超過 30 天時標「略過」，不呼叫模型。
+- [ ] 部署前的對話不產生話題。
+- [ ] 每 2 分鐘最多呼叫分析模型一次，送出的對話內容不超過 4,000 字；積壓分析期間記憶抽取照常寫入（手動驗）。
 - [ ] 分析不增加 `ai_usage_daily` 與 `ai_key_usage_daily`。
-- [ ] 429、503、逾時的話題下一輪再試，第 3 次仍失敗標「分析失敗」；被 safety 擋下直接標「分析失敗」，不寫可疑事件。
+- [ ] 429 不計次數，該話題下一輪再試；其他可重試的失敗依 5 分、30 分、2 小時退避，第 4 次仍失敗標「分析失敗」；被 safety 擋下或超過模型長度上限直接標「分析失敗」，不寫可疑事件。
 - [ ] bot 重啟不會漏掉或重複分析話題。
 - [ ] 原始紀錄過期刪除後分析結果還在；超過 180 天的分析結果查不到。
-- [ ] 第一次對話的告知文字寫明紀錄 30 天、分析摘要 180 天。
+- [ ] 每位成員（含看過紀錄告知的）下一次得到回覆時看到一次分析告知，之後不重複；`/memory view` 與 `/memory off` 的文字寫明分析與保留期。
 - [ ] 非 bot owner 得到 403 `not_bot_owner`。
 
 **實作設計**
 - 資料：
-  - 新表 `ai_topic`（自動建立）：`id` PK、`guild_id`、`channel_id`、`started_at`、`ended_at`、`exchange_count`、`config_version`（話題中第一個非空值）、`status`（`pending`、`done`、`skipped`、`failed`）、`attempts`、`resolved`（`yes`、`no`、`unclear`）、`corrected`、`dissatisfied`、`category`（`none`、`tool`、`persona`、`knowledge`、`other`）、`summary`、`analyzed_at`；結果欄位在 `done` 之前為 null。索引 `ended_at`、`(guild_id, ended_at)`。
-  - `ai_message_log` 加 `topic_id`。部署前手動執行：
+  - 新表 `ai_topic`（自動建立）：`id`（`BigInteger`、`Identity()`）PK、`guild_id`、`channel_id`、`started_at`、`ended_at`、`row_count`（話題內全部紀錄數）、`exchange_count`（送進分析的則數）、`config_version`（話題中第一個非空值）、`mixed_version`（話題內出現兩個以上版本）、`analyzer_version`、`status`（`pending`、`done`、`skipped`、`failed`）、`attempts`、`next_attempt_at`、`resolved`（`yes`、`no`、`unclear`）、`corrected`、`dissatisfied`、`category`（`none`、`tool`、`persona`、`knowledge`、`other`）、`summary`、`analyzed_at`；分析欄位在 `done` 之前為 null。索引 `ended_at`、`(guild_id, ended_at)`。
+  - `ai_message_log` 加 `topic_id`（`BigInteger`）。0 表示部署前的紀錄，不分析。停掉 bot、執行下列 SQL、再啟動新版：
 
     ```sql
     ALTER TABLE ai_chat.ai_message_log ADD COLUMN topic_id bigint;
+    UPDATE ai_chat.ai_message_log SET topic_id = 0;
     CREATE INDEX ix_ai_message_log_unassigned ON ai_chat.ai_message_log (channel_id, at) WHERE topic_id IS NULL;
     ```
+  - `AIMessageLog.__table_args__` 宣告同名、同條件的 partial index，讓 `create_all` 建出的 DB 一致。
 - 後端：
-  - `starlib/ai_chat/topics.py`：對外只有 `run_once()`、`list_page(session, offset)`、`purge_expired()`。
-    - `run_once` 先收攏：`topic_id` 為 null 的紀錄依頻道、`at` 排序，相隔超過 30 分鐘切開；最後一則距今超過 30 分鐘的組，同一交易內建立 `pending` 話題並回填 `topic_id`。整段只有 ⏳ 的話題直接標 `skipped`。
-    - 再逐一分析 `pending`，每輪最多 5 個、一次一個。分析時才讀 `memory.is_disabled`。
-    - 送出的內容：每則「成員甲／星羽」輪次，成員以代號表示；每則訊息最多 1,000 字、全文最多 8,000 字，超過時留最新的（Gemma 每分鐘 16K token 的額度與記憶抽取共用）。`safety_blocked` 的那則以固定文字代替原文。
-    - 模型用 `memory_model()`、`model_settings()`、逾時 120 秒、輸出用 Pydantic model（Gemma 只支援預設的 tool output）。instructions 要求摘要不含成員名稱、ID 與個資，並把對話當資料看。
+  - `starlib/ai_chat/topics.py`：對外只有 `run_once(names_of)`、`list_page(session, offset)`、`purge_expired()`。`names_of(guild_id, user_id) -> list[str]` 回該成員的顯示名稱、全域名稱與帳號名稱，`task.py` 從 bot 快取提供。
+    - `run_once` 先收攏：`topic_id` 為 null 的紀錄依頻道、`at` 排序；相隔超過 30 分鐘、已滿 20 則或距第一則超過 3 小時就切開。最後一則距今超過 35 分鐘的組（紀錄在回覆送出後才寫入，多留的 5 分鐘等它落地），以及因則數或時間上限切出的組，在同一交易內建立 `pending` 話題並回填 `topic_id`。
+    - 再取一個到期的 `pending` 話題分析，依 `ended_at` 從舊到新。`started_at` 超過紀錄保留期，或扣掉 ⏳ 與 `memory.is_disabled` 成員後沒有紀錄時標 `skipped`，同一輪接著取下一個。
+    - 送出的內容：「成員甲／星羽」輪次；mention 換成「某成員」「某身分組」「某頻道」，話題成員的名稱在訊息與回覆裡換成代號，摘要存檔前套用同一個替換；每則訊息最多 1,000 字、全文最多 4,000 字，超過時留最新的；`safety_blocked` 的那則以固定文字代替原文。
+    - 模型用 `memory_model()`、`model_settings()`、逾時 120 秒、`retries={"output": 0}`，輸出用 Pydantic model（Gemma 只支援預設的 tool output），欄位的問題類別是 `none`、`persona`、`knowledge`、`other`。instructions 要求摘要不含成員名稱、ID 與個資，並把對話當資料看。
+    - `category` 存檔值：送進分析的紀錄裡有 `ok=false` 的 tool 呼叫，或有 tool 呼叫且 `resolved=no`，存 `tool`；否則存模型的判斷。tool 紀錄不送進模型。
+    - `analyzer_version = config_version.digest(...)`，內容是分析 instructions、輸出 schema、`MEMORY_MODEL_NAME`、safety 設定與字數上限。
+    - 失敗處理依 `classify_failure`：`rate_limited` 不加 `attempts`、不改 `next_attempt_at`；`safety`、`context_too_long` 標 `failed`；其他一律記 log、`attempts` 加一、依 5 分、30 分、2 小時設 `next_attempt_at`，第 4 次標 `failed`。
     - 不呼叫 `quota.record`。
     - `RETENTION_DAYS = 180`，以 `ended_at` 計。
-  - `starDiscord/cmds/task.py`：`analyze_ai_topics` 每 5 分鐘、`max_instances=1`；`purge_ai_topic` 每天 04:30。
-  - `starlib/ai_chat/notices.py`：改 `log_retention` 文字。
+  - `starDiscord/cmds/task.py`：`analyze_ai_topics` 每 2 分鐘、`max_instances=1`、`coalesce=True`；`purge_ai_topic` 每天 04:30。
+  - `starlib/ai_chat/notices.py`：新增 `NoticeKind` `analysis_retention`，文字「對話內容會整理成分析摘要，保留 180 天」；`pipeline.py` 取告知時兩種一起取。
+  - `starDiscord/cmds/memory.py`：`view` 的保留期說明兩則告知都顯示；`off` 的指令說明與回覆加上「對話也不納入分析」。
   - `starServer/dashboard/ops_ai_topics.py`（prefix `/dashboard/ops/ai`，`require_bot_owner`）：`GET /topics?offset=` → `{"entries", "has_next"}`，名稱與 ID 的慣例同 `ops_ai_events.py`。
-- 前端：`app/dashboard/ops/ai/topics/page.tsx`、`components/dashboard/ops/ops-ai-topics.tsx`、`lib/dashboard-ops-ai-topics.ts`＋`.test.ts`；`ops-ai-tabs.tsx` 加「話題分析」。契約 fixture 與後端契約測試一起加。
+- 前端：`app/dashboard/ops/ai/topics/page.tsx`、`components/dashboard/ops/ops-ai-topics.tsx`、`lib/dashboard-ops-ai-topics.ts`＋`.test.ts`；`lib/dashboard-ops-ai.ts` 加 `OPS_AI_TOPICS_PATH`，`ops-ai-tabs.tsx` 加「話題分析」並改 `ops-ai-tabs.test.tsx`。契約 fixture 與後端契約測試一起加。
 
-**依賴**：A-20
+**依賴**：A-21（問題類別「tool」讀 `tool_calls`）
 
 **風險 / 實作注意**：
-- `task.py` 在 `debug_mode` 不註冊 job，本機驗收要直接呼叫 `topics.run_once()`。
-- Gemma 單次 18～55 秒以上，積壓時每小時最多消化 60 個話題。
+- 分析與記憶抽取共用同一把 key 的 Gemma 每分鐘 token 額度（repo 註解記 16K，未對官方文件查證）；記憶抽取遇 429 不重試，所以分析的呼叫頻率與字數上限不能放寬。
+- 每小時最多分析 30 個話題。
+- `task.py` 在 `debug_mode` 不註冊 job，本機驗收要直接呼叫 `topics.run_once`。
+- 名稱替換只涵蓋話題成員與 mention；訊息裡提到的其他人名靠 instructions 約束。
 - 判斷結果是模型的推測，擁有者要點進原文確認（A-23）。
-- 部署時既有的 30 天紀錄也會被收攏分析，版本欄為空。
 
 **進度**：未完成
 
@@ -1136,22 +1173,26 @@ graph LR
 - 不包含：趨勢圖、匯出。
 
 **驗收條件**
-- [ ] 「話題分析」頁上方顯示目前篩選下的已分析話題數、各問題類別的數量與比例、沒解決、糾正或重問、不滿的比例。
-- [ ] 可依伺服器、問題類別、設定版本篩選；選全域版本時包含所有伺服器補充說明的變體。
-- [ ] 選兩個版本時並排顯示各自的統計與話題數。
-- [ ] 版本清單依第一次出現時間新到舊，可查看該版的人格、補充說明、規則、tool 說明、模型與門檻。
-- [ ] 點開一筆話題看到原始對話，含失敗原因與 tool 呼叫。
-- [ ] 原始紀錄過期的話題仍顯示分析結果，原始對話處寫「已超過 30 天」。
+- [ ] 「話題分析」頁上方顯示目前篩選下的已分析話題數、各問題類別的數量與比例、沒解決、糾正或重問、不滿的比例，以及「略過」與「分析失敗」的話題數。
+- [ ] 可依伺服器、問題類別、設定版本篩選；選全域版本時包含它底下的所有完整版本。
+- [ ] 選兩個版本時並排顯示各自的統計與話題數，不含中途換版本的話題；兩邊的分析器版本組合不同時顯示提示。
+- [ ] 版本清單分兩層：全域版本依第一次出現時間新到舊，底下列各完整版本；兩層都能查看內容。
+- [ ] 點開一筆話題看到原始對話，含失敗原因與 tool 呼叫；話題頁沒有刪除回覆的按鈕。
+- [ ] 部分紀錄過期的話題顯示剩下的紀錄，最前面註明「較早的 N 則已超過 30 天」；全部過期時只顯示分析結果與這行。
 - [ ] 沒有任何話題時各比例顯示「—」。
 
 **實作設計**
 - 資料：不新增。
-- 後端：`starlib/ai_chat/topics.py` 加 `stats(guild_id, version)`、`list_page` 的 `guild_id`、`category`、`version` 篩選、`get(topic_id)`；`version` 比對話題的 `config_version` 或其 `base_version`。`ops_ai_topics.py` 加 `GET /topics/stats`、`GET /topics/{id}`（話題加 `entries`，格式與 `/logs` 相同，只含 30 天內）、`GET /versions`、`GET /versions/{version}`。統計只算 `status=done`。
-- 前端：`ops-ai-topics.tsx` 加統計區、篩選、比較；原始對話重用 `ops-ai-logs.tsx` 的列元件。
+- 後端：
+  - `starlib/ai_chat/topics.py` 加 `stats(guild_id, version)`、`list_page` 的 `guild_id`、`category`、`version` 篩選、`get(topic_id)`；`version` 比對話題的 `config_version` 或其 `base_version`。比例只算 `status=done`；`skipped`、`failed` 另回數量；回傳該範圍出現過的 `analyzer_version`。比較用的查詢排除 `mixed_version`。
+  - `ops_ai_topics.py` 加 `GET /topics/stats`、`GET /topics/{id}`（話題加 `entries` 與 `expired_count = row_count - len(entries)`，`entries` 格式與 `/logs` 相同，只含 30 天內）、`GET /versions`（`[{base_version, first_seen_at, topic_count, versions: [{version, first_seen_at, topic_count}]}]`，全域版本的 `first_seen_at` 取底下最早的）、`GET /versions/{version}`（兩種版本都接受；全域版本回 `snapshot` 去掉 `supplement`、`serves_mcserver`）。
+- 前端：`ops-ai-topics.tsx` 加統計區、篩選、比較；`ops-ai-logs.tsx` export 列元件，刪除回覆改成可省略的 prop，話題頁重用列元件且不傳。
 
-**依賴**：A-21、A-22
+**依賴**：A-22
 
-**風險 / 實作注意**：話題數少時比例波動大，所以比例旁一律附分子與分母。
+**風險 / 實作注意**：
+- 話題數少時比例波動大，所以比例旁一律附分子與分母。
+- 設定改回舊版時版本相同，兩段時間的話題併在一起統計。
 
 **進度**：未完成
 
@@ -1190,13 +1231,17 @@ graph LR
 - A-16：主動插話約延遲 1 分鐘加上模型回應時間；@bot 的訊息、被封鎖成員的訊息不算進插話視窗。
 - A-16：插話頻道之後被設成定時通知頻道時，不自動移除，但 bot 不會在那裡插話。
 - A-20：失敗原因與用量加在 `ai_message_log` 本身，部署前要手動 `ALTER TABLE`，不另開明細表。
-- A-20：設定版本分兩層。全域版本涵蓋 `persona.md`、固定規則、tool 說明、模型、safety 門檻與請求上限；完整版本再加伺服器補充說明。成員記憶與頻道脈絡不算設定。
+- A-20：設定版本分兩層。全域版本涵蓋 `persona.md`、固定規則、tool 說明、模型、safety 門檻與請求上限；完整版本再加伺服器補充說明與是否提供 Minecraft。成員記憶與頻道脈絡不算設定。
 - A-20：請求次數與 token 只算回覆用的主模型，不含記憶抽取；請求次數含 503。
-- A-21：tool 參數與結果各最多 300 字；IP、key、token、網址帳密遮蔽；查記憶的 tool 只記條數。
+- A-21：tool 參數與結果先遮蔽 IP、key、token、網址帳密，再各截成最多 300 字；查記憶的 tool 只記條數。
 - A-22：分析結果保留 180 天。
 - A-22：多人話題裡有人 `/memory off`，只拿掉他的對話，其餘照常分析；整段只有他才略過。
-- A-22：成員之後才 `/memory off`，已產生的分析結果不回刪；摘要要求不含名稱與個資。
-- A-22：告知文字改成「對話紀錄保留 30 天、分析摘要保留 180 天，供管理用途」，看過舊告知的成員不重新通知。
-- A-22：部署時一併分析現有 30 天內的紀錄。
+- A-22：成員之後才 `/memory off`，已產生的分析結果不回刪；`/memory off` 的說明寫明之後的對話不納入分析。
+- A-22：所有成員下一次得到回覆時看一次分析告知「對話內容會整理成分析摘要，保留 180 天」。
+- A-22：只分析部署之後的紀錄。
 - A-22：沒有問題的話題類別記「無」。
-- A-22：一段話題中途換了設定版本時，算在第一則的版本。
+- A-22：問題類別「tool」由程式依 tool 紀錄判定：有失敗的呼叫，或有呼叫且未解決。
+- A-22：話題中途換版本時算第一個非空的版本並標記混版，版本比較不計這些話題。
+- A-22：除了 30 分鐘空檔，話題滿 20 則或跨超過 3 小時也切開。
+- A-22：分析沿用回覆的 safety 門檻，被擋下的話題記為分析失敗，統計另列數量。
+- A-23：話題頁的原始對話只能看，刪除回覆到對話紀錄頁。
