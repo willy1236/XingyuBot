@@ -207,7 +207,7 @@ def test_snapshot_contents(chat, real_persona):
     for tool in reply_agent._function_toolset.tools.values():
         assert tool.name in dumped
         assert json.dumps(tool.description, ensure_ascii=False)[1:-1] in dumped
-    assert "BLOCK_MEDIUM_AND_ABOVE" in dumped
+    assert "BLOCK_ONLY_HIGH" in dumped
     assert base == digest({k: v for k, v in snapshot.items() if k not in ("supplement", "serves_mcserver")})
 
 
