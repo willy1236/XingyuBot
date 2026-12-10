@@ -13,6 +13,7 @@ from starlib.message_content import from_message, to_json
 from starlib.messaging import get_bus
 from starlib.utils import nowtz
 
+from ..ai_chat.pipeline import handle_message
 from ..extension import Cog_Extension
 from ..ticket_channel import restore_ticket_views
 from ..uiElement.view import PollView, ReactionRoleView, TicketLobbyView, reply_poll_gone
@@ -39,8 +40,6 @@ def poll_id_of_button(custom_id: str | None) -> int | None:
 
 
 keywords = {}
-
-ai_access_guilds: list[int] = happycamp_guild + debug_guilds
 
 guild_registration = sclient.sqldb.get_raw_registrations() if sclient.sqldb else {}
 
@@ -276,8 +275,15 @@ class event(Cog_Extension):
             await self.bot.dm(message)
             return
 
+        # AI 對話；歸 AI 處理的訊息不出介紹 embed，但貢丸防制照跑
+        try:
+            handled_by_ai = await handle_message(self.bot, message)
+        except Exception:
+            log.exception("AI chat failed", extra={"message_id": message.id})
+            handled_by_ai = True
+
         # 介紹
-        if message.content == self.bot.user.mention:
+        if not handled_by_ai and message.content == self.bot.user.mention:
             await message.reply(embed=self.bot.about_embed())
             return
 
@@ -347,26 +353,6 @@ class event(Cog_Extension):
             #         if channel:
             #             await channel.send(embed=embed)
             #     return
-
-    # @commands.Cog.listener("on_message")
-    # async def ai_trigger(self, message: discord.Message):
-    #     #ai chat
-    #     if message.guild and message.content and message.guild.id in ai_access_guilds and (len(message.content) > 1 or message.attachments) and message.content.startswith(".") and not message.content.startswith(".", 1, 2):
-    #         async with message.channel.typing():
-    #             image_bytes = None
-    #             file = None
-    #             if message.attachments:
-    #                 att = message.attachments[0]
-    #                 if att.content_type.startswith("image"):
-    #                     image_bytes = await att.read()
-    #                 elif att.content_type == "application/pdf":
-    #                     file = sclient.starai.get_or_set_file(att.filename, await att.read())
-
-    #         text = sclient.starai.generate_response(f"{Jsondb.get_member_name(message.author.id) or message.author.name}：{message.content[1:]}", image_bytes, file)
-    #         if text:
-    #             await message.reply(text,mention_author=False)
-    #         else:
-    #             await message.add_reaction('❌')
 
     @commands.Cog.listener("on_message")
     async def keyword_trigger(self, message: discord.Message):

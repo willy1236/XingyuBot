@@ -595,6 +595,16 @@ class TwitchModerationSetting(BasicSchema, table=True):
     )
 
 
+class AIGuild(AIChatSchema, table=True):
+    """開放 AI 對話的伺服器；沒有列等同未開放"""
+
+    __tablename__ = "ai_guild"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    enabled: bool = Field(sa_column=Column(Boolean, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 

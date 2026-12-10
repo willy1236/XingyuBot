@@ -36,7 +36,7 @@
 | # | 卡號 | 進度 | 標題 | 依賴 | 並行組 | 備註 |
 |---|---|---|---|---|---|---|
 | 1 | A-01 | 全部完成 | [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台 | 無 | — | A-02、A-07、A-11～A-14 依賴 |
-| 2 | A-02 | 未完成 | 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話 | A-01 | — | 骨架切片；定義 AI 管線的各個接縫 |
+| 2 | A-02 | 實作完成 | 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話 | A-01 | — | 骨架切片；定義 AI 管線的各個接縫 |
 | 3 | A-03 | 未完成 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
 | 4 | A-04 | 未完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
 | 5 | A-05 | 未完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
@@ -119,14 +119,14 @@ graph LR
 - 不包含：ops console 開關、頻道關閉、封鎖（A-03）；對話紀錄與告知（A-04）；人格補充（A-05）；上限與 ⏳（A-06）；提案（A-07）；記憶（A-08）；可疑事件（A-10）；主動插話（A-16）。
 
 **驗收條件**
-- [ ] 開放 AI 的伺服器裡，在一般頻道 @bot 說「你好」：bot 在同一頻道回覆該訊息，回覆不 ping 任何人。
-- [ ] 回覆 bot 的訊息（不論是否 ping）：bot 接著回應，內容延續整條回覆鏈；回覆 bot 發的開台通知同樣會觸發。
-- [ ] 只 @bot 不帶文字：bot 以對話回應，不出現介紹 embed。
-- [ ] 未開放 AI 的伺服器裡 @bot、只 @bot、回覆 bot：行為與改版前相同（只 @bot 回介紹 embed，其他不回應）。
-- [ ] 其他 bot 或 webhook 發出 @bot 的訊息：bot 不回應。
-- [ ] 在天氣預報、Apex 地圖輪替的定時通知頻道 @bot 或回覆 bot：bot 不回應、不加 reaction、不回介紹 embed。
-- [ ] 模型回傳 API 錯誤、額度用盡或被 safety 擋下：觸發訊息出現 ❌，沒有文字回覆，不重試。
-- [ ] 非 owner 的 @bot 照樣送到提及回報頻道；happycamp 開放 AI 後，貢丸防制對 @bot 的訊息照樣生效。
+- [x] 開放 AI 的伺服器裡，在一般頻道 @bot 說「你好」：bot 在同一頻道回覆該訊息，回覆不 ping 任何人。
+- [x] 回覆 bot 的訊息（不論是否 ping）：bot 接著回應，內容延續整條回覆鏈；回覆 bot 發的開台通知同樣會觸發。
+- [x] 只 @bot 不帶文字：bot 以對話回應，不出現介紹 embed。
+- [x] 未開放 AI 的伺服器裡 @bot、只 @bot、回覆 bot：行為與改版前相同（只 @bot 回介紹 embed，其他不回應）。
+- [x] 其他 bot 或 webhook 發出 @bot 的訊息：bot 不回應。
+- [x] 在天氣預報、Apex 地圖輪替的定時通知頻道 @bot 或回覆 bot：bot 不回應、不加 reaction、不回介紹 embed。
+- [x] 模型回傳 API 錯誤、額度用盡或被 safety 擋下：觸發訊息出現 ❌，沒有文字回覆，不重試。
+- [x] 非 owner 的 @bot 照樣送到提及回報頻道；happycamp 開放 AI 後，貢丸防制對 @bot 的訊息照樣生效。
 
 **實作設計**
 - 資料：
@@ -172,8 +172,36 @@ graph LR
 - `classify_failure` 依據**待確認**：Pydantic AI 2.59 的 Google model 被 safety 擋下時丟的例外型別與欄位（`UnexpectedModelBehavior`、`ModelHTTPError` 或 finish reason），要先用真 key 實測一次，再寫成單元測試固定下來。
 - 回覆鏈的 `fetch_message` 每層一次 API 呼叫，鏈很長時慢；50 層是上限。
 - `extract` 是 A-08 才有實作，A-02 時 `gather` 只多一個立即完成的 coroutine。
+- 模型用 `gemini-3.5-flash-lite`，名稱只寫在 `starlib/ai_chat/model.py` 的 `MODEL_NAME`。使用者是免費方案，每日額度 3.5 Flash Lite 500 次、其他 Flash 20 次；A-06 定上限時以此為準。
+- safety 實測（2026-12-10，gemini-3.5-flash-lite、`BLOCK_LOW_AND_ABOVE`）：回應被擋時 HTTP 200、parts 為空、`provider_details.finish_reason == "SAFETY"`，Pydantic AI 丟 `ContentFilterError`（`UnexpectedModelBehavior` 子類），訊息 `Content filter triggered. Finish reason: 'SAFETY'`。直接要求辱罵時模型多半自行拒答，不會觸發 safety。prompt 被擋（`block_reason`）的路徑沒有實測到，依原始碼判斷。
+- `classify_failure` 放在 `starlib/ai_chat/model.py`，讓之後的記憶抽取、主動插話共用。`ContentFilterError` 的 finish reason 屬於 SAFETY、BLOCKLIST、PROHIBITED_CONTENT、SPII、IMAGE_SAFETY、IMAGE_PROHIBITED_CONTENT、MODEL_ARMOR，或帶任何 `block_reason` 時判為 safety。RECITATION 與其他例外（含 `ModelAPIError` 家族）判為 error。
+- `reply_agent` 設 `retries={"output": 0}`、`capabilities=[RaiseContentFilterError()]`，`model_settings()` 設 `max_retries=0`。空回應時 Pydantic AI 預設會再打一次模型；safety 在已產出部分文字後才觸發時，預設會把半截文字當成輸出。
+- `reply_agent` 建立時不帶模型（`Agent(None)`），每次 run 傳 `chat_model()`；`agent.override(model=...)` 的優先權高於 run 傳入的模型。
+- 送給模型的對話文字以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後，內容用 `clean_content`。
+- `BlockedEvent.channel_id` 與 `Exchange.channel_id` 一樣記實際頻道 ID（thread 時是 thread ID）；`Exchange.reply_content` 記實際送出的內容（含告知小字）。
+- 觸發的頻道類型限文字頻道、語音與舞台頻道的文字聊天、討論串（`agent.ChatChannel`）。
+- 未開放的伺服器不為了判斷「是否回覆 bot」去 `fetch_message`；只有回覆鏈第一層不在快取時才 fetch。
+- `on_message` 呼叫 `handle_message` 丟例外時記 log、視為 AI 已處理（不出介紹 embed），貢丸防制照跑。
+- 會查 DB 的同步接縫經 `starDiscord/ai_chat/__init__.py` 的 `off_loop` 放 thread，結束時 `release_session()`。
+- 伺服器開關的記憶體集合在 worker thread 寫、bot loop 讀，寫入時整個集合換新，不原地修改。
+- 部署：`ai_chat` schema 與 `ai_guild` 表由 bot 啟動時的 `create_sqldb` 自動建立。正式 DB 要先插入 Gemini key，再開放伺服器（A-03 上線前用 SQL，執行後重啟 bot）：
 
-**進度**：未完成
+  ```sql
+  WITH c AS (
+    INSERT INTO credentials.credential (type, source, source_seq, client_name)
+    VALUES (2, 8, 6, 'discord_ai_chat')  -- CredentialType.Bearer_Token=2, APIType.Google=8
+    RETURNING id
+  )
+  INSERT INTO credentials.access_token (credential_id, access_token, expires_at)
+  SELECT id, '<正式用 Gemini API key>', NULL FROM c;
+
+  INSERT INTO ai_chat.ai_guild (guild_id, enabled, updated_at) VALUES (<guild_id>, true, now())
+  ON CONFLICT (guild_id) DO UPDATE SET enabled = true, updated_at = now();
+  ```
+
+**進度**：實作完成（2026-12-10）
+- commit：6d826ef2..8aabcca9，加上這次的卡片回寫
+- 未驗：真 Discord 伺服器上的手動驗證（@bot 回覆不 ping、回覆 bot 與開台通知、討論串、定時通知頻道、未開放伺服器、其他 bot 與 webhook、貢丸防制）；prompt 被擋（`block_reason`）路徑沒有實測到；完整 CI 待合併回 main 前
 
 ### A-03 bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員
 
