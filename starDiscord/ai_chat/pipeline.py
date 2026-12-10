@@ -10,6 +10,7 @@ from functools import partial
 from typing import Any
 
 import discord
+from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from starDiscord.bot import DiscordBot
@@ -28,6 +29,8 @@ ELLIPSIS = "…"
 EXTRACT_TIMEOUT_SECONDS = 120.0
 #: 一次觸發最多送幾次模型請求（tool 輪次加最後的文字）；超過時 run 失敗
 REQUEST_LIMIT = 5
+#: 撞到請求上限但已有提案時的回覆正文
+PARTIAL_PROPOSAL = "我只整理好下面提案裡的這幾項，其他的還沒處理；剩下的請再跟我說一次。"
 
 _MENTION = re.compile(r"<(@[!&]?|#)\d+>")
 #: 管線開出的背景 task；持有參考避免被 GC，結束時自己移除
@@ -113,16 +116,21 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
                 usage=usage,
                 usage_limits=UsageLimits(request_limit=REQUEST_LIMIT),
             )
+            output = run_result.output
+        except UsageLimitExceeded as exc:
+            # 上限擋的是停不下來的 tool 迴圈；已經收集到的提案照樣交給發話者確認
+            _log.warning("AI reply hit the request limit", extra={"message_id": message.id}, exc_info=exc)
+            output = PARTIAL_PROPOSAL if deps.proposal else exc
         except Exception as exc:
-            run_result = exc
+            output = exc
 
     # 用量在送出回覆之前記：請求已經送到 Google，之後哪一步失敗都要算
-    replied = not isinstance(run_result, BaseException)
+    replied = isinstance(output, str)
     await off_loop(_record_usage, guild.id, author.id, deps.model_requests, usage.total_tokens, replied=replied)
 
-    if isinstance(run_result, BaseException):
-        kind = classify_failure(run_result)
-        _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=run_result)
+    if isinstance(output, BaseException):
+        kind = classify_failure(output)
+        _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=output)
         if kind == "safety":
             # 被擋下的內容不送去抽取記憶
             if extraction is not None:
@@ -134,7 +142,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
                 kind="reply",
                 trigger_message_id=message.id,
                 context=prompt,
-                detail=str(run_result),
+                detail=str(output),
             )
             await safety.report_blocked(bot, event)
         await off_loop(log.record_exchange, exchange("safety_blocked" if kind == "safety" else "error"))
@@ -142,7 +150,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         return True
 
     notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention"})
-    content = compose(run_result.output, notice_texts)
+    content = compose(output, notice_texts)
     items = list(deps.proposal)
     try:
         if items:
@@ -164,7 +172,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
 
 
 def _record_usage(guild_id: int, user_id: int, requests: int, tokens: int, *, replied: bool) -> None:
-    """整把 key 的呼叫次數算每一次模型請求，成員與伺服器的呼叫次數只算有回覆的觸發。
+    """整把 key 的呼叫次數算每一次模型請求，成員與伺服器的呼叫次數只算模型有成功回應的觸發（回覆送不出去也算）。
 
     寫入失敗只記 log：用量是統計與上限，不該讓回覆或對話紀錄消失。
     """

@@ -18,7 +18,7 @@ from ..preview import preview
 from ..proposal import NONE_MARK, ChangeItem, Permission, propose
 
 _SPECS = {spec.key: spec for spec in CHANNEL_SPECS}
-#: 提案上自訂文字最多顯示的字數：兩項新舊值加起來仍放得進 embed 說明的 4096 字
+#: 單項預覽的長度；整則的總長由 `proposal.py` 控制
 _MESSAGE_PREVIEW = 300
 
 _DESCRIPTION = "\n".join(
