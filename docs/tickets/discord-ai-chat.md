@@ -158,7 +158,7 @@ graph LR
     4. `user_blocked` → True（不回應、不加 reaction）。
     5. bot 在該頻道不能 Send Messages（討論串為 Send Messages in Threads）或不能 Read Message History → True。
     6. `quota.check` 為 limited → 加 ⏳、`record_exchange(outcome="limited")` → True。
-    7. 開背景 task 跑 `memory.extract(...)`（去掉 mention 後沒有文字時不跑），再於 `async with channel.typing()` 跑 `context.build`、`chat_model()`、`reply_agent.run(..., usage_limits=UsageLimits(request_limit=REQUEST_LIMIT))`（`REQUEST_LIMIT = 5`）；回覆不等抽取。run 結束後、送出回覆前就記用量（A-06）。
+    7. 開背景 task 跑 `memory.extract(...)`（去掉 mention 後沒有文字時不跑），再於 `async with channel.typing()` 跑 `context.build`、`chat_model()`、`reply_agent.run(..., usage_limits=UsageLimits(request_limit=REQUEST_LIMIT))`（`REQUEST_LIMIT = 5`）；撞到上限但已收集到提案時當作成功，正文改用固定的 `PARTIAL_PROPOSAL`（說明只整理好部分項目）照常貼出提案，不加 ❌。`SETTING_RULES` 要求多項變更在同一次回應裡一起呼叫工具。回覆不等抽取。run 結束後、送出回覆前就記用量（A-06）。
     8. 三者任一失敗：`classify_failure(exc) -> Literal["safety", "error"]`；safety 時取消抽取 task、呼叫 `report_blocked`；`record_exchange` 記對應 outcome，最後加 ❌ → True。
     9. 回覆：`message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())`，內容超過 2000 字截斷並以「…」結尾；`take_notices(author, {"log_retention"})` 回傳的每則以 `-# ` 小字附在回覆最後（含告知後仍不超過 2000 字）。送出後另開背景 task 等抽取結束，有新記憶時 `take_notices(author, {"memory_hint"})` 拿到就編輯該則回覆補上。
     10. 送出回覆失敗（`discord.HTTPException`）時記 `record_exchange(outcome="error")`、加 ❌；成功時記 `record_exchange(outcome="replied")`。
@@ -363,7 +363,7 @@ graph LR
     - `read_config()`、`read_key_usage()`：直接讀 DB。`ai_runtime_config` 的值不是正整數時（例如手動 SQL 寫成 0）記 error、用預設值。
     - `get_config()`、`set_config(*, daily_token_limit, per_minute_limit, proactive_cooldown_seconds, daily_call_limit)`（寫 DB 後替換記憶體中的設定物件；不是 1～2^31-1 的整數丟 `ValueError`）。
     - 給 ops 的查詢：`usage_by_guild(day)`、`usage_by_member(day, guild_id)`（`Usage` 依 token 由多到少）。
-  - 呼叫次數的算法：整把 key 算每一次模型請求，含 tool 輪次、429、500 與被 safety 擋下的。`reply_agent` 掛一個在每次請求送出前累加 `ChatDeps.model_requests` 的 capability（`RunUsage.requests` 不算失敗的請求）。pipeline 在有回覆時呼叫 `record(count_call=True)` 再以 `record_key_calls` 補足其餘請求；沒有回覆時以 `record_key_calls` 記全部，有 token 就以 `record(count_call=False)` 計入伺服器上限。伺服器與成員的 `calls` 只算有回覆的觸發。用量寫入失敗只記 log。
+  - 呼叫次數的算法：整把 key 算每一次模型請求，含 tool 輪次、429、500 與被 safety 擋下的。`reply_agent` 掛一個在每次請求送出前累加 `ChatDeps.model_requests` 的 capability（`RunUsage.requests` 不算失敗的請求）。pipeline 在有回覆時呼叫 `record(count_call=True)` 再以 `record_key_calls` 補足其餘請求；沒有回覆時以 `record_key_calls` 記全部，有 token 就以 `record(count_call=False)` 計入伺服器上限。伺服器與成員的 `calls` 只算模型有成功回應的觸發（回覆送不出去也算）。用量寫入失敗只記 log。
   - `starServer/dashboard/ops_ai_usage.py`（prefix `/dashboard/ops/ai`，router 層 `Depends(require_bot_owner)`）：`GET /usage?day=YYYY-MM-DD`（預設台灣今天；伺服器名稱經 `bot.submit` 讀快取）、`GET /usage/{guild_id}/members?day=`、`GET /config`、`PUT /config`（四個欄位皆必填正整數，否則 400 `invalid_request`）。設定與整把 key 的呼叫數一律讀 DB（`read_config`、`read_key_usage`），bot 還沒 `load()` 時也是正確值。
 - 前端：`app/dashboard/ops/ai/usage/page.tsx`、`components/dashboard/ops/ops-ai-usage.tsx`（日期選擇、伺服器表格可展開、整把 key 今天的呼叫數、設定表單）、`lib/dashboard-ops-ai-usage.ts`＋`.test.ts`。
 
