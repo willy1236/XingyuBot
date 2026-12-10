@@ -311,5 +311,25 @@
     "link_code": {
         "en-US": "link_code",
         "zh-TW": "產生綁定碼"
+    },
+    "ai": {
+        "en-US": "ai",
+        "zh-TW": "ai對話"
+    },
+    "ai_persona": {
+        "en-US": "persona",
+        "zh-TW": "人格補充"
+    },
+    "ai_persona_view": {
+        "en-US": "view",
+        "zh-TW": "查看"
+    },
+    "ai_persona_set": {
+        "en-US": "set",
+        "zh-TW": "設定"
+    },
+    "ai_persona_clear": {
+        "en-US": "clear",
+        "zh-TW": "清除"
     }
 }
