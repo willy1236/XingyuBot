@@ -416,6 +416,8 @@ class McsmTerminalOption(BaseModel):
 class McsmEventTask(BaseModel):
     autoStart: bool
     autoRestart: bool
+    # MCSM 舊設定沒有這個值時存成 null，寫成 int 會讓 get_server_detail 驗證失敗、連面板一起壞掉；None 視同 -1（不限）
+    autoRestartMaxTimes: int | None = -1
     ignore: bool
 
 

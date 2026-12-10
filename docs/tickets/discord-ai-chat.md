@@ -54,7 +54,7 @@
 | 16 | A-16 | 未完成 | 管理員能指定插話頻道，bot 在那裡有理由時主動插話 | A-06、A-07、A-08 | D | |
 | 17 | A-17 | 實作完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
 | 18 | A-18 | 實作中 | 成員能用對話查 Minecraft 伺服器狀態，有權限的人能啟動、停止、更新 | A-07 | — | 只在 `mcserver_guilds` |
-| 19 | A-19 | 未完成 | 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟 | A-18 | — | 只在 `mcserver_guilds` |
+| 19 | A-19 | 實作中 | 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟 | A-18 | — | 只在 `mcserver_guilds` |
 
 並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
 
@@ -962,7 +962,9 @@ graph LR
 - 次數上限只在自動重啟開啟時有作用；計數只在手動啟動時歸零。
 - 實例細節含 `rconPassword` 與各種指令，log 與給模型的文字只用 `ServerState`。
 
-**進度**：未完成
+**進度**：實作中
+- 已完成：`update_event_task`、`autoRestartMaxTimes`、`EventSetting`／`set_event_setting`、`propose_mcserver_settings`／`McSettingChange`、`MCSERVER_RULES` 補句
+- 續做：merge 驗收測試後以測試為準修正，回寫驗收勾選
 
 ## 開工前待決
 

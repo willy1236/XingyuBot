@@ -1,4 +1,4 @@
-"""用對話查 Minecraft 伺服器狀態，有權限的人提出啟動、停止、更新。只在 `mcserver_guilds` 的伺服器提供。
+"""用對話查 Minecraft 伺服器狀態，有權限的人提出啟動、停止、更新與自動啟動／重啟設定。只在 `mcserver_guilds` 的伺服器提供。
 
 MCSM 一律經 `starlib.mcserver`、放在 `run_mcsm` 的 thread 呼叫，每次只佔 worker 一個 HTTP 請求；
 等伺服器到達目標狀態在 async 層輪詢，bot 關機時只等最久一次請求。
@@ -22,7 +22,7 @@ from starDiscord.setting_changes.errors import SettingConflict, SettingError
 from starlib import mcserver
 from starlib.database import McsmInstanceStatus
 from starlib.instance import mcserver_guilds
-from starlib.mcserver import McServerError, McServerMissing, ServerState
+from starlib.mcserver import EventSetting, McServerError, McServerMissing, ServerState
 
 from ..deps import ChatDeps
 from ..proposal import ChangeItem, Permission, has_permission, permission_denied, propose
@@ -62,6 +62,20 @@ UPDATE_FINISHED = "更新流程已結束，結果請查看 MCSManager 終端輸�
 UPDATE_NOT_STARTED = "更新沒有開始，請到 MCSManager 查看"
 UPDATE_UNFINISHED = "更新仍未結束，請到 MCSManager 確認進度"
 ACTION_UNCONFIRMED = "尚未確認完成，請查看伺服器狀態"
+NOT_EFFECTIVE = "設定沒有生效"
+MAX_TIMES_RANGE = "自動重啟次數上限只能是 -1（不限）或 1～100；要關掉自動重啟請改自動重啟開關"
+MAX_TIMES_IDLE = "自動重啟目前關閉，這個上限不會生效"
+
+_SETTING_LABELS: dict[EventSetting, str] = {
+    "autoStart": "自動啟動",
+    "autoRestart": "自動重啟",
+    "autoRestartMaxTimes": "自動重啟次數上限",
+}
+_SETTING_FIELDS: dict[EventSetting, str] = {
+    "autoStart": "auto_start",
+    "autoRestart": "auto_restart",
+    "autoRestartMaxTimes": "auto_restart_max_times",
+}
 
 
 def serves_mcserver(guild_id: int) -> bool:
@@ -85,6 +99,20 @@ def _status_text(state: ServerState) -> str:
     return str(state.status)
 
 
+def _show_setting(setting: EventSetting, value: bool | int) -> str:
+    if setting != "autoRestartMaxTimes":
+        return "開啟" if value else "關閉"
+    if value == -1:
+        return "不限"
+    if value == 0:
+        return "不自動重啟"
+    return f"{value} 次"
+
+
+def _setting_value(state: ServerState, setting: EventSetting) -> bool | int:
+    return getattr(state, _SETTING_FIELDS[setting])
+
+
 def _describe(state: ServerState) -> str:
     parts = [f"狀態：{_status_text(state)}"]
     if state.status == McsmInstanceStatus.Running and state.reachable:
@@ -92,6 +120,7 @@ def _describe(state: ServerState) -> str:
     if state.version:
         parts.append(f"版本：{state.version}")
     parts.append("可以更新" if state.updatable else "沒有設定更新指令")
+    parts.extend(f"{label}：{_show_setting(k, _setting_value(state, k))}" for k, label in _SETTING_LABELS.items())
     return f"- {state.name}：" + "，".join(parts)
 
 
@@ -110,7 +139,7 @@ def _no_match(server: str | None, names: list[str]) -> str:
 
 
 async def query_mcserver_status(ctx: RunContext[ChatDeps], server: str | None) -> str:
-    """查詢這裡登記的 Minecraft 伺服器目前的狀態、在線人數與版本。每次被問都要重新查，不要沿用之前的結果。
+    """查詢這裡登記的 Minecraft 伺服器目前的狀態、在線人數、版本與自動啟動／重啟設定。每次被問都要重新查，不要沿用之前的結果。
     只能查登記的伺服器，不能查任意 IP 或位址。
 
     Args:
@@ -225,6 +254,21 @@ class McServerChange(ChangeItem):
         return "伺服器已不存在" if current is None else current["status"]
 
 
+async def _resolve_one(server: str) -> ServerState | str:
+    """名稱對到唯一一台時回它的狀態，否則回給模型的說明。"""
+    try:
+        states, names = await _find(server)
+    except TimeoutError:
+        return UNAVAILABLE
+    except McServerError as exc:
+        return _error_text(exc, server)
+    if not states:
+        return _no_match(server, names)
+    if len(states) > 1:
+        return f"名稱「{server}」對到好幾台伺服器，請發話者從這些選一台：{'、'.join(s.name for s in states)}"
+    return states[0]
+
+
 def _refuse(action: Action, expected: McsmInstanceStatus, state: ServerState) -> str | None:
     """動作在預期狀態下做不了的原因。"""
     if action == "stop":
@@ -256,17 +300,9 @@ async def propose_mcserver_action(ctx: RunContext[ChatDeps], server: str, action
     # 沒權限就不查 MCSM；`propose` 仍會再檢查一次
     if not await has_permission(deps.speaker, "mcserver_operator"):
         return permission_denied("mcserver_operator")
-    try:
-        states, names = await _find(server)
-    except TimeoutError:
-        return UNAVAILABLE
-    except McServerError as exc:
-        return _error_text(exc, server)
-    if not states:
-        return _no_match(server, names)
-    if len(states) > 1:
-        return f"名稱「{server}」對到好幾台伺服器，請發話者從這些選一台：{'、'.join(s.name for s in states)}"
-    [state] = states
+    state = await _resolve_one(server)
+    if isinstance(state, str):
+        return state
 
     key = f"mcserver:{state.server_id}:{action}"
     queued = [i for i in deps.proposal if isinstance(i, McServerChange) and i.server_id == state.server_id]
@@ -289,8 +325,101 @@ async def propose_mcserver_action(ctx: RunContext[ChatDeps], server: str, action
     return await propose(ctx, item)
 
 
+@dataclass(frozen=True, kw_only=True)
+class McSettingChange(ChangeItem):
+    server_id: str
+    setting: EventSetting
+    value: bool | int
+    original: bool | int
+    permission: Permission = "mcserver_operator"
+
+    async def apply(self, guild: discord.Guild) -> str | None:
+        async with _server_lock(self.server_id):
+            try:
+                return await self._apply()
+            except McServerMissing:
+                raise SettingConflict(None) from None
+            except McServerError as exc:
+                raise SettingError("invalid_request", None, exc.message) from None
+
+    async def _apply(self) -> None:
+        state = await run_mcsm(mcserver.get, self.server_id)
+        if state is None:
+            raise SettingConflict(None)
+        if (current := _setting_value(state, self.setting)) != self.original:
+            raise SettingConflict({self.setting: current})
+        await run_mcsm(mcserver.set_event_setting, self.server_id, self.setting, self.value)
+        state = await run_mcsm(mcserver.get, self.server_id)
+        if state is None:
+            raise SettingConflict(None)
+        if _setting_value(state, self.setting) != self.value:
+            raise SettingError("invalid_request", None, NOT_EFFECTIVE)
+
+    def render_current(self, current: dict[str, Any] | None) -> str:
+        return "伺服器已不存在" if current is None else _show_setting(self.setting, current[self.setting])
+
+
+async def propose_mcserver_settings(
+    ctx: RunContext[ChatDeps],
+    server: str,
+    auto_start: bool | None,
+    auto_restart: bool | None,
+    auto_restart_max_times: int | None,
+) -> str:
+    """提出修改一台 Minecraft 伺服器的自動啟動、自動重啟設定，要等發話者按「確認」才會生效。只填要改的項目，其他給 None。
+    其他實例設定（啟動指令、停止指令、工作目錄、環境變數、RCON 等）不能用對話改。
+
+    Args:
+        server: 伺服器名稱，照成員說的填。
+        auto_start: MCSManager 節點啟動時是否自動開啟這台伺服器。
+        auto_restart: 伺服器意外關閉時是否自動重啟。
+        auto_restart_max_times: 從上次手動啟動以來最多自動重啟幾次，-1 為不限，否則 1～100。
+    """
+    deps = ctx.deps
+    if not await has_permission(deps.speaker, "mcserver_operator"):
+        return permission_denied("mcserver_operator")
+    given: dict[EventSetting, bool | int | None] = {
+        "autoStart": auto_start,
+        "autoRestart": auto_restart,
+        "autoRestartMaxTimes": auto_restart_max_times,
+    }
+    values = {k: v for k, v in given.items() if v is not None}
+    if not values:
+        return "沒有指定要改的設定"
+    max_times = values.get("autoRestartMaxTimes")
+    if max_times is not None and not (max_times == -1 or 1 <= max_times <= 100):
+        return MAX_TIMES_RANGE
+    state = await _resolve_one(server)
+    if isinstance(state, str):
+        return state
+
+    changes = {k: v for k, v in values.items() if _setting_value(state, k) != v}
+    if not changes:
+        return "指定的值與目前的設定相同，不需要修改"
+    restart_on = bool(values.get("autoRestart", state.auto_restart))
+    replies = []
+    for setting, value in changes.items():
+        original = _setting_value(state, setting)
+        idle = setting == "autoRestartMaxTimes" and not restart_on
+        item = McSettingChange(
+            key=f"mcserver:{state.server_id}:{setting}",
+            label=f"Minecraft 伺服器 {state.name}：{_SETTING_LABELS[setting]}",
+            before=_show_setting(setting, original),
+            after=_show_setting(setting, value),
+            notes=(MAX_TIMES_IDLE,) if idle else (),
+            server_id=state.server_id,
+            setting=setting,
+            value=value,
+            original=original,
+        )
+        replies.append(await propose(ctx, item))
+    # 各項權限相同，回覆通常只有一種
+    return "；".join(dict.fromkeys(replies))
+
+
 TOOLS: list[Tool[ChatDeps]] = [
     Tool(query_mcserver_status, takes_ctx=True, prepare=_only_mcserver_guilds),
     # sequential：同一回應裡的「更新」「啟動」依模型發出的順序逐一加入，後一個才看得到前一個的結束狀態
     Tool(propose_mcserver_action, takes_ctx=True, prepare=_only_mcserver_guilds, sequential=True),
+    Tool(propose_mcserver_settings, takes_ctx=True, prepare=_only_mcserver_guilds),
 ]
