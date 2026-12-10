@@ -813,8 +813,8 @@ graph LR
 **使用者價值**：問一句「麥塊開了嗎」就知道伺服器狀態與在線人數；管理的人說「幫我開生存服」或「更新完幫我開」，按一下確認就照順序做完，不必叫出 `/mcserver panel`。
 
 **範圍**
-- 包含：查詢 MCSM 登記伺服器狀態的 tool、啟動／停止／更新的提案 tool（同一台可依序排多個動作）、提案框架支援耗時項目、面板與 AI 共用的權限判斷、Minecraft 專用的模型規則。查詢、啟停、更新都只在 `mcserver_guilds`。決策來源：規格書「用對話操作 Minecraft 伺服器」。
-- 不包含：任意 IP 查詢（留在 `/mcserver quary`）、區網掃描（留在 `/mcserver list`）、RCON 與遠端指令、強制關閉與重啟、實例設定（A-19）、連線 IP（留在 `/mcserver panel`，見預設清單）。
+- 包含：查詢 MCSM 登記伺服器狀態的 tool、啟動／停止／更新的提案 tool（同一台可依序排多個動作）、提案框架支援耗時項目與前後相依的項目、面板與 AI 共用的權限判斷、Minecraft 專用的模型規則。查詢、啟停、更新都只在 `mcserver_guilds`。決策來源：規格書「用對話操作 Minecraft 伺服器」。
+- 不包含：任意 IP 查詢（留在 `/mcserver quary`）、區網掃描（留在 `/mcserver list`）、RCON 與遠端指令、強制關閉與重啟、實例設定（A-19）、連線 IP（留在面板的「取得IP位置」）。
 
 **驗收條件**
 - [ ] 在 `mcserver_guilds` 的伺服器問「伺服器開著嗎」：任何成員都得到 MCSM 登記伺服器的名稱、狀態、在線人數，不需要按確認；程序在跑但 Minecraft 還 ping 不到時，回答「啟動中」而不是「已開好」。
@@ -822,67 +822,86 @@ graph LR
 - [ ] 問某個 IP 或沒登記的伺服器：bot 回覆只能查已登記的伺服器，不對該位址發出任何連線。
 - [ ] 不在 `mcserver_guilds` 的伺服器：模型沒有查詢與操作的 tool，被問到時說這裡沒有提供，不透露、也不編造任何伺服器狀態。
 - [ ] Level2 或有伺服器層級 Manage Channels 的成員說「把 <名稱> 開起來」：回覆附提案「Minecraft 伺服器 <名稱>：離線 → 運行」；本人按確認後該項顯示套用中，伺服器進入運行後標 ✅。停止同理。
+- [ ] 啟動請求逾時，但伺服器實際已在啟動：照常等到運行後標 ✅。
 - [ ] 有權限的成員說「更新 <名稱>」，該伺服器是離線且 MCSM 設有更新指令：提案「Minecraft 伺服器 <名稱>：離線 → 更新」；確認後該項顯示套用中直到 MCSM 的更新流程結束，標 ✅ 並附註「更新流程已結束，結果請查看 MCSManager 終端輸出」。
-- [ ] 說「<名稱> 更新完幫我開起來」：提案依序列出「更新」與「啟動」兩項；確認後先更新、更新流程結束後才啟動。更新沒有在期限內結束時，啟動那項標「前一個動作（更新）沒有完成，這項沒有執行」，不送出啟動指令。
+- [ ] 送出更新後 MCSM 沒有進入更新（例如送出前一刻有人用面板啟動了伺服器）：該項不標 ✅；伺服器仍離線時標「更新沒有開始，請到 MCSManager 查看」，狀態已變時標「設定已被變更，目前：<狀態>」。
+- [ ] 說「<名稱> 更新完幫我開起來」：提案依序列出「更新」與「啟動」兩項；確認後先更新、更新流程結束後才啟動。
+- [ ] 前一個動作失敗時後面的不執行，標「前一項（<前一項內容>）沒有完成，這項沒有執行」，不送出指令：更新逾時、更新被 MCSM 拒絕、確認前更新指令被清掉，以及「停掉再開」裡停止那項因狀態已被變更而失敗，都適用。
 - [ ] 同一台的同一個動作在提案中已存在時再要求一次：提案不重複，bot 說明已在提案中。
 - [ ] 要求更新運行中的伺服器（前面沒有排停止）：bot 說明只有停止時能更新，不貼提案；要求更新沒設更新指令的伺服器：bot 說明沒有設定更新指令，不貼提案。
 - [ ] 一則提案同時有人格微調與「開生存服」：人格微調先套用並寫回 ✅，伺服器那項顯示套用中，完成後再更新結果。
+- [ ] 兩則提案在幾秒內先後確認啟動同一台：先確認的標 ✅，後確認的標「設定已被變更，目前：運行」，不標拒絕。
 - [ ] 兩種權限都沒有的成員：不貼提案、也不查 MCSM，bot 說明需要 Manage Channels 或 Level2；MCSM 連不上時也是這個說明。
 - [ ] 確認前失去權限：該項標「權限不足」，不送出任何指令。
 - [ ] 確認前伺服器狀態已被別人改變：該項標「設定已被變更，目前：<狀態>」，不送出指令；確認前實例在 MCSM 被刪除：標「設定已被變更，目前：伺服器已不存在」。
 - [ ] 確認前更新指令被清掉：該項標「這台伺服器沒有設定更新指令」，不送出更新指令。
 - [ ] 啟動或停止的指令送出後 200 秒內沒到目標狀態：該項標 ❌「尚未確認完成，請查看伺服器狀態」；更新送出後 800 秒仍在忙碌中：標 ❌「更新仍未結束，請到 MCSManager 確認進度」。秒數從送出指令起算，不受單次請求快慢影響。
 - [ ] 等待途中 MCSM 有一兩次查詢失敗：該項照常等到目標狀態或期限，不因此失敗。
+- [ ] 三台伺服器同時在等待時有人問狀態：30 秒內得到回答，不排在等待後面。
 - [ ] 名稱對到多台或對不到：bot 列出可選的名稱反問，不貼提案。
-- [ ] MCSM 連不上：查詢、提案、套用都回「目前連不到 MCSManager」；MCSM 節點離線：回「MCSManager 節點目前離線」；MCSM 拒絕操作（例如啟動失敗）：該項標「MCSManager 拒絕了這個操作，請到 MCSManager 查看」。回覆、embed 與 log 都不含 API key 或帶 key 的網址。
+- [ ] MCSM 連不上：查詢、提案、套用都回「目前連不到 MCSManager」；MCSM 節點離線（含提案後、確認前才斷線）：回「MCSManager 節點目前離線」；MCSM 拒絕操作（例如啟動失敗）：該項標「MCSManager 拒絕了這個操作，請到 MCSManager 查看」。以上都不標「套用失敗」、不送 Sentry；回覆、embed 與 log 都不含 API key 或帶 key 的網址。
 - [ ] 面板網頁或 `/mcserver panel` 用同一個 MCSM 帳號剛送出更新，3 秒內 AI 也送出：AI 那項自動等一下再送一次，不標失敗。
 - [ ] `/mcserver panel` 的權限行為不變，且與 AI 判斷有權限的成員是同一群人（測試斷言）。
 
 **實作設計**
 - 後端：
-  - `starlib/mcserver.py`（新）：MCSM 操作的唯一入口，同步函式，由呼叫端放 thread。
+  - `starlib/providers/general/models.py`：`McsmServerSummary` 加 `status: McsmInstanceStatus`（`/api/auth?advanced=true` 的實例項目有這個欄位），佔位判斷要用。
+  - `starlib/mcserver.py`（新）：MCSM 單次呼叫的唯一入口，同步函式，由呼叫端放 thread；不在這裡睡眠或等待。
     - `ServerState`（frozen dataclass）：`server_id`、`name`、`status: McsmInstanceStatus`、`reachable: bool`（`info.mcPingOnline`，運行但為 False 表示 Minecraft 還在啟動）、`players: int`、`max_players: int`、`version: str | None`、`updatable: bool`（`config.updateCommand` 去空白後非空）。`name` 與 `version` 是外部可改的文字，建立時去掉換行、截到 64 字。只有這些欄位會交給模型與寫進 log；`McsmInstance.config` 含 `rconPassword` 與各種指令，不得離開本模組。
-    - `find(name: str | None) -> list[ServerState]`：以 `mcsm_api.get_servers()` 的清單比對名稱（不分大小寫，完全相同優先，否則子字串），只對符合的呼叫 `get_server_detail`；`None` 回全部。整個 `find` 有 `FIND_DEADLINE_SECONDS = 30` 的總期限，超過丟 `McServerUnavailable`。清單裡 `nickname == "-- Unknown --"` 且狀態為 `Busy` 的項目是節點離線時 MCSM 回的佔位，不當成伺服器；全部都是時丟 `McServerNodeOffline`。
-    - `get(server_id) -> ServerState | None`（實例不存在回 None）、`send(server_id, action: Literal["start", "stop", "update"])`（啟停呼叫 `excute_action`，更新呼叫 `update_server`）。
-    - 錯誤分類，對外只有三種例外，皆 `raise ... from None`，不帶原始字串（`requests` 的例外字串含帶 `apikey` 的網址，`from exc` 會在 `exc_info` 的 chain 印出）；另記一筆只含端點路徑與狀態碼的 warning log：
-      - `McServerUnavailable`「目前連不到 MCSManager」：`APINetworkError` 沒有 HTTP 狀態碼（連線失敗、逾時），或狀態碼是 502、503、504。
-      - `McServerNodeOffline`「MCSManager 節點目前離線」：`daemon_id` 的 `RuntimeError` 與上述佔位項目。
-      - `McServerRejected`「MCSManager 拒絕了這個操作，請到 MCSManager 查看」：其他狀態碼（MCSM 把操作錯誤一律回 500 加原因）。
-      - 限流：`update_server` 與 A-19 的寫入端點有 MCSM 的每 3 秒一次限制（同一個 MCSM 使用者加路徑），撞到時也是 500。`send("update")` 遇到 500 時等 `RATE_LIMIT_RETRY_SECONDS = 3.5` 秒重送一次，仍失敗才丟 `McServerRejected`。限流在執行前檢查，被擋的請求沒有執行，重送不會重複。bot 自己的呼叫經模組層級的 lock 與時間戳，同一路徑兩次至少隔 3 秒。
-    - 期限用 `monotonic()` 的截止時間：`ACTION_DEADLINE_SECONDS = 200`、`UPDATE_DEADLINE_SECONDS = 800`、`POLL_INTERVAL_SECONDS = 10`，從送出指令起算。`wait_for(server_id, done: Callable[[ServerState], bool], deadline) -> ServerState | None`：每次查詢的三種例外都吞掉、記 log、繼續等；到期仍沒符合回 None。
+    - `find(name: str | None) -> list[ServerState]`：以 `mcsm_api.get_servers()` 的清單比對名稱（不分大小寫，完全相同優先，否則子字串），只對符合的呼叫 `get_server_detail`；`None` 回全部。清單裡 `nickname == "-- Unknown --"` 且狀態為 `Busy` 的項目是節點離線時 MCSM 回的佔位，不當成伺服器；全部都是時丟 `McServerNodeOffline`。
+    - `get(server_id) -> ServerState | None`：實例不存在回 None。MCSM 對不存在的實例回 500 而不是 404，所以由下面的錯誤分類判斷。
+    - `send(server_id, action: Literal["start", "stop", "update"])`：啟停呼叫 `excute_action`，更新呼叫 `update_server`；實例不存在丟 `McServerMissing`。
+    - 錯誤分類由一個輔助函式統一處理，對外只有四種例外，皆 `raise ... from None`，不帶原始字串（`requests` 的例外字串含帶 `apikey` 的網址，`from exc` 會在 `exc_info` 的 chain 印出）；另記一筆只含端點路徑與狀態碼的 warning log：
+      - `APINetworkError` 沒有 HTTP 狀態碼（連線失敗、逾時），或狀態碼是 502、503、504：`McServerUnavailable`「目前連不到 MCSManager」。
+      - `daemon_id` 的 `RuntimeError`：`McServerNodeOffline`「MCSManager 節點目前離線」。
+      - 其他狀態碼（MCSM 把操作錯誤一律回 500 加原因）：再查一次 `get_servers()`。該實例是佔位 → `McServerNodeOffline`；不在清單 → `get` 回 None、`send` 丟 `McServerMissing`；其他 → `McServerRejected`「MCSManager 拒絕了這個操作，請到 MCSManager 查看」。這次查清單本身失敗 → `McServerUnavailable`。
+      - 限流：`update_server` 與 A-19 的寫入端點有 MCSM 的每 3 秒一次限制（同一個 MCSM 使用者加路徑，不分實例），撞到時也是 500。`send("update")` 遇到 500 時等 `RATE_LIMIT_RETRY_SECONDS = 3.5` 秒重送一次，仍失敗才進上面的分類。限流在執行前檢查，被擋的請求沒有執行，重送不會重複。bot 自己的呼叫經模組層級的 lock 與時間戳，同一路徑兩次至少隔 3 秒。
   - `starDiscord/checks.py`：抽出 `async has_privilege(user_id, level) -> bool` 給 `has_privilege_level` 用，另加 `async is_mcserver_operator(member) -> bool`（`member.guild_permissions.manage_channels` 或 `has_privilege(member.id, PrivilegeLevel.Level2)`）與 `mcserver_operator()` check（沒過丟與現在相同的權限錯誤訊息）。身分服務連不上且沒有紀錄時視為一般使用者。
   - `starDiscord/cmds/owner.py`：`/mcserver panel` 的 `check_any(...)` 換成 `mcserver_operator()`，面板與 AI 只有一份定義。
   - `starDiscord/ai_chat/proposal.py`：
     - `Permission` 加 `"mcserver_operator"`，`PERMISSION_NAMES` 對應「Manage Channels 或 Level2」；`_has_permission` 改成 async，這個值走 `is_mcserver_operator`，其他值維持看 `guild_permissions`。`propose`、`_apply` 與 tool 的事前檢查都經這一個函式，tool 改呼叫公開的 `has_permission`。
-    - `ChangeItem` 加類別屬性 `slow: bool = False`。`confirm` 先依提案順序套用 `slow` 為 False 的項目；有 `slow` 項目時，先把結果寫回一次（已套用的標 ✅／❌，`slow` 項目標「⏳ 套用中」，footer「套用中…」），再依提案順序逐項套用 `slow` 項目，每完成一項就寫回一次，最後 footer「已套用」並寫 `ai_proposal`。沒有 `slow` 項目時行為與現在相同。
-  - `starDiscord/ai_chat/tools/mcserver.py`（新），所有 tool 都用 `Tool(..., prepare=...)` 在 `ctx.deps.guild.id not in mcserver_guilds` 時回 None，其他伺服器的請求裡沒有它們；MCSM 呼叫經 `run_mcsm`；三種 MCSM 例外轉成各自的文字回給模型：
-    - `query_mcserver_status(server: str | None)`：呼叫 `find`，一次回傳全部符合伺服器的 `ServerState`；沒有符合時附上可查的名稱。
-    - `propose_mcserver_action(server: str, action: Literal["start", "stop", "update"])`，`sequential=True`：同一輪的呼叫依模型發出的順序逐一執行，「更新完再開」的先後不會被並行打亂。
+    - `ChangeItem` 加類別屬性 `slow: bool = False` 與欄位 `after_key: str | None = None`（必須先成功的前一項的 key）。
+    - `confirm` 以 key 記下每項的成敗。套用某項前，`after_key` 那項失敗或沒套用時直接標「前一項（<前一項的 label>：<前一項的 after>）沒有完成，這項沒有執行」，不呼叫 `apply`、也不查權限。前後相依只由框架判斷，`apply` 不從伺服器狀態推論前一項的成敗。
+    - 套用順序：先依提案順序套用 `slow` 為 False 的項目；有 `slow` 項目時，先把結果寫回一次（已套用的標 ✅／❌，`slow` 項目標「⏳ 套用中」，footer「套用中…」），再依提案順序逐項套用 `slow` 項目，每完成一項就寫回一次，最後 footer「已套用」並寫 `ai_proposal`。沒有 `slow` 項目時行為與現在相同。
+  - `starDiscord/ai_chat/tools/mcserver.py`（新），所有 tool 都用 `Tool(..., prepare=...)` 在 `ctx.deps.guild.id not in mcserver_guilds` 時回 None，其他伺服器的請求裡沒有它們。MCSM 呼叫一律 `await run_mcsm(...)`，每次只佔 worker 一個 HTTP 請求；四種 MCSM 例外轉成各自的文字回給模型（`McServerMissing` 回名稱對不到）。
+    - `query_mcserver_status(server: str | None)`：`async with asyncio.timeout(FIND_DEADLINE_SECONDS)`（30 秒，含在 executor 排隊的時間）包住 `run_mcsm(find, ...)`，逾時回「目前連不到 MCSManager」，thread 裡的請求自己結束。一次回傳全部符合伺服器的 `ServerState`；沒有符合時附上可查的名稱。
+    - `propose_mcserver_action(server: str, action: Literal["start", "stop", "update"])`，`sequential=True`。
       - 進 tool 先 `has_permission(speaker, "mcserver_operator")`，沒有就回 `permission_denied("mcserver_operator")`，不查 MCSM。
       - 用名稱解析出唯一一台，模型不必先查詢；不是唯一一台時回名稱清單、不加入。
       - 預期狀態：提案中這台已有動作時，取最後一個動作的結束狀態（啟動 → 運行，停止與更新 → 離線），否則取目前狀態。啟動與更新要求預期狀態是離線、停止要求是運行，更新另要求 `updatable`；不符時回原因、不加入。
       - `key="mcserver:<server_id>:<action>"`；這個 key 已在提案中時回「這台伺服器的<動作>已在提案中」，不呼叫 `propose`。同一台最多三個不同動作，依加入順序套用。
-      - 建立 `McServerChange`（`slow=True`、`label="Minecraft 伺服器 <名稱>"`、`before` 預期狀態、`after` 目標狀態或「更新」、`follows` 同一台前一個動作的名稱或 None、`permission="mcserver_operator"`）。
-    - `McServerChange.apply`（`SettingError` 皆為 `code="invalid_request"`）：
-      - 重讀；`get` 回 None 丟 `SettingConflict(None)`。狀態不是 `before` 時：`follows` 有值丟 `SettingError`「前一個動作（<follows>）沒有完成，這項沒有執行」，否則丟 `SettingConflict({"status": <中文狀態>})`。更新時 `updatable` 已為 False 丟 `SettingError`「這台伺服器沒有設定更新指令」。
-      - `send` 後 `wait_for`：啟停等到目標狀態，回 None；更新等到狀態離開 `Busy`，回附註「更新流程已結束，結果請查看 MCSManager 終端輸出」。`wait_for` 回 None 時，啟停丟「尚未確認完成，請查看伺服器狀態」，更新丟「更新仍未結束，請到 MCSManager 確認進度」。
-      - `send` 丟的三種 MCSM 例外轉 `SettingError`，原因是例外的對外訊息。
+      - 建立 `McServerChange`（`slow=True`、`label="Minecraft 伺服器 <名稱>"`、`before` 預期狀態、`after` 目標狀態或「更新」、`after_key` 同一台前一個動作的 key 或 None、`permission="mcserver_operator"`）。
+    - `wait_for(server_id, done, deadline, interval)`：async，`asyncio.sleep(interval)` 後 `await run_mcsm(get, ...)`；單次查詢的 MCSM 例外記 log 後繼續；到 `monotonic()` 截止時間仍不符合回 None。常數 `ACTION_DEADLINE_SECONDS = 200`、`UPDATE_DEADLINE_SECONDS = 800`、`POLL_INTERVAL_SECONDS = 10`、`UPDATE_START_SECONDS = 15`、`UPDATE_START_INTERVAL = 1`，截止時間從送出指令起算。
+    - `McServerChange.apply`，整段包在以 `server_id` 為 key 的 `asyncio.Lock` 裡（只管 bot 自己的提案，面板維持現狀），兩則提案同時確認同一台時，後者等前者做完再重讀；整段的 MCSM 例外都轉 `SettingError`（`code="invalid_request"`，原因是例外的對外訊息），`McServerMissing` 轉 `SettingConflict(None)`：
+      - 重讀；`get` 回 None 丟 `SettingConflict(None)`，狀態不是 `before` 丟 `SettingConflict({"status": <中文狀態>})`。更新時 `updatable` 已為 False 丟 `SettingError`「這台伺服器沒有設定更新指令」。
+      - `send`；丟例外時先重讀一次，啟動時已是啟動中或運行、停止時已是停止中或離線，就當作已送出（請求逾時被自動重送、第二次被拒的情況），否則照分類丟出。
+      - 啟停：`wait_for` 等到目標狀態回 None，期限到丟「尚未確認完成，請查看伺服器狀態」。
+      - 更新：先以 `UPDATE_START_INTERVAL` 觀察最多 `UPDATE_START_SECONDS` 是否進入 `Busy`（MCSM 的更新請求立刻回成功，真正的前置檢查失敗不會回報）。沒看到 `Busy`：仍離線丟「更新沒有開始，請到 MCSManager 查看」，其他狀態丟 `SettingConflict`。看到 `Busy` 後 `wait_for` 等它離開，回附註「更新流程已結束，結果請查看 MCSManager 終端輸出」；期限到丟「更新仍未結束，請到 MCSManager 確認進度」。
       - `render_current(current)`：None 顯示「伺服器已不存在」，否則顯示 `current["status"]`。
   - `starDiscord/ai_chat/agent.py`：`_instructions` 在 `deps.guild.id in mcserver_guilds` 時附 `MCSERVER_RULES`：伺服器狀態一律呼叫 `query_mcserver_status`，不沿用對話紀錄裡的狀態；運行但 `reachable` 為 False 時說還在啟動；啟動、停止、更新用 `propose_mcserver_action`，不能說已經開好；同一台要做多件事時依成員要的順序逐一呼叫。其他伺服器附一句：這裡沒有提供 Minecraft 伺服器的查詢與操作，被問到時照實說，不要猜狀態。
   - `starDiscord/setting_changes/__init__.py`：新增 `run_mcsm`（自己的 3 worker executor），MCSM 慢的時候不佔住 DB 寫入與 AI 對話用的 executor。
   - 只經 `starlib/mcserver.py` 呼叫 MCSM，由 `tests/ai_chat/test_mcserver_imports.py` 擋：掃 `starDiscord/ai_chat/` 底下所有模組的 import，斷言沒有 `mcsm_api` 與 `starlib.providers.general`。
 - 資料：不新增表，提案紀錄沿用 `ai_proposal`。
-- 測試：`tests/ai_chat/`，用 `FunctionModel` 驅動 tool（含同一回應裡平行呼叫更新與啟動）、替換 `starlib.mcserver` 的 `mcsm_api` 為假物件；期限與間隔用模組常數讓測試縮短；面板 check 與 `is_mcserver_operator` 對同一組成員結果相同。
+- 測試：`tests/ai_chat/`，用 `FunctionModel` 驅動 tool（含同一回應裡平行呼叫更新與啟動）、替換 `starlib.mcserver` 的 `mcsm_api` 為假物件（含 500 加清單缺項、500 加佔位、逾時後重讀已在啟動、更新沒進入 `Busy`）；期限與間隔用模組常數讓測試縮短；面板 check 與 `is_mcserver_operator` 對同一組成員結果相同。
 
 **依賴**：A-07（提案框架）
 
 **風險 / 實作注意**：
+- 以下是使用者的決定：
+  - 查詢與啟停的對象是 MCSM 登記的全部實例，與面板選單相同，不另外濾掉非 Minecraft 的實例。
+  - 查狀態不回連線 IP，要 IP 用面板的「取得IP位置」。
+  - 提案裡的 Minecraft 操作排在其他項目之後套用：其他項目先寫回結果，Minecraft 操作逐項完成後再更新訊息。
+  - bot 在等 Minecraft 操作完成時重啟，該則提案停在「套用中」且不再更新，`ai_proposal` 留在 `pending`；指令已送出、MCSM 照常執行，結果請成員再問一次 bot 或看面板。不做重啟後的接續或補標。
+  - 同一台伺服器在一則提案裡最多排三個不同動作（例如停止、更新、啟動），依成員說的順序套用；前一個沒完成，後面的不執行。
+  - 等待期限啟停 200 秒、更新 800 秒，從送出指令起算；查狀態整體 30 秒內沒回應就回「目前連不到 MCSManager」。
 - 額度：整把 key 每個太平洋日 490 次。用到 tool 的一次對話至少 2 次模型請求，所以查詢一次回完全部資訊、提案不需先查詢；輪詢與套用結果不呼叫模型。名稱對不到時重問一次仍在 `REQUEST_LIMIT = 5` 內。
 - 3 秒期限：沿用 A-07，按確認先回「套用中…」，之後用 `message.edit` 寫回，不受 interaction token 15 分鐘限制。
-- 更新只能判斷流程結束，MCSM 結束時一律回到停止，分不出成功或失敗，所以結果一律請人看 MCSManager 終端輸出；「更新完再開」在更新失敗時仍會啟動。
+- 等待都在 async 層，`run_mcsm` 的 worker 只被單次 HTTP 請求佔住，bot 關機時也只等最久一次請求，不會等到 800 秒的更新結束。
+- 更新只能判斷流程結束，MCSM 結束時一律回到停止，分不出成功或失敗，所以結果一律請人看 MCSManager 終端輸出；「更新完再開」在更新跑完但失敗時仍會啟動。執行不到 1 秒的更新指令可能被判成「更新沒有開始」，結果是 ❌ 加請人查看，方向偏保守。
 - 手動停止時 MCSM 會略過一次自動重啟，A-19 開了自動重啟也不會把 AI 剛停掉的伺服器拉回來。
-- 面板與 AI 同時操作同一台時，確認時的狀態比對擋掉大部分重複指令，MCSM 本身沒有條件式操作。
-- `sequential=True` 的實際順序以測試固定；若版本行為不同，改用 `ChatDeps` 上的 `asyncio.Lock` 也只能保證不重疊、不保證順序，要回頭找別的做法。
+- 伺服器級的 lock 只擋 bot 自己的兩則提案；面板與 AI 同時操作時，重讀與送出之間沒有互斥，後送出的可能被 MCSM 拒絕，經「送出失敗後重讀」多半會當作已送出。
+- 依序執行：pydantic-ai 2.59.0 的 `_segment_by_barriers`（`_tool_execution.py:287`）把同一回應內的 tool call 依發出順序切段，`sequential=True` 的呼叫單獨一段、前段做完才開始，`is_sequential`（`tool_manager.py:389`）讀的是經 `prepare` 後的 tool 定義，兩者可並用。順序仍取決於模型發出的順序；模型若先發啟動再發更新，更新會因預期狀態是運行被拒，提案只剩啟動，成員看得到可取消。barrier 會把同一回應裡其他 propose tool 切成前後兩段，只多一點延遲。升級 pydantic-ai 時由「同一回應平行呼叫更新與啟動」的測試把關。
+- MCSM 對每個 session 有每秒 8 次的請求上限（`permission.ts` 的 `requestSpeedLimit`），`APICaller` 共用的 `requests.Session` 若保留了 MCSM 的 session cookie，bot 所有呼叫共用這個額度；登記 8 台以上時 `find(None)` 逐台查 detail 可能撞到。實作時先實測，成立的話 detail 呼叫間隔至少 125 毫秒，或確認清單端點是否已含狀態與人數、能用清單就不逐台查。
 - 提案 embed 標題「設定變更提案」對啟停與更新不完全貼切，用詞由實作決定。
 
 **進度**：未完成
@@ -897,7 +916,7 @@ graph LR
   - 指令：`startCommand`、`stopCommand`（內容直接送進伺服器主控台或程序）、`updateCommand`（A-18 只執行它，不能改）、`actionCommandList`。
   - 執行環境與檔案系統：`cwd`、`runAs`、`processType`、`type`、`terminalOption.pty`、`java.id`、`docker.*`（含 `env`、`extraVolumes`、`image`、`privileged`、`ports`）。
   - 遠端控制與對外連線：`enableRcon`、`rconIp`、`rconPort`、`rconPassword`、`extraServiceConfig`（OpenFrp 通道與 token，會把伺服器開到公開網路）。
-- 不包含，其他：實例的建立、刪除、重裝；名稱等其餘欄位見預設清單。
+- 不包含，其他：實例的建立、刪除、重裝；名稱、標籤、遊戲設定檔、`pingConfig`、編碼與換行、網頁終端機顯示（理由見風險欄）。
 
 **驗收條件**
 - [ ] 在 `mcserver_guilds` 的伺服器問「生存服會自動重啟嗎」：任何成員都得到自動啟動、自動重啟與次數上限的目前值；次數上限 -1 顯示「不限」，0 顯示「不自動重啟」。
@@ -908,6 +927,7 @@ graph LR
 - [ ] 要求改啟動指令、停止指令、工作目錄、環境變數或 RCON：bot 回覆這項不能用對話改，不貼提案。
 - [ ] 沒有 Manage Channels 也沒有 Level2：不貼提案、不查 MCSM，說明需要的權限；確認前失去權限標「權限不足」。
 - [ ] 確認前有人在 MCSManager 改了同一項：該項標「設定已被變更，目前：<值>」；實例被刪除：標「設定已被變更，目前：伺服器已不存在」。
+- [ ] 提案後 MCSM 連不上或節點離線，再按確認：該項標「目前連不到 MCSManager」或「MCSManager 節點目前離線」，不標「套用失敗」。
 - [ ] 面板網頁用同一個 MCSM 帳號剛改過設定，3 秒內 AI 也送出：AI 那項自動等一下再送一次，不標失敗。
 - [ ] 套用前後比對實例設定，除了提案列出的項目之外沒有任何欄位改變（在正式機的 MCSManager 版本上手動驗）。
 
@@ -918,9 +938,9 @@ graph LR
   - `starlib/mcserver.py`：
     - `type EventSetting = Literal["autoStart", "autoRestart", "autoRestartMaxTimes"]`，定義在這裡、由 `others.py` 引用，是唯一能寫入的欄位清單。
     - `ServerState` 加 `auto_start`、`auto_restart`、`auto_restart_max_times`，`query_mcserver_status` 一併回傳。
-    - `set_event_setting(server_id, setting, value)`：沿用 A-18 的路徑間隔與限流重送一次，錯誤分類相同；寫入後重讀確認值已生效。
+    - `set_event_setting(server_id, setting, value)`：單次寫入，沿用 A-18 的路徑間隔、限流重送一次與錯誤分類（含實例不存在丟 `McServerMissing`）。
   - `starDiscord/ai_chat/tools/mcserver.py`：`propose_mcserver_settings(server: str, auto_start: bool | None, auto_restart: bool | None, auto_restart_max_times: int | None)`，與 A-14 的 `propose_server_settings` 同形，同樣用 `prepare` 限 `mcserver_guilds`、先查權限再查 MCSM。每個非 None 且與目前值不同的欄位建立一個 `McSettingChange`（`key="mcserver:<server_id>:<setting>"`、`permission="mcserver_operator"`）；任一值超出範圍時整次不加入。改次數上限且（目前或同次提出的）自動重啟為關閉時，附 `notes`「自動重啟目前關閉，這個上限不會生效」。tool 說明寫明次數上限是「從上次手動啟動以來最多自動重啟幾次」，-1 為不限。
-    - `apply`：重讀；`get` 回 None 丟 `SettingConflict(None)`，值與提案時不同丟 `SettingConflict({setting: 目前值})`；寫入後值沒生效丟 `SettingError`（`code="invalid_request"`，原因「設定沒有生效」）；MCSM 例外照 A-18 轉換。
+    - `apply`，與 A-18 共用同一把伺服器級 lock，整段的 MCSM 例外照 A-18 轉換（`McServerMissing` 轉 `SettingConflict(None)`）：重讀；`get` 回 None 丟 `SettingConflict(None)`，值與提案時不同丟 `SettingConflict({setting: 目前值})`；寫入後重讀，值沒生效丟 `SettingError`（`code="invalid_request"`，原因「設定沒有生效」）。
     - `render_current(current)`：None 顯示「伺服器已不存在」，否則以中文顯示該項的值。
   - `MCSERVER_RULES` 補一句：自動啟動、自動重啟用 `propose_mcserver_settings`，其他實例設定不能用對話改。
 - 資料：不新增表。
@@ -929,6 +949,13 @@ graph LR
 **依賴**：A-18（`starlib/mcserver.py`、`mcserver_operator` 權限、查詢 tool、`MCSERVER_RULES`）
 
 **風險 / 實作注意**：
+- 以下是使用者的決定：
+  - 實例名稱（`nickname`）與標籤（`tag`）不開放。目前的端點改不了名稱、標籤只有管理員能改；要開放得給 bot MCSManager 管理員 key，那把 key 能改啟動指令。
+  - `server.properties` 等遊戲設定檔（難度、MOTD、人數上限、白名單）不開放。這是寫主機檔案、欄位多且各版本不同，要做另開一張卡。
+  - 狀態偵測用的 `pingConfig`（`ip`、`port`、`type`）不開放；改 `ip` 等於讓節點去連任意位址。
+  - 編碼與換行（`ie`、`oe`、`fileCode`、`crlf`）不開放；改錯會讓輸出亂碼或停止指令失效。
+  - 網頁終端機顯示（`terminalOption` 的 `haveColor`、`ptyWindowCol`、`ptyWindowRow`）不開放，聊天裡用不到。
+  - 自動重啟次數上限只接受 -1（不限）或 1～100；要關掉自動重啟用開關，不用 0。
 - 端點行為依 MCSManager v10.22.2 原始碼：沒帶的欄位保留原值。實作時先查正式機版本，舊版行為不同就會覆蓋其他欄位，所以保留上面的手動比對。
 - 次數上限只在自動重啟開啟時有作用；計數只在手動啟動時歸零。
 - 實例細節含 `rconPassword` 與各種指令，log 與給模型的文字只用 `ServerState`。
@@ -969,15 +996,3 @@ graph LR
 - A-15：`/memory` 子指令為 `view`、`delete`（自動完成選單選一條）、`clear`（確認後全刪）、`off`、`on`。
 - A-16：主動插話約延遲 1 分鐘加上模型回應時間；@bot 的訊息、被封鎖成員的訊息不算進插話視窗。
 - A-16：插話頻道之後被設成定時通知頻道時，不自動移除，但 bot 不會在那裡插話。
-- A-18：查詢與啟停的對象是 MCSM 登記的全部實例，與面板選單相同，不另外濾掉非 Minecraft 的實例。
-- A-18：查狀態不回連線 IP，要 IP 用面板的「取得IP位置」。
-- A-18：提案裡的 Minecraft 操作排在其他項目之後套用：其他項目先寫回結果，Minecraft 操作逐項完成後再更新訊息。另一個做法是全部依提案順序套用、整則等到最後才一起寫回，較單純但其他項目最久要等十幾分鐘。
-- A-18：bot 在等 Minecraft 操作完成時重啟，該則提案停在「套用中」且不再更新，`ai_proposal` 留在 `pending`；指令已送出、MCSM 照常執行，結果請成員再問一次 bot 或看面板。不做重啟後的接續或補標。
-- A-18：同一台伺服器在一則提案裡最多排三個不同動作（例如停止、更新、啟動），依成員說的順序套用；前一個沒完成，後面的不執行。
-- A-18：等待期限啟停 200 秒、更新 800 秒，從送出指令起算；查狀態整體 30 秒內沒回應就回「目前連不到 MCSManager」。
-- A-19：實例名稱（`nickname`）與標籤（`tag`）不開放。目前的端點改不了名稱、標籤只有管理員能改；要開放得給 bot MCSManager 管理員 key，那把 key 能改啟動指令。
-- A-19：`server.properties` 等遊戲設定檔（難度、MOTD、人數上限、白名單）不開放。這是寫主機檔案、欄位多且各版本不同，要做另開一張卡。
-- A-19：狀態偵測用的 `pingConfig`（`ip`、`port`、`type`）不開放；改 `ip` 等於讓節點去連任意位址。
-- A-19：編碼與換行（`ie`、`oe`、`fileCode`、`crlf`）不開放；改錯會讓輸出亂碼或停止指令失效。
-- A-19：網頁終端機顯示（`terminalOption` 的 `haveColor`、`ptyWindowCol`、`ptyWindowRow`）不開放，聊天裡用不到。
-- A-19：自動重啟次數上限只接受 -1（不限）或 1～100；要關掉自動重啟用開關，不用 0。
