@@ -631,6 +631,16 @@ class AIMessageLog(AIChatSchema, table=True):
     reply_deleted_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
 
 
+class AIMemberNotice(AIChatSchema, table=True):
+    """成員看過的 AI 告知；有列表示看過，不分伺服器。"""
+
+    __tablename__ = "ai_member_notice"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    kind: str = Field(sa_column=Column(String, primary_key=True))
+    shown_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 
