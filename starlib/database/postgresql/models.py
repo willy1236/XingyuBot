@@ -775,6 +775,16 @@ class AIMemory(AIChatSchema, table=True):
     created_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
 
 
+class AIMemoryPref(AIChatSchema, table=True):
+    """成員的記憶偏好；沒有列等同開啟記憶。"""
+
+    __tablename__ = "ai_memory_pref"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    disabled: bool = Field(sa_column=Column(Boolean, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 

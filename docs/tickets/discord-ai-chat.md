@@ -46,12 +46,12 @@
 | 9 | A-09 | 實作完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
 | 10 | A-10 | 實作完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
 | 11 | A-11 | 實作完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
-| 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
-| 13 | A-13 | 未完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
-| 14 | A-14 | 未完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
-| 15 | A-15 | 未完成 | 成員能用 `/memory` 查看、刪除、關閉自己的記憶 | A-08 | D | |
+| 12 | A-12 | 實作完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
+| 13 | A-13 | 實作完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
+| 14 | A-14 | 實作完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
+| 15 | A-15 | 實作完成 | 成員能用 `/memory` 查看、刪除、關閉自己的記憶 | A-08 | D | |
 | 16 | A-16 | 未完成 | 管理員能指定插話頻道，bot 在那裡有理由時主動插話 | A-06、A-07、A-08 | D | |
-| 17 | A-17 | 未完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
+| 17 | A-17 | 實作完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
 
 並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
 
@@ -594,26 +594,28 @@ graph LR
 - 不包含：後台的 resolve 端點與它的 600 秒快取（保留在後台）。
 
 **驗收條件**
-- [ ] 「把 Twitch 帳號 xxx 的開台通知發到 #公告並 tag @直播」：bot 貼出提案，帳號以「顯示名稱（帳號）」呈現；本人確認後設定生效，後台與 `/twitch` 指令看到相同結果。
-- [ ] 提到不存在的帳號：bot 回覆找不到該帳號、請發話者確認，不貼提案；平台暫時查不到時回覆稍後再試。
-- [ ] 新增時勾選的種類只要有一種已存在：整項不套用，標示哪些種類已存在。
-- [ ] 「把 Twitch 帳號 xxx 的推播刪掉」：提案標示 🗑 刪除，確認後該推播消失。
-- [ ] 確認前頻道被刪除或 bot 無法發言：該項標示原因，其他項照常套用。
-- [ ] 新增 YouTube 推播時即時推播訂閱失敗：設定照樣成功，結果附註「YouTube 即時推播訂閱失敗」。
-- [ ] 後台的社群推播行為不變（既有測試通過）。
+- [x] 「把 Twitch 帳號 xxx 的開台通知發到 #公告並 tag @直播」：bot 貼出提案，帳號以「顯示名稱（帳號）」呈現；本人確認後設定生效，後台與 `/twitch` 指令看到相同結果。
+- [x] 提到不存在的帳號：bot 回覆找不到該帳號、請發話者確認，不貼提案；平台暫時查不到時回覆稍後再試。
+- [x] 新增時勾選的種類只要有一種已存在：整項不套用，標示哪些種類已存在。
+- [x] 「把 Twitch 帳號 xxx 的推播刪掉」：提案標示 🗑 刪除，確認後該推播消失。
+- [x] 確認前頻道被刪除或 bot 無法發言：該項標示原因，其他項照常套用。
+- [x] 新增 YouTube 推播時即時推播訂閱失敗：設定照樣成功，結果附註「YouTube 即時推播訂閱失敗」。
+- [x] 後台的社群推播行為不變（既有測試通過）。
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/community.py`：`async create(guild, account: AccountInfo, specs, values) -> PushResult | None`、`async update(guild, spec, account_id, values, original)`、`async remove(guild, spec, account_id, original)`、`current(...)`。從 `community_notifies.py` 的 `create`、`put_community_notify`、`delete_community_notify` 搬出：訊息只在每個種類都有訊息欄位時寫入、`NotifyCommunityExistsError` 轉 `SettingExists(current={種類鍵: 目前值}, existing=[已存在的種類鍵])`（與後台 409 的內容相同）；`create` 與 `update` 在種類是 YouTube 時寫入成功後都跑 `ensure_youtube_push` 並回傳 `PushResult`（`update` 的簽名也回傳 `PushResult | None`），後台 PUT 的回應維持不變。
-  - `community_notifies.py`：handler 改呼叫上述服務並轉錯誤；`resolve` 端點與 `_resolved` 快取不動。
-  - `starDiscord/ai_chat/tools/community.py`：`propose_community_notify(platform, account: str, types: list[<種類鍵>], action: Literal["add", "update", "delete"], channel_id: str | None, role_id: str | None, message: str | None)`。tool 內 `await asyncio.to_thread(notify_settings.resolve_account, platform, account)`；`LookupFailure` 的 `not_found`／`unsupported_format` 回「找不到該帳號」，`platform_unavailable` 回「目前無法向平台查詢」，都不加入提案。新增是一個項目（含多個種類），提案當下先用 `get_notify_community_fresh` 查勾選的種類，有任何一種已存在就把已存在的種類回給模型、不加入提案；修改、刪除是每個（種類, 帳號）一個項目，提案當下讀目前值當 original，不存在就回給模型。
+  - `starDiscord/setting_changes/community.py`：`async create(guild, account, specs, values) -> PushResult | None`、`async update(guild, spec, account_id, values, original) -> PushResult | None`、`async remove(guild, spec, account_id, original)`、同步 `current(guild_id, spec, account_id) -> dict[str, str | None] | None`，另有平台名稱對照 `PLATFORMS`。`create`、`update` 先跑 `fields_problem`，失敗丟 `SettingError("invalid_field", field, reason)`；訊息只在每個種類都有訊息欄位時寫入；`NotifyCommunityExistsError` 轉 `SettingExists(current={種類鍵: 目前值}, existing=[已存在的種類鍵])`，rowcount 0 丟 `SettingConflict`。YouTube 寫入後跑 `ensure_youtube_push` 並回傳 `PushResult`。DB 與訂閱步驟放 thread，三個寫入函式必須在 bot loop 呼叫。
+  - `community_notifies.py`：handler 經 `access.on_guild_async` 呼叫上述服務並轉錯誤；寫入前仍先跑 `validate_fields`，訊息過長在 bot 未 ready 時照樣回 400，欄位錯誤也先於 `resolve_failed`。`resolve` 端點與 `_resolved` 快取不動。
+  - `starDiscord/ai_chat/tools/community.py`：`propose_community_notify(platform, account: str, types: list[<種類鍵>], action: Literal["add", "update", "delete"], channel_id: str | None, role_id: str | None, message: str | None)`。沒有 Manage Channels 時直接回權限不足、不查平台。`resolve_account` 放 thread；`not_found`／`unsupported_format` 回「找不到該帳號」，`platform_unavailable` 回「目前無法向平台查詢」。新增是一個項目 `community:add:<account_id>`，勾選的種類有任何一種已存在就回已存在的種類、不加入；修改、刪除是每個（種類, 帳號）一個項目 `<種類鍵>:<account_id>`，沒設定的種類回給模型、其餘照常加入。修改時 None 表示保留現值，空字串表示清除身分組或自訂文字。提案上的自訂文字超過 100 字截斷。
 
 **依賴**：A-07（提案框架）
 
 **風險 / 實作注意**：`resolve_account` 可能阻塞數十秒，只能在 thread 跑；這段期間 typing 指示會持續。
 - 頻道與身分組的 ID 只來自訊息裡的 mention；成員只打字沒用 mention 時 bot 反問（A-11、A-13 同）。
 
-**進度**：未完成
+**進度**：實作完成（2026-12-10）
+- commit：ai-chat-a12 分支上 def9fb2b 之後的 commit
+- 未驗：真 Discord、真 Gemini、真平台 API 與 YouTube hub 的手動驗證；`/twitch list` 看到對話設定的推播；獨立審查；完整 CI 待合併回 main 前
 
 ### A-13 有 Manage Channels 的成員能用對話設定、移除動態語音大廳
 
@@ -624,22 +626,30 @@ graph LR
 - 不包含：房間管理（`dynamic_voice_rooms.py`）。
 
 **驗收條件**
-- [ ] 設定或修改大廳頻道與房名樣板：提案列出舊值 → 新值；確認後生效，後台與 `/channel voice` 看到相同結果。
-- [ ] 移除大廳：提案標示 🗑，確認後移除。
-- [ ] 指定的不是語音頻道、是現有的動態房間，或樣板超過 100 字元：bot 說明原因，不加入提案；確認前才變成這樣的，該項標示原因。
-- [ ] bot 在該頻道缺少權限：提案在該項下附上缺權限的影響（例如「無法建立房間」），不擋套用。
-- [ ] 確認前有人從後台改過：標示「設定已被變更」並顯示目前的值。
-- [ ] 後台的動態語音行為不變（既有測試通過）。
+- [x] 設定或修改大廳頻道與房名樣板：提案列出舊值 → 新值；確認後生效，後台與 `/channel voice` 看到相同結果。
+- [x] 移除大廳：提案標示 🗑，確認後移除。
+- [x] 指定的不是語音頻道、是現有的動態房間，或樣板超過 100 字元：bot 說明原因，不加入提案；確認前才變成這樣的，該項標示原因。
+- [x] bot 在該頻道缺少權限：提案在該項下附上缺權限的影響（例如「無法建立房間」），不擋套用。
+- [x] 確認前有人從後台改過：標示「設定已被變更」並顯示目前的值。
+- [x] 後台的動態語音行為不變（既有測試通過）。
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/dynamic_voice.py`：`async save(guild, values, original | None)`、`async remove(guild, original)`、`current(guild_id)`；從 `dynamic_voice.py` 的 `put_dynamic_voice`、`delete_dynamic_voice`、`_check_lobby_choice`、`current_values` 搬出。錯誤一律 `code="invalid_request"`（後台現在的回應碼）：樣板過長 `("template", "超過 100 個字元的上限")`；頻道不存在 `("channel_id", "頻道不存在")`；不是語音頻道 `("channel_id", "不是語音頻道")`；是現有的動態房間 `("channel_id", "這是目前存在的動態語音房間，不能當大廳")`。
-  - `starServer/dashboard/dynamic_voice.py`：handler 改呼叫服務並轉錯誤。
-  - `starDiscord/ai_chat/tools/dynamic_voice.py`：`propose_dynamic_voice(channel_id: str | None, template: str | None, delete: bool)`；`notes` 由 `lobby_permission_issues` 的 `consequence` 組成。
+  - `starDiscord/setting_changes/dynamic_voice.py`：`async save(guild, values, original | None)`、`async remove(guild, original)`、同步 `current(guild_id)`；`values`、`original`、`current` 同形狀 `{"channel_id": str, "template": str | None}`。`save` 正規化 `values.template`，`original.template` 以原始值比對。新增遇到已存在丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。`save`、`remove` 在 bot loop 呼叫，DB 寫入走 `asyncio.to_thread`。
+  - 檢查函式 `check_template(template)`、`check_lobby(guild, channel_id)` 由 `save`、後台與 tool 共用，丟 `code="invalid_request"` 的 `SettingError`：樣板過長 `("template", "超過 100 個字元的上限")`；頻道不存在 `("channel_id", "頻道不存在")`；不是語音頻道 `("channel_id", "不是語音頻道")`；是現有的動態房間 `("channel_id", "這是目前存在的動態語音房間，不能當大廳")`。
+  - `starServer/dashboard/dynamic_voice.py`：handler 經 `access.on_guild_async` 呼叫服務並轉錯誤；樣板長度在取 guild 之前檢查。
+  - `starDiscord/ai_chat/tools/dynamic_voice.py`：`propose_dynamic_voice(channel_id: str | None, template: str | None, delete: bool)`，None 沿用目前值，`template=""` 清除樣板。一個提案項目 `DynamicVoiceChange`（`key="dynamic_voice"`、`permission="manage_channels"`）。沒有大廳卻要刪除、沒有大廳又沒給頻道、與目前相同、`channel_id` 不是數字時回說明文字、不加入。`notes` 由 `lobby_permission_issues` 組成「缺少 <權限>：<後果>」。
 
 **依賴**：A-07（提案框架）
 
-**進度**：未完成
+**風險 / 實作注意**：
+- 後台大廳的 PUT、DELETE 經 bot loop 寫入，bot 未 ready 或不在伺服器時回 503／404、不寫入。這是使用者的決定。
+- DB 寫入在 `asyncio.to_thread`，與後台的 `run_db` executor 共用同一個連線池。
+- 服務模組自己 `from starlib import sqldb`，測試要替換的是服務模組的 `sqldb`。
+
+**進度**：實作完成（2026-12-10）
+- commit：a9ede409、74e7f74e，加上這次的卡片回寫
+- 未驗：真 Discord 與真 Gemini 的手動驗證（資訊不足先反問、無權限時的說明、後台與 `/channel voice` 畫面一致）；pyright（環境沒有安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-14 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言
 
@@ -650,22 +660,29 @@ graph LR
 - 不包含：其他基本設定欄位。
 
 **驗收條件**
-- [ ] 修改語音時數統計開關、自動禁言開關、次數、秒數：每個欄位是提案的一項，列出舊值 → 新值；確認後生效，後台與 `/server setting` 看到相同結果。
-- [ ] 次數不在 1～20、秒數不是整分鐘或不在 1 分鐘～7 天：bot 說明範圍，不加入提案。
-- [ ] 沒有伺服器層級 Manage Server：bot 不貼提案並說明需要的權限。
-- [ ] 確認前有人從後台改了同一欄位：該項標示「設定已被變更」並顯示目前的值；其他欄位照常套用。
-- [ ] bot 沒有 Moderate Members 權限時，開啟自動禁言的項目附上提醒。
-- [ ] 後台的基本設定行為不變（既有測試通過）。
+- [x] 修改語音時數統計開關、自動禁言開關、次數、秒數：每個欄位是提案的一項，列出舊值 → 新值；確認後生效，後台與 `/server setting` 看到相同結果。
+- [x] 次數不在 1～20、秒數不是整分鐘或不在 1 分鐘～7 天：bot 說明範圍，不加入提案。
+- [x] 沒有伺服器層級 Manage Server：bot 不貼提案並說明需要的權限。
+- [x] 確認前有人從後台改了同一欄位：該項標示「設定已被變更」並顯示目前的值；其他欄位照常套用。
+- [x] bot 沒有 Moderate Members 權限時，開啟自動禁言的項目附上提醒。
+- [x] 後台的基本設定行為不變（既有測試通過）。
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/server_settings.py`：`async save(guild, values, original)`、`current(guild_id)`；從 `settings.py` 的 `put_settings`、`_current_values`、`_COLUMNS` 搬出，含「沒有設定列時 original 要等於預設值」與寫入後 `refresh_voice_time_counter_cache()`。驗證用 `starlib/auto_timeout.py` 的 `valid_times`、`valid_seconds`，錯誤一律 `code="invalid_request"`（後台現在的回應碼）：`("auto_timeout_times", "次數要在 1～20 之間")`、`("auto_timeout_seconds", "秒數要是整分鐘，介於 1 分鐘到 7 天")`；`values` 為空或欄位不在 `original` 裡為 `(None, "沒有要修改的欄位")`。
-  - `starServer/dashboard/settings.py`：handler 改呼叫服務並轉錯誤。
-  - `starDiscord/ai_chat/tools/server_settings.py`：`propose_server_settings(voice_time_counter: bool | None, auto_timeout_enabled: bool | None, auto_timeout_times: int | None, auto_timeout_seconds: int | None)`；每個非 None 的欄位建立一個 `ServerSettingChange`（`permission="manage_guild"`），各自以單一欄位的 original 條件式寫入；`notes` 用 `moderate_members_issue`。
+  - `starDiscord/setting_changes/server_settings.py`：`async save(guild, values, original)`、同步 `current(guild_id)`（四個欄位的有效值）；含「沒有設定列時 original 要等於預設值」與寫入後 `refresh_voice_time_counter_cache()`。衝突時 `SettingConflict.current` 只含 `original` 有的欄位。
+  - 檢查函式 `validate(values, original)` 由 `save`、後台與 tool 共用，丟 `code="invalid_request"` 的 `SettingError`：`("auto_timeout_times", "次數要在 1～20 之間")`、`("auto_timeout_seconds", "秒數要是整分鐘，介於 1 分鐘到 7 天")`；`values` 為空或欄位不在 `original` 裡為 `(None, "沒有要修改的欄位")`。
+  - `starServer/dashboard/settings.py`：handler 經 `access.on_guild_async` 呼叫服務並轉錯誤；數值檢查在取 guild 之前，`field` 為 None 時回應不帶 `field`。
+  - `starDiscord/ai_chat/tools/server_settings.py`：`propose_server_settings(voice_time_counter, auto_timeout_enabled, auto_timeout_times, auto_timeout_seconds)`；每個非 None 且與目前不同的欄位建立一個 `ServerSettingChange`（`key="server_setting:<欄位>"`、`permission="manage_guild"`），各自以單一欄位的 original 條件式寫入。任一值超出範圍時整次不加入。`notes` 只掛在開啟自動禁言的項目。
 
 **依賴**：A-07（提案框架）
 
-**進度**：未完成
+**風險 / 實作注意**：
+- 後台基本設定的 PUT 經 bot loop 寫入，bot 未 ready 或不在伺服器時回 503／404、不寫入。這是使用者的決定。
+- 對話路徑跟後台一樣只寫指定的欄位；啟用自動禁言時不補寫次數與時長的預設值（`/server setting` 會補寫），有效值相同。
+
+**進度**：實作完成（2026-12-10）
+- commit：23020f02、0e70f3cf，加上這次的卡片回寫
+- 未驗：真 Discord 與真 Gemini 的手動驗證（資訊不足先反問、無權限時的說明、後台與 `/server setting` 畫面一致）；pyright（環境沒有安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-15 成員能用 `/memory` 查看、刪除、關閉自己的記憶
 
@@ -676,22 +693,30 @@ graph LR
 - 不包含：ops console 的記憶頁（A-17）。
 
 **驗收條件**
-- [ ] `/memory view` 列出 bot 記得的所有內容與來源伺服器；說明文字寫明「對話紀錄保留 30 天，供管理用途」。
-- [ ] `/memory delete` 選一條刪除；`/memory clear` 確認後刪除全部。
-- [ ] `/memory off` 後 bot 不再記新內容、不再使用既有記憶（其他人問起也不回答），但仍可以聊天；既有記憶保留、可刪除；`/memory on` 恢復。
-- [ ] 在 DM、未開放 AI 的伺服器都能使用；被 bot 擁有者封鎖的成員也能使用。
-- [ ] 回應一律 ephemeral；指令名稱英文、中文用戶端顯示中文。
+- [x] `/memory view` 列出 bot 記得的所有內容與來源伺服器；說明文字寫明「對話紀錄保留 30 天，供管理用途」。
+- [x] `/memory delete` 選一條刪除；`/memory clear` 確認後刪除全部。
+- [x] `/memory off` 後 bot 不再記新內容、不再使用既有記憶（其他人問起也不回答），但仍可以聊天；既有記憶保留、可刪除；`/memory on` 恢復。
+- [x] 在 DM、未開放 AI 的伺服器都能使用；被 bot 擁有者封鎖的成員也能使用。
+- [x] 回應一律 ephemeral；指令名稱英文、中文用戶端顯示中文。
 
 **實作設計**
 - 資料：`ai_memory_pref`：`user_id` PK、`disabled` bool、`updated_at`。
 - 後端：
-  - `starlib/ai_chat/memory.py`：新增 `list_for(user_id)`、`delete(user_id, memory_id) -> bool`、`delete_all(user_id) -> int`、`set_disabled(user_id, disabled)`、`is_disabled(user_id)`；`extract`、`context_for`、`memories_in_guild` 在成員已關閉時分別不寫入、回 None、回空串列。
-  - `starDiscord/cmds/memory.py`：cog `Memory`，`SlashCommandGroup("memory", …, contexts={guild, bot_dm, private_channel})`，子指令 `view`、`delete`（`memory` 參數用 autocomplete 列出自己的記憶內容，值是 ID）、`clear`（`ConfirmView`）、`off`、`on`；不檢查 `access` 與封鎖。`view` 超過一則 embed 長度時分成多個 embed。
+  - `starlib/ai_chat/memory.py`：新增 `list_for(user_id)`、`delete(user_id, memory_id) -> bool`、`delete_all(user_id) -> int`、`set_disabled(user_id, disabled)`、`is_disabled(user_id)`；`extract`、`context_for`、`memories_in_guild` 在成員已關閉時分別不寫入（也不呼叫模型）、回 None、回空串列；抽取要跑數十秒，寫入前在同一個交易裡再查一次是否已關閉。`list_for` 回 `AIMemory` 列，新到舊。ID 超過 signed bigint 一律當作查無。
+  - `starDiscord/cmds/memory.py`：cog `Memory`，`SlashCommandGroup("memory", …, contexts={guild, bot_dm, private_channel})`，子指令 `view`、`delete`（`memory` 參數用 autocomplete 列出自己的記憶內容，值是 ID）、`clear`（`ConfirmView`）、`off`、`on`；不檢查 `access` 與封鎖。`view` 超過一則 embed 長度時分成多個 embed，每則訊息只放一個（Discord 單則訊息的 embed 合計上限 6000 字），第二則起用 ephemeral followup。來源伺服器查不到名稱時顯示 ID；30 天保留說明放在最後一個 embed 的 footer，沒有記憶時附在回覆裡。autocomplete 依輸入文字過濾、新到舊最多 25 筆、名稱截到 100 字、值是記憶 ID；手打的非 ID 與別人的 ID 一律回「找不到這條記憶」。
   - `database/command_name.json`：`memory` 與各子指令的中文名稱。
 
 **依賴**：A-08（記憶表與 `memory.py`）
 
-**進度**：未完成
+**風險 / 實作注意**：
+- `delete`、`clear` 當下仍在跑的抽取，完成後可能寫入清除前那則訊息的內容。
+- 測試 bot 設了 `debug_guilds`，指令註冊成 guild command、`contexts` 不送出，DM 裡的 `/memory` 只能用正式 bot 驗。
+- `private_channel` 只對 user install 的應用生效，本 bot 只有 guild install。
+- 部署：`ai_chat.ai_memory_pref` 由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
+
+**進度**：實作完成（2026-12-10）
+- commit：e7a39a0a
+- 未驗：真 Discord 的手動驗證（DM 裡指令是否出現、中文用戶端顯示）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-16 管理員能指定插話頻道，bot 在那裡有理由時主動插話
 
@@ -741,16 +766,23 @@ graph LR
 
 **驗收條件**
 - [ ] 「成員記憶」頁輸入使用者 ID：列出該成員的所有記憶、來源伺服器、建立時間，以及是否已關閉記憶。
-- [ ] 刪除單條或全部後，該成員用 `/memory view` 已查不到。
-- [ ] 非 bot owner 得到 403 `not_bot_owner`；ID 格式錯誤得到 400。
+- [x] 刪除單條或全部後，該成員用 `/memory view` 已查不到。
+- [x] 非 bot owner 得到 403 `not_bot_owner`；ID 格式錯誤得到 400。
 
 **實作設計**
 - 後端：`starServer/dashboard/ops_ai_memory.py`：`GET /memories?user_id=`、`DELETE /memories/{user_id}/{memory_id}`、`DELETE /memories/{user_id}`，呼叫 A-15 的 `list_for`、`delete`、`delete_all`、`is_disabled`；來源伺服器名稱經 `bot.submit` 讀快取。
+- 回應格式（ID 一律字串）：
+  - `GET /memories?user_id=` → 200 `{"disabled", "memories": [{"id", "content", "source_guild_id", "source_guild_name", "created_at"}]}`，新到舊，最多 100 筆不分頁；沒有記憶回空陣列；名稱查不到或 bot 未 ready 為 null，不回 503。
+  - `DELETE /memories/{user_id}/{memory_id}` → 204；不存在或不屬於該成員 404 `memory_not_found`。
+  - `DELETE /memories/{user_id}` → 204；本來就沒有也是 204。
+  - 錯誤：403 `not_bot_owner`；400 `invalid_id`；缺 `user_id` 400 `invalid_request`。超過 signed bigint 的 ID 視同查無。
 - 前端：`app/dashboard/ops/ai/memories/page.tsx`、`components/dashboard/ops/ops-ai-memories.tsx`、`lib/dashboard-ops-ai-memories.ts`＋`.test.ts`。
 
 **依賴**：A-03（AI 分頁）、A-15（刪除與查詢函式）
 
-**進度**：未完成
+**進度**：實作完成（2026-12-10）
+- commit：d6310448（後端）；domalyze_frontend 分支 ai-chat-frontend 58b665c、5d593fb（前端）
+- 未驗：前端只對 mock 後端驗過，與真後端（`ops_ai_memory.py`）串接未驗；獨立審查；完整 CI 待合併回 main 前
 
 ## 開工前待決
 
