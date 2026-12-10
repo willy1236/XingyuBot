@@ -1,15 +1,9 @@
 import os
-import re
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-# 身分組代號規則（與 auth server 一致）
-ROLE_CODE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-# 合法的權限等級數字，需與 PrivilegeLevel 一致；這裡不能 import enums（會經由 starlib.database 繞回 settings），由測試保證同步
-VALID_PRIVILEGE_VALUES = frozenset({0, 1, 2, 3})
 
 
 class AppSettings(BaseSettings):
@@ -50,8 +44,6 @@ class AppSettings(BaseSettings):
     # auth server 管理頁的 Twitch、Minecraft 登入方式代號（login_provider.slug）
     AUTH_TWITCH_PROVIDER: str = "twitch"
     AUTH_MINECRAFT_PROVIDER: str = "minecraft"
-    # 身分組代號 -> PrivilegeLevel 數字，例如 {"some-role": 2}；沒設定時所有人都是一般使用者
-    PRIVILEGE_ROLES: dict[str, int] = Field(default_factory=dict)
 
     # 跨 process 訊息（starlib.messaging）用的 Redis，含密碼的 URL；沒設定時視為連不上
     REDIS_URL: str | None = None
@@ -67,16 +59,6 @@ class AppSettings(BaseSettings):
     DASHBOARD_OIDC_ISSUER: str = "https://auth.domalyze.net"
 
     # SENTRY_* 由 sentry_bootstrap 在載入設定前直接讀環境變數，不放在這裡
-
-    @field_validator("PRIVILEGE_ROLES")
-    @classmethod
-    def _validate_privilege_roles(cls, value: dict[str, int]) -> dict[str, int]:
-        for role, level in value.items():
-            if not ROLE_CODE_PATTERN.fullmatch(role):
-                raise ValueError(f"PRIVILEGE_ROLES 的身分組代號不合法：{role!r}")
-            if level not in VALID_PRIVILEGE_VALUES:
-                raise ValueError(f"PRIVILEGE_ROLES 的等級不合法：{role!r} -> {level!r}")
-        return value
 
     @field_validator("DASHBOARD_FRONTEND_URL")
     @classmethod

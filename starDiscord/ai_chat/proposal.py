@@ -43,7 +43,7 @@ _EMBED_LIMIT = 4096
 PERMISSION_NAMES: dict[Permission, str] = {
     "manage_guild": "Manage Server",
     "manage_channels": "Manage Channels",
-    "mcserver_operator": "Manage Channels 或 Level2",
+    "mcserver_operator": "Manage Channels 或 bot 擁有者",
 }
 
 NONE_MARK = "（無）"
@@ -93,7 +93,7 @@ def permission_denied(permission: Permission) -> str:
     return f"發話者沒有 {PERMISSION_NAMES[permission]} 權限，不能提出這項變更"
 
 
-async def has_permission(member: discord.Member | None, permission: Permission) -> bool:
+async def has_permission(bot: discord.Bot, member: discord.Member | None, permission: Permission) -> bool:
     """提案、套用與 tool 的事前檢查都經這裡。"""
     if member is None:
         return False
@@ -104,7 +104,7 @@ async def has_permission(member: discord.Member | None, permission: Permission) 
         case "manage_guild":
             return member.guild_permissions.manage_guild
         case "mcserver_operator":
-            return await is_mcserver_operator(member)
+            return await is_mcserver_operator(bot, member)
         case _:
             assert_never(permission)
 
@@ -112,7 +112,7 @@ async def has_permission(member: discord.Member | None, permission: Permission) 
 async def propose(ctx: RunContext[ChatDeps], item: ChangeItem) -> str:
     """tool 一律經這裡加入提案；回傳給模型的文字。"""
     deps = ctx.deps
-    if not await has_permission(deps.speaker, item.permission):
+    if not await has_permission(deps.bot, deps.speaker, item.permission):
         return permission_denied(item.permission)
     for i, existing in enumerate(deps.proposal):
         if existing.key == item.key:
@@ -191,8 +191,9 @@ def item_record(item: ChangeItem, result: str | None = None) -> dict[str, Any]:
 class ProposalView(discord.ui.View):
     """提案的確認／取消按鈕；只有發話者能按，貼出 5 分鐘後失效。"""
 
-    def __init__(self, *, user_id: int, guild: discord.Guild, items: list[ChangeItem]):
+    def __init__(self, *, bot: discord.Bot, user_id: int, guild: discord.Guild, items: list[ChangeItem]):
         super().__init__(timeout=None)
+        self.bot = bot
         self.user_id = user_id
         self.guild = guild
         self.items = items
@@ -312,7 +313,7 @@ class ProposalView(discord.ui.View):
         if (blocked := self._unfinished_prerequisite(item, results)) is not None:
             return False, blocked
         # 確認時重新取成員：不在伺服器視為無權限
-        if not await has_permission(self.guild.get_member(self.user_id), item.permission):
+        if not await has_permission(self.bot, self.guild.get_member(self.user_id), item.permission):
             return False, PERMISSION_DENIED
         try:
             return True, await item.apply(self.guild)

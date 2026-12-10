@@ -114,7 +114,7 @@ def confirm(scene, ctx) -> str:
     message.edit = AsyncMock()
 
     async def run():
-        view = ProposalView(user_id=scene.speaker.id, guild=scene.guild, items=list(ctx.deps.proposal))
+        view = ProposalView(bot=scene.bot, user_id=scene.speaker.id, guild=scene.guild, items=list(ctx.deps.proposal))
         view.message = message
         [button] = [c for c in view.children if isinstance(c, discord.ui.Button) and c.label == "確認"]
         await button.callback(make_interaction(scene.speaker, message))

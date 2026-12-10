@@ -154,7 +154,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
     items = list(deps.proposal)
     try:
         if items:
-            view = ProposalView(user_id=author.id, guild=guild, items=items)
+            view = ProposalView(bot=bot, user_id=author.id, guild=guild, items=items)
             send = partial(send_reply, message, content, embed=proposal_embed(items), view=view)
             reply = await view.post(send, channel.id)
         else:
