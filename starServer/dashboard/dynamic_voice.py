@@ -16,15 +16,15 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from starDiscord.setting_changes import dynamic_voice as lobby_service
-from starDiscord.setting_changes.errors import SettingConflict, SettingError, SettingExists
+from starDiscord.setting_changes.errors import SettingError
 from starlib import sqldb
 from starlib.dynamic_voice import lobby_permission_issues, normalize_room_template, room_template_too_long
 
 from .access import on_guild, on_guild_async, require_guild_access
-from .conflict import Conflict
 from .db import run_db
 from .errors import DashboardError
 from .session import DiscordSessionInfo, require_session
+from .setting_errors import setting_error_to_http
 
 router = APIRouter(prefix="/dashboard")
 
@@ -126,14 +126,6 @@ async def get_dynamic_voice_options(
     return await on_guild(guild_id, lambda guild: _options(guild, int(info.discord_user_id)))
 
 
-def _to_dashboard_error(e: SettingError) -> DashboardError:
-    if isinstance(e, SettingConflict):
-        return Conflict(e.current).to_error()
-    if isinstance(e, SettingExists):
-        return DashboardError(409, "already_exists", current=e.current)
-    return DashboardError(400, e.code, field=e.field)
-
-
 @router.put("/guilds/{guild_id}/dynamic-voice")
 async def put_dynamic_voice(body: PutBody, guild_id: int = Depends(require_guild_access)):
     channel_id = _channel_id(body.values.channel_id)
@@ -145,7 +137,7 @@ async def put_dynamic_voice(body: PutBody, guild_id: int = Depends(require_guild
         lobby_service.check_template(template)
         await on_guild_async(guild_id, lambda guild: lobby_service.save(guild, values, original))
     except SettingError as e:
-        raise _to_dashboard_error(e) from None
+        raise setting_error_to_http(e) from None
     return await lobby_response(guild_id, values)
 
 
@@ -155,5 +147,5 @@ async def delete_dynamic_voice(body: DeleteBody, guild_id: int = Depends(require
     try:
         await on_guild_async(guild_id, lambda guild: lobby_service.remove(guild, original))
     except SettingError as e:
-        raise _to_dashboard_error(e) from None
+        raise setting_error_to_http(e) from None
     return {"ok": True}
