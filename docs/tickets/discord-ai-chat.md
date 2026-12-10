@@ -172,6 +172,32 @@ graph LR
 - `classify_failure` 依據**待確認**：Pydantic AI 2.59 的 Google model 被 safety 擋下時丟的例外型別與欄位（`UnexpectedModelBehavior`、`ModelHTTPError` 或 finish reason），要先用真 key 實測一次，再寫成單元測試固定下來。
 - 回覆鏈的 `fetch_message` 每層一次 API 呼叫，鏈很長時慢；50 層是上限。
 - `extract` 是 A-08 才有實作，A-02 時 `gather` 只多一個立即完成的 coroutine。
+- 模型用 `gemini-3.5-flash-lite`，名稱只寫在 `starlib/ai_chat/model.py` 的 `MODEL_NAME`。使用者是免費方案，每日額度 3.5 Flash Lite 500 次、其他 Flash 20 次；A-06 定上限時以此為準。
+- safety 實測（2026-12-10，gemini-3.5-flash-lite、`BLOCK_LOW_AND_ABOVE`）：回應被擋時 HTTP 200、parts 為空、`provider_details.finish_reason == "SAFETY"`，Pydantic AI 丟 `ContentFilterError`（`UnexpectedModelBehavior` 子類），訊息 `Content filter triggered. Finish reason: 'SAFETY'`。直接要求辱罵時模型多半自行拒答，不會觸發 safety。prompt 被擋（`block_reason`）的路徑沒有實測到，依原始碼判斷。
+- `classify_failure` 放在 `starlib/ai_chat/model.py`，讓之後的記憶抽取、主動插話共用。`ContentFilterError` 的 finish reason 屬於 SAFETY、BLOCKLIST、PROHIBITED_CONTENT、SPII、IMAGE_SAFETY、IMAGE_PROHIBITED_CONTENT、MODEL_ARMOR，或帶任何 `block_reason` 時判為 safety。RECITATION 與其他例外（含 `ModelAPIError` 家族）判為 error。
+- `reply_agent` 設 `retries={"output": 0}`、`capabilities=[RaiseContentFilterError()]`，`model_settings()` 設 `max_retries=0`。空回應時 Pydantic AI 預設會再打一次模型；safety 在已產出部分文字後才觸發時，預設會把半截文字當成輸出。
+- `reply_agent` 建立時不帶模型（`Agent(None)`），每次 run 傳 `chat_model()`；`agent.override(model=...)` 的優先權高於 run 傳入的模型。
+- 送給模型的對話文字以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後，內容用 `clean_content`。
+- `BlockedEvent.channel_id` 與 `Exchange.channel_id` 一樣記實際頻道 ID（thread 時是 thread ID）；`Exchange.reply_content` 記實際送出的內容（含告知小字）。
+- 觸發的頻道類型限文字頻道、語音與舞台頻道的文字聊天、討論串（`agent.ChatChannel`）。
+- 未開放的伺服器不為了判斷「是否回覆 bot」去 `fetch_message`；只有回覆鏈第一層不在快取時才 fetch。
+- `on_message` 呼叫 `handle_message` 丟例外時記 log、視為 AI 已處理（不出介紹 embed），貢丸防制照跑。
+- 會查 DB 的同步接縫經 `starDiscord/ai_chat/__init__.py` 的 `off_loop` 放 thread，結束時 `release_session()`。
+- 伺服器開關的記憶體集合在 worker thread 寫、bot loop 讀，寫入時整個集合換新，不原地修改。
+- 部署：`ai_chat` schema 與 `ai_guild` 表由 bot 啟動時的 `create_sqldb` 自動建立。正式 DB 要先插入 Gemini key，再開放伺服器（A-03 上線前用 SQL，執行後重啟 bot）：
+
+  ```sql
+  WITH c AS (
+    INSERT INTO credentials.credential (type, source, source_seq, client_name)
+    VALUES (2, 8, 6, 'discord_ai_chat')  -- CredentialType.Bearer_Token=2, APIType.Google=8
+    RETURNING id
+  )
+  INSERT INTO credentials.access_token (credential_id, access_token, expires_at)
+  SELECT id, '<正式用 Gemini API key>', NULL FROM c;
+
+  INSERT INTO ai_chat.ai_guild (guild_id, enabled, updated_at) VALUES (<guild_id>, true, now())
+  ON CONFLICT (guild_id) DO UPDATE SET enabled = true, updated_at = now();
+  ```
 
 **進度**：進行中（2026-12-10）
 - commit：資料表與 seed、`starlib/ai_chat/`、`starDiscord/ai_chat/` 管線與 cog、`on_message` 接線、刪舊 AI 死碼
