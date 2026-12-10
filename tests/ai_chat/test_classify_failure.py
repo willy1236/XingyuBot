@@ -16,6 +16,7 @@ from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
     ModelHTTPError,
+    ModelRateLimitError,
     UnexpectedModelBehavior,
 )
 from pydantic_ai.messages import ModelResponse, TextPart
@@ -72,7 +73,10 @@ def test_message_used_when_body_missing():
     ("exc", "expected"),
     [
         (ModelHTTPError(500, "gemini", {"error": {"message": "internal"}}), "api_error"),
-        (ModelHTTPError(429, "gemini", {"error": {"status": "RESOURCE_EXHAUSTED"}}), "api_error"),
+        (
+            ModelHTTPError.for_category(ModelRateLimitError, status_code=429, model_name="gemini"),
+            "rate_limited",
+        ),
         (ModelAPIError("gemini", "connection reset"), "api_error"),
         (UnexpectedModelBehavior("Exceeded maximum output retries"), "bad_response"),
         (RuntimeError("boom"), "internal"),

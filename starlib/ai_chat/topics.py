@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -139,17 +138,17 @@ async def run_once(names_of: NamesOf) -> None:
     if job is None:
         return
 
-    redact = _redactor(job, names_of)
-    transcript = _transcript(job, redact)
-    settings = GoogleModelSettings(**{**model_settings(), "timeout": TIMEOUT_SECONDS})  # type: ignore[typeddict-item]
+    # 哪一步失敗都要退避：話題留在原狀的話，每輪都先挑到它，後面的永遠輪不到
     try:
+        redact = _redactor(job, names_of)
+        transcript = _transcript(job, redact)
+        settings = GoogleModelSettings(**{**model_settings(), "timeout": TIMEOUT_SECONDS})  # type: ignore[typeddict-item]
         result = await asyncio.wait_for(
             analysis_agent.run(transcript, model=job.model, model_settings=settings), TIMEOUT_SECONDS
         )
+        await off_loop(_save, job, result.output, redact(result.output.summary))
     except Exception as exc:
         await off_loop(_record_failure, job.topic_id, exc)
-        return
-    await off_loop(_save, job, result.output, redact(result.output.summary))
 
 
 # ── 收攏 ──────────────────────────────────────────────────
@@ -286,19 +285,16 @@ def _redactor(job: _Job, names_of: NamesOf) -> Callable[[str], str]:
         for name in names_of(job.guild_id, user_id):
             # 少於 2 個字的名稱會把一般文字換掉
             if len(name) >= 2:
-                labels.setdefault(name.casefold(), _label(index))
+                # casefold 會改字形（ß → ss），IGNORECASE 認不得兩者相同，所以原名與 casefold 後的寫法都要比對
+                for spelling in (name, name.casefold()):
+                    labels.setdefault(spelling, _label(index))
     # 長的名稱先比對，短名稱是它的一部分時才不會只換掉一半
-    names = [re.escape(n) for n in sorted(labels, key=len, reverse=True)]
-    pattern = re.compile("|".join([*_MENTIONS, *names]), re.IGNORECASE)
-
-    def replace(match: re.Match[str]) -> str:
-        found = match[0]
-        for mention, text in _MENTIONS.items():
-            if re.fullmatch(mention, found):
-                return text
-        return labels.get(found.casefold(), "某成員")
-
-    return lambda text: pattern.sub(replace, text)
+    names = sorted(labels, key=len, reverse=True)
+    alternatives = [*_MENTIONS.items(), *((re.escape(n), labels[n]) for n in names)]
+    # 每個寫法一個群組，用命中的群組找代號，不必拿比對到的文字反查
+    pattern = re.compile("|".join(f"({regex})" for regex, _ in alternatives), re.IGNORECASE)
+    replacements = [text for _, text in alternatives]
+    return lambda text: pattern.sub(lambda m: replacements[m.lastindex - 1], text)  # type: ignore[operator]
 
 
 def _clip(text: str) -> str:
@@ -441,19 +437,35 @@ def stats(guild_id: int | None = None, version: str | None = None, *, compare: b
     filters = _filters(guild_id, version)
     if compare:
         filters.append(col(AITopic.mixed_version).is_(False))
-    stmt = select(AITopic).where(*filters).execution_options(populate_existing=True)
-    rows = sqldb.session.exec(stmt).all()
-    done = [r for r in rows if r.status == "done"]
-    categories = Counter(r.category for r in done)
+    status, category = col(AITopic.status), col(AITopic.category)
+    done = status == "done"
+    count = func.count()
+    row = sqldb.session.execute(
+        select(
+            count.filter(done),
+            count.filter(done, col(AITopic.resolved) == "no"),
+            count.filter(done, col(AITopic.corrected).is_(True)),
+            count.filter(done, col(AITopic.dissatisfied).is_(True)),
+            count.filter(status == "skipped"),
+            count.filter(status == "failed"),
+            *(count.filter(done, category == c) for c in CATEGORIES),
+        ).where(*filters)
+    ).one()
+    total, unresolved, corrected, dissatisfied, skipped, failed, *categories = row
+    versions = sqldb.session.execute(
+        select(col(AITopic.analyzer_version))
+        .where(*filters, done, col(AITopic.analyzer_version).is_not(None))
+        .distinct()
+    ).scalars()
     return Stats(
-        total=len(done),
-        categories={c: categories[c] for c in CATEGORIES},
-        unresolved=sum(r.resolved == "no" for r in done),
-        corrected=sum(bool(r.corrected) for r in done),
-        dissatisfied=sum(bool(r.dissatisfied) for r in done),
-        skipped=sum(r.status == "skipped" for r in rows),
-        failed=sum(r.status == "failed" for r in rows),
-        analyzer_versions=sorted({r.analyzer_version for r in done if r.analyzer_version is not None}),
+        total=total,
+        categories=dict(zip(CATEGORIES, categories, strict=True)),
+        unresolved=unresolved,
+        corrected=corrected,
+        dissatisfied=dissatisfied,
+        skipped=skipped,
+        failed=failed,
+        analyzer_versions=sorted(versions),
     )
 
 

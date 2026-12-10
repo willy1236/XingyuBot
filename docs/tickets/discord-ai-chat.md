@@ -1042,7 +1042,7 @@ graph LR
     | 其他 `UnexpectedModelBehavior`（含非 safety 的 `ContentFilterError`） | `bad_response` |
     | 其他例外 | `internal` |
 
-    `FailureKind` 另有 `send_failed`，由 pipeline 的 `discord.HTTPException` 分支直接指定。`rate_limited` 是 Google 的 429；bot 自己的 ⏳ 仍以 `outcome=limited` 表示。`tests/ai_chat/test_classify_failure.py` 改成逐列驗這張表，並驗 `send_failed` 以外的每個 `FailureKind` 都至少有一列會產生。
+    `FailureKind` 另有 `send_failed`，由 pipeline 的 `discord.HTTPException` 分支直接指定。`rate_limited` 是 Google 的 429；bot 自己的 ⏳ 仍以 `outcome=limited` 表示。`tests/ai_chat/test_failure_kind.py` 逐列驗這張表，並驗 `send_failed` 以外的每個 `FailureKind` 都至少有一列會產生。
   - `starDiscord/ai_chat/deps.py`：加 `sent_requests`，含 503。要在兩處加一：`before_model_request`，以及 `on_model_request_error` 裡重送之前（重送直接呼叫模型，不經 `before_model_request`）。`model_requests` 是配額用的計數，語意不變。
   - `starDiscord/ai_chat/pipeline.py`：耗時以 `time.monotonic()` 從 `handle_message` 開頭量到回覆送出或加上 ❌。⏳ 紀錄的 `sent_requests` 寫 0。`except UsageLimitExceeded` 分支先記下 `failure_kind = "request_limit"`，有部分提案而走成功分支時，`exchange()` 收這個 `failure_kind` 一起寫入。
   - A-16 已完成時，插話路徑一併填失敗原因、請求次數、token 與耗時，`config_version` 留空。
@@ -1167,11 +1167,11 @@ graph LR
     - 模型用 `memory_model()`、`model_settings()`、逾時 120 秒、`retries={"output": 0}`，輸出用 Pydantic model（Gemma 只支援預設的 tool output），欄位的問題類別是 `none`、`persona`、`knowledge`、`other`。instructions 要求摘要不含成員名稱、ID 與個資，並把對話當資料看。
     - `category` 存檔值：送進分析的紀錄裡有 `ok=false` 的 tool 呼叫，或有 tool 呼叫且 `resolved=no`，存 `tool`；否則存模型的判斷。tool 紀錄不送進模型。
     - `analyzer_version = config_version.digest(...)`，內容是分析 instructions、輸出 schema、`MEMORY_MODEL_NAME`、safety 設定與字數上限。
-    - 失敗處理依 `classify_failure`：`rate_limited` 不加 `attempts`、不改 `next_attempt_at`，例外帶 `retry_after` 時在記憶體記下暫停到期時間，到期前 `run_once` 只收攏不分析；`safety`、`context_too_long` 標 `failed`；其他一律記 log、`attempts` 加一、依 5 分、30 分、2 小時設 `next_attempt_at`，第 4 次標 `failed`。
+    - 失敗處理涵蓋組送出內容、模型呼叫與寫結果，依 `classify_failure`：`rate_limited` 不加 `attempts`、不改 `next_attempt_at`，例外帶 `retry_after` 時在記憶體記下暫停到期時間，到期前 `run_once` 只收攏不分析；`safety`、`context_too_long` 標 `failed`；其他一律記 log、`attempts` 加一、依 5 分、30 分、2 小時設 `next_attempt_at`，第 4 次標 `failed`。
     - 不呼叫 `quota.record`。
     - `RETENTION_DAYS = 180`，以 `ended_at` 計。
   - `starlib/ai_chat/log.py`：`record_exchange` 寫入時依當下的 `memory.is_disabled` 填 `analysis_excluded`。
-  - `starDiscord/cmds/task.py`：`analyze_ai_topics` 每 3 分鐘、`max_instances=1`、`coalesce=True`、`misfire_grace_time=90`；`purge_ai_topic` 每天 04:30。兩個都是 `task.py` 的模組層級函式，bot 取 `sclient.bot`。
+  - `starDiscord/cmds/task.py`：`analyze_ai_topics` 每 3 分鐘、`max_instances=1`、`coalesce=True`、`misfire_grace_time=90`；`purge_ai_topic` 每天 04:30。兩個都是 `task.py` 的模組層級函式，bot 取 `sclient.bot`。bot 未就緒時 `analyze_ai_topics` 跳過這一輪，成員快取沒好會讓名稱整批遮不到。
   - `starlib/ai_chat/notices.py`：新增 `NoticeKind` `analysis_retention`，文字「對話內容會整理成分析摘要，保留 180 天」；`pipeline.py` 取告知時兩種一起取。
   - `starDiscord/cmds/memory.py`：`view` 的保留期說明兩則告知都顯示；`off` 的指令說明與回覆加上「對話也不納入分析」。
   - `starServer/dashboard/ops_ai_topics.py`（prefix `/dashboard/ops/ai`，`require_bot_owner`）：`GET /topics?offset=` → `{"entries", "has_next"}`，名稱與 ID 的慣例同 `ops_ai_events.py`。
