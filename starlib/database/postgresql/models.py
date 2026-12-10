@@ -710,6 +710,29 @@ class AIKeyUsageDaily(AIChatSchema, table=True):
     calls: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
 
 
+class AIProposal(AIChatSchema, table=True):
+    """AI 對話提出的設定變更提案；View 以 `message_id` 找到該列更新狀態。"""
+
+    __tablename__ = "ai_proposal"
+    __table_args__ = (
+        Index("ix_ai_proposal_message_id", "message_id"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    created_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    user_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: 貼出提案的 bot 訊息
+    message_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    #: `[{key, label, before, after, result}]`；result 在確認前為 null，確認後成功為 "ok"，失敗為顯示的原因
+    items: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
+    #: pending、applied、cancelled、expired
+    status: str = Field(nullable=False)
+    decided_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 
