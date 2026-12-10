@@ -139,7 +139,7 @@ graph LR
   - `ai_guild`：`guild_id` bigint PK、`enabled` bool、`updated_at` timestamptz。
   - 正式與本機 DB 各插入一組 `Credential(type=Bearer_Token, source=APIType.Google, source_seq=6, client_name="discord_ai_chat")` 與 `AccessToken`；`tests/helpers/seed.py` 的 `_CREDENTIALS` 加同一列。部署說明寫在卡上（INSERT SQL）。
 - 後端：
-  - `starlib/ai_chat/model.py`：`chat_model() -> GoogleModel`，第一次呼叫才讀 key 建立並快取（不在 import 時查 DB）；`GoogleModelSettings` 的 safety 一律 `BLOCK_MEDIUM_AND_ABOVE`，`model_settings()` 回傳它。所有 agent 都經 `model.py` 取得模型（`chat_model()`；記憶抽取用 `memory_model()`），不在別處建 `GoogleModel`。
+  - `starlib/ai_chat/model.py`：`chat_model() -> GoogleModel`，第一次呼叫才讀 key 建立並快取（不在 import 時查 DB）；`GoogleModelSettings` 的 safety 一律 `BLOCK_ONLY_HIGH`（使用者決定），`model_settings()` 回傳它。所有 agent 都經 `model.py` 取得模型（`chat_model()`；記憶抽取用 `memory_model()`），不在別處建 `GoogleModel`。
   - `starlib/ai_chat/persona.md`：星羽的共用角色設定，bot 擁有者撰寫，不進 repo，部署時手動放到正式機；repo 附範本 `persona.example.md`。
   - 接縫（各卡填實作，A-02 先寫 no-op 預設與型別）。全部是同步函式，標「讀記憶體」的可直接在 bot loop 呼叫，其餘放 `asyncio.to_thread` 並在 `finally` 呼叫 `sqldb.release_session()`：
     - `starlib/ai_chat/access.py`：`load()`（bot ready 時從 DB 載入）、`guild_enabled(guild_id) -> bool`（讀記憶體，A-02 實作）、`set_guild_enabled(guild_id, enabled)`（寫 DB 再更新記憶體，A-02 實作，A-03 使用）、`channel_enabled(channel_id) -> bool`（讀記憶體，預設 True，A-03 實作）、`user_blocked(user_id) -> bool`（讀記憶體，預設 False，A-03 實作）。
@@ -989,7 +989,7 @@ graph LR
 
 - A-02：模型用 `gemini-3.6-flash`，與 LINE 防詐同一款。
 - A-02：Discord AI 用新的一組 key（`APIType.Google` seq 6），與 LINE 的 seq 5 分開，用量與額度互不影響。
-- A-02：Gemini safety 門檻用 `BLOCK_MEDIUM_AND_ABOVE`（比 LINE 的 `BLOCK_ONLY_HIGH` 嚴格），❌ 會比較常出現，但公開場合失言的機會較低。
+- A-02：Gemini safety 門檻全部類別用 `BLOCK_ONLY_HIGH`，與 LINE 防詐相同（使用者決定）。
 - A-02：星羽的共用角色設定寫在 `starlib/ai_chat/persona.md`，不進 repo，修改要手動更新正式機上的檔案並重啟 bot，ops console 不提供編輯。
 - A-02：bot 的 AI 回覆不會 ping 任何人或身分組（含 @everyone），即使模型輸出了 mention。
 - A-02：回覆超過 2000 字時截斷並以「…」結尾，不分成多則。
