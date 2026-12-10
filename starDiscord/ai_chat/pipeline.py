@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Coroutine
+from typing import Any
 
 import discord
 
@@ -18,6 +21,12 @@ _log = logging.getLogger(__name__)
 
 MESSAGE_LIMIT = 2000
 ELLIPSIS = "…"
+#: 記憶抽取的逾時秒數；抽取模型（Gemma 4）實測要 18～55 秒以上。執行時讀取，測試會 monkeypatch
+EXTRACT_TIMEOUT_SECONDS = 120.0
+
+_MENTION = re.compile(r"<(@[!&]?|#)\d+>")
+#: 管線開出的背景 task；持有參考避免被 GC，結束時自己移除
+_background: set[asyncio.Task] = set()
 
 
 async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
@@ -70,23 +79,28 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         await off_loop(log.record_exchange, exchange("limited"))
         return True
 
+    # 抽取比主回覆慢得多，回覆不等它；第一次記下時才在抽取完成後編輯回覆補上提示
+    # 只有 mention 沒有文字時不可能抽到東西，省一次呼叫
+    extraction = (
+        _spawn(
+            _extract(
+                author.id, guild.id, message.clean_content, parent.clean_content if replied_bot and parent else None
+            )
+        )
+        if _MENTION.sub("", message.content).strip()
+        else None
+    )
+
     async with channel.typing():
         prompt = await context.build(message)
         model = await off_loop(chat_model)
         deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
-        run_result, extracted = await asyncio.gather(
-            reply_agent.run(prompt, deps=deps, model=model, model_settings=model_settings()),
-            memory.extract(author.id, guild.id, message.content, parent.content if replied_bot and parent else None),
-            return_exceptions=True,
-        )
-
-    if isinstance(extracted, BaseException):
-        _log.warning("memory extract failed", exc_info=extracted)
-        extracted = False
+        try:
+            run_result = await reply_agent.run(prompt, deps=deps, model=model, model_settings=model_settings())
+        except Exception as exc:
+            run_result = exc
 
     if isinstance(run_result, BaseException):
-        if isinstance(run_result, asyncio.CancelledError):
-            raise run_result
         kind = classify_failure(run_result)
         _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=run_result)
         await message.add_reaction("❌")
@@ -104,14 +118,60 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         await off_loop(log.record_exchange, exchange("safety_blocked" if kind == "safety" else "error"))
         return True
 
-    wanted: set[notices.NoticeKind] = {"log_retention", *(("memory_hint",) if extracted else ())}
-    notice_texts = await off_loop(notices.take_notices, author.id, wanted)
+    notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention"})
     content = compose(run_result.output, notice_texts)
     reply = await send_reply(message, content)
+    if extraction is not None:
+        _spawn(_add_memory_hint(extraction, author.id, reply, content))
 
     await off_loop(quota.record, guild.id, author.id, run_result.usage.total_tokens, count_call=True)
     await off_loop(log.record_exchange, exchange("replied", reply, content))
     return True
+
+
+def _spawn[R](coro: Coroutine[Any, Any, R]) -> asyncio.Task[R]:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
+
+
+async def drain_background() -> None:
+    """等管線開出的背景 task（記憶抽取、補提示）全部結束；測試與關機前用。"""
+    while _background:
+        await asyncio.gather(*_background, return_exceptions=True)
+
+
+async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: str | None) -> bool:
+    """失敗或逾時只記 log、當作沒有新記憶：抽取是附帶功能，不影響回覆。"""
+    try:
+        return await asyncio.wait_for(
+            memory.extract(speaker_id, guild_id, text, replied_bot_text), EXTRACT_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        _log.warning("memory extract timed out", extra={"user_id": speaker_id, "guild_id": guild_id})
+    except Exception:
+        _log.warning("memory extract failed", extra={"user_id": speaker_id, "guild_id": guild_id}, exc_info=True)
+    return False
+
+
+async def _add_memory_hint(extraction: asyncio.Task[bool], user_id: int, reply: discord.Message, content: str) -> None:
+    """第一次記下記憶時，把提示補在已送出的回覆後面。
+
+    加上提示超過 2000 字時不編輯，也不標記提示已看過，留到下次再附。
+    對話紀錄的 `reply_content` 記送出當下的內容，不回寫這裡補上的提示。
+    """
+    if not await extraction:
+        return
+    edited = f"{content}\n-# {notices.TEXTS['memory_hint']}"
+    if len(edited) > MESSAGE_LIMIT:
+        return
+    if not await off_loop(notices.take_notices, user_id, {"memory_hint"}):
+        return
+    try:
+        await reply.edit(content=edited)
+    except discord.HTTPException:
+        _log.warning("memory hint edit failed", extra={"message_id": reply.id}, exc_info=True)
 
 
 def compose(text: str, notice_texts: list[str]) -> str:
