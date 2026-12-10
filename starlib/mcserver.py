@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from time import monotonic, sleep
 from typing import Literal
 
 from starlib.database import McsmInstanceStatus, McsmServerAction
@@ -174,17 +174,17 @@ def _write[R](path: str, server_id: str, fn: Callable[[], R]) -> R:
             raise _RetryOnce from None
 
     with _write_lock:
-        wait = _last_write.get(path, float("-inf")) + WRITE_INTERVAL_SECONDS - time.monotonic()
+        wait = _last_write.get(path, float("-inf")) + WRITE_INTERVAL_SECONDS - monotonic()
         if wait > 0:
-            time.sleep(wait)
+            sleep(wait)
         try:
             try:
                 return _call(path, server_id, first)
             except _RetryOnce:
-                time.sleep(RATE_LIMIT_RETRY_SECONDS)
+                sleep(RATE_LIMIT_RETRY_SECONDS)
                 return _call(path, server_id, fn)
         finally:
-            _last_write[path] = time.monotonic()
+            _last_write[path] = monotonic()
 
 
 def names() -> list[str]:
@@ -210,7 +210,7 @@ def find(name: str | None) -> list[ServerState]:
     states = []
     for i, summary in enumerate(servers):
         if i:
-            time.sleep(DETAIL_INTERVAL_SECONDS)
+            sleep(DETAIL_INTERVAL_SECONDS)
         state = get(summary.server_id)
         if state is not None:
             states.append(state)

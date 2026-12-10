@@ -157,7 +157,7 @@ type Result = tuple[bool, str | None]
 
 def _result_row(item: ChangeItem, result: Result | None) -> tuple[ChangeItem, str, tuple[str, ...]]:
     if result is None:
-        return item, "⏳ ", ("套用中",)
+        return item, "⏳ 套用中 ", ()
     ok, text = result
     return item, "✅ " if ok else "❌ ", (text,) if text else ()
 
