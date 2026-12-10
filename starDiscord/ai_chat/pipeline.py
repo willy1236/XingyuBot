@@ -11,11 +11,12 @@ from typing import Any
 import discord
 
 from starDiscord.bot import DiscordBot
-from starlib.ai_chat import access, log, memory, notices, quota, scheduled
+from starlib.ai_chat import access, log, memory, notices, proposals, quota, scheduled
 from starlib.ai_chat.model import chat_model, classify_failure, model_settings
 
 from . import context, off_loop, safety
 from .agent import ChatChannel, ChatDeps, reply_agent
+from .proposal import ProposalView, item_record, proposal_embed
 
 _log = logging.getLogger(__name__)
 
@@ -120,7 +121,18 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
 
     notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention"})
     content = compose(run_result.output, notice_texts)
-    reply = await send_reply(message, content)
+    if deps.proposal:
+        items = list(deps.proposal)
+        view = ProposalView(user_id=author.id, guild=guild, items=items)
+        reply = await send_reply(message, content, embed=proposal_embed(items), view=view)
+        try:
+            records = [item_record(item) for item in items]
+            await off_loop(proposals.record_pending, guild.id, channel.id, author.id, reply.id, records)
+        except Exception:
+            # 紀錄失敗不影響提案本身；View 更新時找不到列只是沒有寫入
+            _log.exception("ai_proposal insert failed")
+    else:
+        reply = await send_reply(message, content)
     if extraction is not None:
         _spawn(_add_memory_hint(extraction, author.id, reply, content))
 
@@ -183,6 +195,17 @@ def compose(text: str, notice_texts: list[str]) -> str:
     return text + suffix
 
 
-async def send_reply(message: discord.Message, content: str) -> discord.Message:
-    """AI 送出的訊息一律經這裡：回在觸發訊息上、不 ping 任何人。"""
-    return await message.reply(content, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+async def send_reply(
+    message: discord.Message,
+    content: str,
+    *,
+    embed: discord.Embed | None = None,
+    view: discord.ui.View | None = None,
+) -> discord.Message:
+    """AI 送出的訊息一律經這裡：回在觸發訊息上、不 ping 任何人。提案的 embed 與按鈕跟回覆放在同一則訊息。"""
+    extra: dict[str, Any] = {}
+    if embed is not None:
+        extra["embed"] = embed
+    if view is not None:
+        extra["view"] = view
+    return await message.reply(content, mention_author=False, allowed_mentions=discord.AllowedMentions.none(), **extra)

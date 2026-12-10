@@ -4,28 +4,30 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
-from dataclasses import dataclass
 
 import discord
 from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.capabilities import RaiseContentFilterError
 
-from starDiscord.bot import DiscordBot
 from starlib.ai_chat import memory, persona
 
 from . import off_loop, tools
+from .deps import ChatChannel, ChatDeps
 
-#: 會收到成員訊息的頻道：文字頻道、語音與舞台頻道的文字聊天、討論串（含論壇貼文）
-ChatChannel = discord.TextChannel | discord.VoiceChannel | discord.StageChannel | discord.Thread
+__all__ = ["SETTING_RULES", "ChatChannel", "ChatDeps", "reply_agent", "situation"]
 
-
-@dataclass
-class ChatDeps:
-    bot: DiscordBot
-    guild: discord.Guild
-    channel: ChatChannel
-    speaker: discord.Member
-    trigger: discord.Message
+#: 用對話改設定時給模型的規則。跟 propose 系列 tool 同版本，不放在不進 repo 的 persona.md
+SETTING_RULES = "\n".join(
+    [
+        "# 修改伺服器設定",
+        "",
+        "- 成員要你修改這個伺服器的設定時，一律用名稱以 propose 開頭的工具提出變更；"
+        "變更要等提出的人按下提案上的「確認」才會生效，不要說已經改好了。",
+        "- 不確定要改成什麼時，先問清楚，不要猜著提出。",
+        "- 工具回覆發話者沒有某項權限時，告訴對方這項變更需要那個權限（例如 Manage Server），不要換個方式再提一次。",
+        "- 工具因為其他原因沒有加入提案時，照工具給的原因向對方說明。",
+    ]
+)
 
 
 def _collect_tools() -> list[Tool[ChatDeps]]:
@@ -53,7 +55,7 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     deps = ctx.deps
     # 情境說明放在記憶之前：記憶講的是「這位成員」，要先說清楚成員是誰
     # system_prompt 會查伺服器的補充說明（DB），放 thread
-    parts = [await off_loop(persona.system_prompt, deps.guild.id), situation(deps)]
+    parts = [await off_loop(persona.system_prompt, deps.guild.id), situation(deps), SETTING_RULES]
     remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id, proactive=False)
     if remembered:
         parts.append(remembered)

@@ -41,7 +41,7 @@
 | 4 | A-04 | 實作完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
 | 5 | A-05 | 實作完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
 | 6 | A-06 | 實作完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
-| 7 | A-07 | 未完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
+| 7 | A-07 | 實作完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
 | 8 | A-08 | 實作完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
 | 9 | A-09 | 後端完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
 | 10 | A-10 | 未完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
@@ -392,33 +392,39 @@ graph LR
 - 不包含：其他設定（A-11～A-14、A-16 的插話頻道）。
 
 **驗收條件**
-- [ ] 有 Manage Server 的成員說「把人格補充改成 …」：bot 回覆附提案，列出「AI 人格微調：舊值 → 新值」與「確認」「取消」按鈕；按確認後生效，bot 之後在該伺服器的回覆反映新內容。
+- [x] 有 Manage Server 的成員說「把人格補充改成 …」：bot 回覆附提案，列出「AI 人格微調：舊值 → 新值」與「確認」「取消」按鈕；按確認後生效，bot 之後在該伺服器的回覆反映新內容。
 - [ ] 資訊不足時 bot 先反問，不貼提案。
-- [ ] 沒有伺服器層級 Manage Server 的成員提出同樣要求：bot 不貼提案，說明需要 Manage Server 權限；在某頻道有權限、伺服器層級沒有時也一樣。
-- [ ] 其他成員按確認或取消：收到 ephemeral「只有提出的人能確認」，提案不變。
-- [ ] 提案貼出 5 分鐘後：按鈕停用，訊息標示已失效。
-- [ ] 發話者按取消：設定不變，訊息標示已取消。
-- [ ] 確認前發話者失去權限：該項標示「權限不足」，設定不變。
-- [ ] 確認前有人用 `/ai persona` 改了補充說明：該項標示「設定已被變更」並顯示目前的值，設定維持另一人改的結果。
-- [ ] 一個提案含多項時，各項獨立套用，結果逐項標示成功或失敗原因；刪除的項目在提案上特別標示。
+- [x] 沒有伺服器層級 Manage Server 的成員提出同樣要求：bot 不貼提案，說明需要 Manage Server 權限；在某頻道有權限、伺服器層級沒有時也一樣。
+- [x] 其他成員按確認或取消：收到 ephemeral「只有提出的人能確認」，提案不變。
+- [x] 提案貼出 5 分鐘後：按鈕停用，訊息標示已失效。
+- [x] 發話者按取消：設定不變，訊息標示已取消。
+- [x] 確認前發話者失去權限：該項標示「權限不足」，設定不變。
+- [x] 確認前有人用 `/ai persona` 改了補充說明：該項標示「設定已被變更」並顯示目前的值，設定維持另一人改的結果。
+- [x] 一個提案含多項時，各項獨立套用，結果逐項標示成功或失敗原因；刪除的項目在提案上特別標示。
 
 **實作設計**
-- 資料：`ai_proposal`：`id` PK、`created_at`、`guild_id`、`channel_id`、`user_id`、`message_id`、`items` jsonb（每項的標籤、舊值、新值、結果）、`status`（`pending`、`applied`、`cancelled`、`expired`）、`decided_at`。
+- 資料：`ai_proposal`：`id` PK、`created_at`、`guild_id`、`channel_id`、`user_id`、`message_id`、`items` jsonb（`[{key, label, before, after, result}]`；`result` 在確認前為 null，確認後成功為 `"ok"`，失敗為顯示的原因文字）、`status`（`pending`、`applied`、`cancelled`、`expired`）、`decided_at`。確認後一律是 `applied`，即使有項目失敗。
 - 後端：
+  - `starlib/ai_chat/proposals.py`：`record_pending(...)` 寫入 `pending`；`finish(message_id, status, items=None)` 以 `message_id` 找到該訊息的 `pending` 列改成最終狀態。同步函式，經 `off_loop` 呼叫；寫入失敗只記 log，不影響提案與套用。
+  - `starDiscord/ai_chat/deps.py`：`ChatDeps` 與 `ChatChannel`。獨立成模組讓 tools 不必 import `agent.py`（`agent.py` import 時就收集 tools，反向 import 會收到半成品模組）。
   - `starDiscord/ai_chat/proposal.py`：
-    - 變更項目介面 `ChangeItem`（ABC，子類別是 frozen dataclass）：`label: str`、`before: str | None`（None 表示新增）、`after: str | None`（None 表示刪除）、`notes: tuple[str, ...]`（不擋套用的提醒，例如 bot 缺權限的影響）、`permission: Literal["manage_channels", "manage_guild"]`；`async apply(guild) -> str | None`（成功；回傳附註文字或 None）；失敗一律丟 A-01 的 `SettingError` 系列；`render_current(current: dict | None) -> str`（衝突時顯示目前的值）。項目建立時就帶著提案當下讀到的 original，`apply` 用它做條件式寫入。
-    - `propose(ctx: RunContext[ChatDeps], item: ChangeItem) -> str`：tool 一律經這個函式加入提案。先查 `ctx.deps.speaker.guild_permissions` 的對應權限，沒有就回「發話者沒有 <權限名稱> 權限，不能提出這項變更」給模型，不加入；有就加入 `ctx.deps.proposal` 並回「已加入提案，等待發話者確認」。
-    - `ProposalView(discord.ui.View)`：`timeout=300`；`interaction_check` 只放行發話者，其他人回 ephemeral「只有提出的人能確認」；按下確認或取消先停用按鈕並把訊息改成「套用中…」作為這次 interaction 的回應（`interaction.response.edit_message`），套用可能超過 Discord 的 3 秒期限（YouTube push 訂閱最長約 70 秒），結果之後用 `message.edit` 寫回；確認時重新取 `guild.get_member(user_id)`（不在伺服器視為無權限），每項先查權限（「權限不足」），再 `apply`：`SettingConflict` 與 `SettingExists` 一律 → 「設定已被變更，目前：{render_current(current)}」，`SettingExists` 的 `existing` 非空時再附「已存在：{各種類中文名稱}」（提案當下就已存在的情況由各 tool 在提案時擋下，所以確認時遇到的都是提案後才被改的）；其他 `SettingError` → `reason`；未預期例外 → 「套用失敗」並送 Sentry；全部完成後編輯 embed 逐項標 ✅／❌、停用按鈕、寫 `ai_proposal`。`on_timeout` 標「已失效」。
+    - 變更項目介面 `ChangeItem`（ABC，子類別是 frozen dataclass）：`key: str`（識別同一個設定）、`label: str`、`before: str | None`（None 表示新增）、`after: str | None`（None 表示刪除）、`notes: tuple[str, ...]`（不擋套用的提醒，例如 bot 缺權限的影響）、`permission: Literal["manage_channels", "manage_guild"]`；`async apply(guild) -> str | None`（成功；回傳附註文字或 None）；失敗一律丟 A-01 的 `SettingError` 系列；`render_current(current: dict | None) -> str`（衝突時顯示目前的值）。項目建立時就帶著提案當下讀到的 original，`apply` 用它做條件式寫入。
+    - `propose(ctx: RunContext[ChatDeps], item: ChangeItem) -> str`：tool 一律經這個函式加入提案。先查 `ctx.deps.speaker.guild_permissions` 的對應權限，沒有就回「發話者沒有 <權限名稱> 權限，不能提出這項變更」給模型，不加入；有就加入 `ctx.deps.proposal` 並回「已加入提案，等待發話者確認」。同一個 `key` 已在提案中時取代原本那項，回「已更新提案中的這一項」。
+    - `ProposalView(discord.ui.View)`：`timeout=None`，失效用自己的截止計時：貼出起算 5 分鐘（模組層級的 `monotonic`），點擊不延長；到期的 task 標「已失效」，過期後才按下確認或取消也當作失效。`interaction_check` 只放行發話者，其他人回 ephemeral「只有提出的人能確認」；按下取消停用按鈕、標「已取消」；按下確認先停用按鈕並把訊息改成「套用中…」作為這次 interaction 的回應（`interaction.response.edit_message`），套用可能超過 Discord 的 3 秒期限（YouTube push 訂閱最長約 70 秒），結果之後用 `message.edit` 寫回；確認時重新取 `guild.get_member(user_id)`（不在伺服器視為無權限），每項先查權限（「權限不足」），再 `apply`：`SettingConflict` 與 `SettingExists` 一律 → 「設定已被變更，目前：{render_current(current)}」，`SettingExists` 的 `existing` 非空時再附「已存在：{各種類中文名稱}」（提案當下就已存在的情況由各 tool 在提案時擋下，所以確認時遇到的都是提案後才被改的）；其他 `SettingError` → `reason`；未預期例外 → 「套用失敗」並送 Sentry；全部完成後編輯 embed 逐項標 ✅／❌、停用按鈕、寫 `ai_proposal`。取消與失效分別寫 `cancelled`、`expired`。第一個決定（確認、取消、失效）在任何 `await` 之前設旗標，之後的點擊回 ephemeral「這個提案已經處理過了」。提案訊息被刪或沒權限編輯時只記 log，提案紀錄照樣更新。
     - 提案 embed：每項一行「設定項目：舊值 → 新值」，新增的舊值顯示「（無）」，刪除的行首標「🗑 刪除」，`notes` 以小字列在該項下。
   - `ChatDeps` 加 `proposal: list[ChangeItem]`（預設空串列）。`pipeline.py` 在回覆時若 `proposal` 非空，回覆文字與提案 embed、`ProposalView` 放在同一則訊息，並寫 `ai_proposal`（`pending`）。
-  - `starDiscord/ai_chat/tools/persona.py`：`TOOLS = [propose_persona]`，參數 `text: str | None`（None 表示清除）；先用 `validate_supplement`，不通過把原因回給模型、不加入；讀目前值當 original，建立 `PersonaChange`，`apply` 呼叫 `set_supplement_if`，rowcount 0 時讀目前值丟 `SettingConflict`。
-  - `persona.md` 加一段給模型的規則：改設定一律用 propose 系列 tool、資訊不足先反問、tool 回傳權限不足時向發話者說明需要的權限。
+  - `starDiscord/ai_chat/tools/persona.py`：`TOOLS = [propose_persona]`，參數 `text: str | None`（None 表示清除）；先用 `validate_supplement`，不通過把原因回給模型、不加入；讀目前值當 original，新值與目前值相同時回原因、不加入；建立 `PersonaChange`（`key="persona"`），`apply` 呼叫 `set_supplement_if`，rowcount 0 時讀目前值丟 `SettingConflict`。
+  - `starDiscord/ai_chat/agent.py` 的 instructions 在情境說明之後固定附上 `SETTING_RULES`：改設定一律用 propose 系列 tool、資訊不足先反問、tool 回傳權限不足時向發話者說明需要的權限。規則與 tool 同版本，不放在不進 repo 的 `persona.md`。
 
 **依賴**：A-01（錯誤型別）、A-05（補充說明的資料與 `validate_supplement`）
 
 **風險 / 實作注意**：View 只存在記憶體，bot 重啟後舊提案的按鈕按下會顯示 Discord 的「交互失敗」，`ai_proposal` 留在 `pending`。
+- 失效不用 `View` 的 `timeout`：py-cord 每次有人按按鈕（包含被 `interaction_check` 擋下的其他成員）都會重新計時，旁人一直按就永遠不會失效。
+- 部署：`ai_chat.ai_proposal` 由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
-**進度**：未完成
+**進度**：實作完成（2026-12-10）
+- commit：ai-chat-a07 分支上 4e84103f 之後的 commit
+- 未驗：真 Discord 與真 Gemini 的手動驗證（資訊不足先反問、無權限時回覆說明需要 Manage Server、embed 的 `-# ` 小字是否渲染）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-08 bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則
 
@@ -451,7 +457,7 @@ graph LR
     - 背景 task 由模組層級的 set 持有參考，結束時移除；`drain_background()` 等全部結束。
     - 抽取逾時 `EXTRACT_TIMEOUT_SECONDS = 120`；逾時與失敗只記 log，不加 ❌。
     - 抽取回 True 且 `take_notices` 拿到 `memory_hint` 時，編輯回覆補上「-# 我記住了，可以用 `/memory` 管理」。
-  - `starDiscord/ai_chat/tools/__init__.py`：套件先載入 `agent`，tool 模組才能直接 `from ..agent import ChatDeps` 而不被漏收。
+  - tool 模組從 `starDiscord/ai_chat/deps.py` 取 `ChatDeps`（見 A-07），不 import `agent.py`。
   - 觸發來源只有 `pipeline.py` 呼叫 `extract` 的那一處，主動插話（A-16）不呼叫 `extract`；回覆 bot 的訊息本身就是觸發訊息，所以「回覆 bot 的訊息」也會被抽取。
 
 **依賴**：A-04（`take_notices` 的 `memory_hint`）
