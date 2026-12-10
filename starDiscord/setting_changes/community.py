@@ -1,11 +1,10 @@
 """社群推播的寫入服務：後台與 AI 提案共用。
 
-`create`、`update`、`remove` 讀 Discord 快取做驗證，必須在 bot 的事件迴圈上呼叫；DB 與 YouTube 訂閱放 thread。
+`create`、`update`、`remove` 讀 Discord 快取做驗證，必須在 bot 的事件迴圈上呼叫；DB 與 YouTube 訂閱放本套件的 executor。
 失敗只丟 `errors` 的型別。
 """
 
-import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import discord
 
@@ -15,6 +14,7 @@ from starlib.exceptions import NotifyCommunityExistsError
 from starlib.notify_fields import Fields, NotifySpec, community_spec, field_names, fields_problem
 from starlib.notify_settings import AccountInfo, PushResult
 
+from . import run_db, run_subscribe
 from .errors import SettingConflict, SettingError, SettingExists
 
 PLATFORMS: dict[str, PlatformType] = {
@@ -22,16 +22,6 @@ PLATFORMS: dict[str, PlatformType] = {
     "youtube": PlatformType.Google,
     "twitter": PlatformType.Twitter,
 }
-
-
-async def _in_thread[**P, R](fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
-    def run() -> R:
-        try:
-            return fn(*args, **kwargs)
-        finally:
-            sqldb.release_session()
-
-    return await asyncio.to_thread(run)
 
 
 def current(guild_id: int, spec: NotifySpec, account_id: str) -> dict[str, str | None] | None:
@@ -51,7 +41,7 @@ def _validate(guild: discord.Guild, spec: NotifySpec, values: Fields) -> None:
 async def _push(spec: NotifySpec, account_id: str) -> PushResult | None:
     if spec.community_type != NotifyCommunityType.Youtube:
         return None
-    return await _in_thread(notify_settings.ensure_youtube_push, account_id)
+    return await run_subscribe(notify_settings.ensure_youtube_push, account_id)
 
 
 async def create(
@@ -80,7 +70,7 @@ async def create(
                 [s.key for s in found],
             ) from None
 
-    await _in_thread(write)
+    await run_db(write)
     # 一次新增的種類同平台，YouTube 只有一種
     return await _push(specs[0], account.id)
 
@@ -95,7 +85,7 @@ async def update(
         if sqldb.update_notify_community_if(spec.community_type, account_id, guild.id, original, values) == 0:
             raise SettingConflict(current(guild.id, spec, account_id))
 
-    await _in_thread(write)
+    await run_db(write)
     return await _push(spec, account_id)
 
 
@@ -104,4 +94,4 @@ async def remove(guild: discord.Guild, spec: NotifySpec, account_id: str, origin
         if sqldb.delete_notify_community_if(spec.community_type, account_id, guild.id, original) == 0:
             raise SettingConflict(current(guild.id, spec, account_id))
 
-    await _in_thread(write)
+    await run_db(write)

@@ -4,14 +4,13 @@
 資料庫欄位為 NULL 或沒有設定列一律視為預設值。
 """
 
-import asyncio
-
 import discord
 
 from starlib import sqldb
 from starlib.auto_timeout import effective_setting, valid_seconds, valid_times
 from starlib.exceptions import DataExistError
 
+from . import run_db
 from .errors import SettingConflict, SettingError
 
 #: 對外欄位 -> 資料表欄位
@@ -66,20 +65,17 @@ async def save(guild: discord.Guild, values: dict[str, bool | int], original: di
         return SettingConflict({k: now[k] for k in original})
 
     def write() -> None:
-        try:
-            if sqldb.get_guild_setting_fresh(guild_id) is None:
-                # 沒有設定列等同全部預設值：original 與目前（預設）值一致才能新增，否則是別人改過
-                now = current(guild_id)
-                if any(now[k] != v for k, v in original.items()):
-                    raise conflict()
-                try:
-                    sqldb.insert_guild_setting(guild_id, db_values)
-                except DataExistError:
-                    raise conflict() from None
-            elif sqldb.update_guild_setting_if(guild_id, db_original, db_values) == 0:
+        if sqldb.get_guild_setting_fresh(guild_id) is None:
+            # 沒有設定列等同全部預設值：original 與目前（預設）值一致才能新增，否則是別人改過
+            now = current(guild_id)
+            if any(now[k] != v for k, v in original.items()):
                 raise conflict()
-            sqldb.refresh_voice_time_counter_cache()
-        finally:
-            sqldb.release_session()
+            try:
+                sqldb.insert_guild_setting(guild_id, db_values)
+            except DataExistError:
+                raise conflict() from None
+        elif sqldb.update_guild_setting_if(guild_id, db_original, db_values) == 0:
+            raise conflict()
+        sqldb.refresh_voice_time_counter_cache()
 
-    await asyncio.to_thread(write)
+    await run_db(write)

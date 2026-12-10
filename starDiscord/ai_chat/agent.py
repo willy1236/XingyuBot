@@ -67,7 +67,7 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     # 情境說明放在記憶之前：記憶講的是「這位成員」，要先說清楚成員是誰
     # system_prompt 會查伺服器的補充說明（DB），放 thread
     parts = [await off_loop(persona.system_prompt, deps.guild.id), situation(deps), SETTING_RULES]
-    remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id, proactive=False)
+    remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id)
     if remembered:
         parts.append(remembered)
     return "\n\n".join(parts)

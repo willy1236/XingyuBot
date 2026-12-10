@@ -167,7 +167,7 @@ def _isolate_memory(request, monkeypatch):
         return False
 
     patch_seam(monkeypatch, memory, "extract", no_extract)
-    patch_seam(monkeypatch, memory, "context_for", lambda speaker_id, guild_id, *, proactive: None)
+    patch_seam(monkeypatch, memory, "context_for", lambda speaker_id, guild_id: None)
 
 
 @pytest.fixture

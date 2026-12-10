@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal
@@ -33,6 +34,10 @@ type Permission = Literal["manage_channels", "manage_guild"]
 
 #: 提案貼出後多久失效（秒），點擊不延長
 EXPIRE_SECONDS = 300
+#: 一則提案的項目上限；再多的話每項在 embed 裡會短到看不出改了什麼
+MAX_ITEMS = 20
+#: Discord embed description 的字數上限
+_EMBED_LIMIT = 4096
 
 PERMISSION_NAMES: dict[Permission, str] = {"manage_guild": "Manage Server", "manage_channels": "Manage Channels"}
 
@@ -43,6 +48,7 @@ REPLACED = "已更新提案中的這一項"
 ONLY_PROPOSER = "只有提出的人能確認"
 PERMISSION_DENIED = "權限不足"
 APPLY_FAILED = "套用失敗"
+TOO_MANY = f"一則提案最多 {MAX_ITEMS} 項，這項沒有加入；請告訴發話者確認目前的提案後再分次提出"
 RESULT_OK = "ok"
 
 
@@ -90,28 +96,40 @@ async def propose(ctx: RunContext[ChatDeps], item: ChangeItem) -> str:
         if existing.key == item.key:
             deps.proposal[i] = item
             return REPLACED
+    if len(deps.proposal) >= MAX_ITEMS:
+        return TOO_MANY
     deps.proposal.append(item)
     return ADDED
 
 
-def _item_line(item: ChangeItem) -> str:
-    before = NONE_MARK if item.before is None else item.before
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _item_block(item: ChangeItem, limit: int, prefix: str, extra: tuple[str, ...]) -> str:
+    before = NONE_MARK if item.before is None else _clip(item.before, limit)
     if item.after is None:
-        return f"{DELETE_MARK} {item.label}：{before}"
-    return f"{item.label}：{before} → {item.after}"
+        line = f"{DELETE_MARK} {item.label}：{before}"
+    else:
+        line = f"{item.label}：{before} → {_clip(item.after, limit)}"
+    return "\n".join([prefix + line, *(f"-# {_clip(note, limit)}" for note in (*item.notes, *extra))])
 
 
-def _item_block(item: ChangeItem, prefix: str = "", extra: tuple[str, ...] = ()) -> str:
-    lines = [prefix + _item_line(item)]
-    lines.extend(f"-# {note}" for note in (*item.notes, *extra))
-    return "\n".join(lines)
+def _description(rows: list[tuple[ChangeItem, str, tuple[str, ...]]]) -> str:
+    """整則超過 embed 上限時，所有項目的舊值、新值與附註一起縮短，每一項都保留。"""
+    limit = _EMBED_LIMIT
+    while True:
+        text = "\n".join(_item_block(item, limit, prefix, extra) for item, prefix, extra in rows)
+        if len(text) <= _EMBED_LIMIT or limit <= 8:
+            return text[:_EMBED_LIMIT]
+        limit = limit * 4 // 5
 
 
 def proposal_embed(items: list[ChangeItem], status: str = "請在 5 分鐘內按「確認」套用") -> discord.Embed:
     """提案的 embed：每項一行「設定項目：舊值 → 新值」，`status` 放在 footer。"""
     embed = discord.Embed(
         title="設定變更提案",
-        description="\n".join(_item_block(item) for item in items),
+        description=_description([(item, "", ()) for item in items]),
         color=discord.Color.blurple(),
     )
     embed.set_footer(text=status)
@@ -119,11 +137,10 @@ def proposal_embed(items: list[ChangeItem], status: str = "請在 5 分鐘內按
 
 
 def _result_embed(items: list[ChangeItem], results: list[tuple[bool, str | None]]) -> discord.Embed:
-    blocks = []
-    for item, (ok, text) in zip(items, results, strict=True):
-        extra = (text,) if text else ()
-        blocks.append(_item_block(item, "✅ " if ok else "❌ ", extra))
-    embed = discord.Embed(title="設定變更提案", description="\n".join(blocks), color=discord.Color.green())
+    rows = [
+        (item, "✅ " if ok else "❌ ", (text,) if text else ()) for item, (ok, text) in zip(items, results, strict=True)
+    ]
+    embed = discord.Embed(title="設定變更提案", description=_description(rows), color=discord.Color.green())
     embed.set_footer(text="已套用")
     return embed
 
@@ -151,7 +168,25 @@ class ProposalView(discord.ui.View):
         self.deadline = monotonic() + EXPIRE_SECONDS
         # 第一個決定（確認、取消、失效）在任何 await 之前設定，之後的點擊與計時都不再處理
         self.decided = False
+        self._posting: asyncio.Event | None = None
         self._expiry = asyncio.get_running_loop().create_task(self._expire_at_deadline())
+
+    async def post(self, send: Callable[[], Awaitable[discord.Message]], channel_id: int) -> discord.Message:
+        """送出提案訊息並寫一筆 `pending`。按鈕可能在寫入完成前就被按下，寫最終狀態時會等這裡結束。"""
+        self._posting = asyncio.Event()
+        try:
+            self.message = await send()
+            try:
+                records = [item_record(item) for item in self.items]
+                await off_loop(
+                    proposals.record_pending, self.guild.id, channel_id, self.user_id, self.message.id, records
+                )
+            except Exception:
+                # 紀錄失敗不影響提案本身；之後更新時找不到列只是沒有寫入
+                _log.exception("ai_proposal insert failed")
+            return self.message
+        finally:
+            self._posting.set()
 
     async def _expire_at_deadline(self) -> None:
         await asyncio.sleep(max(self.deadline - monotonic(), 0))
@@ -171,6 +206,8 @@ class ProposalView(discord.ui.View):
             self._expiry.cancel()
 
     async def _record(self, status: proposals.ProposalStatus, items: list[dict[str, Any]] | None = None) -> None:
+        if self._posting is not None:
+            await self._posting.wait()
         if self.message is None:
             return
         try:
