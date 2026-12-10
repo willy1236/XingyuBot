@@ -55,7 +55,7 @@
 | 17 | A-17 | 實作完成 | bot 擁有者能在 ops console 查看、刪除任一成員的記憶 | A-03、A-15 | — | |
 | 18 | A-18 | 實作完成 | 成員能用對話查 Minecraft 伺服器狀態，有權限的人能啟動、停止、更新 | A-07 | — | 只在 `mcserver_guilds` |
 | 19 | A-19 | 實作完成 | 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟 | A-18 | — | 只在 `mcserver_guilds` |
-| 20 | A-20 | 未完成 | bot 擁有者能在對話紀錄看到每則回覆的失敗原因、用量、耗時與當時的設定版本 | A-09 | — | 部署前 `ALTER TABLE` |
+| 20 | A-20 | 部分完成 | bot 擁有者能在對話紀錄看到每則回覆的失敗原因、用量、耗時與當時的設定版本 | A-09 | — | 部署前 `ALTER TABLE` |
 | 21 | A-21 | 未完成 | bot 擁有者能在對話紀錄看到每則回覆呼叫了哪些 tool | A-20 | — | 部署前 `ALTER TABLE` |
 | 22 | A-22 | 未完成 | 話題結束後自動分析，bot 擁有者能在 ops console 看到每段話題的結果 | A-21 | — | 部署時停 bot 跑 SQL |
 | 23 | A-23 | 未完成 | bot 擁有者能依問題類別與設定版本比較話題分析，並點進原始對話 | A-22 | — | |
@@ -1000,11 +1000,11 @@ graph LR
 **驗收條件**
 - [ ] 成功回覆的紀錄顯示：模型請求次數、輸入與輸出 token 數、從收到觸發到送出回覆的秒數、設定版本。
 - [ ] 模型 503 重試後仍失敗、逾時、Google 429、撞到請求上限、被 safety 擋下、Discord 送出失敗，各自顯示不同的失敗原因。
-- [ ] 503 重試後仍失敗的紀錄，請求次數為 2。
-- [ ] 撞到請求上限但仍貼出部分提案的紀錄，結果是已回覆，失敗原因同時標示請求上限。
-- [ ] 同一伺服器、設定沒變的兩則回覆版本相同；改了人格補充說明、`persona.md`（重啟後）、任一段 Minecraft 規則、補充說明的標題或前言、safety 門檻、模型名稱、主回覆逾時秒數或任一 tool 的說明之後，版本不同。
-- [ ] 兩個伺服器只有補充說明不同，或只有「是否提供 Minecraft」不同時，完整版本不同、全域版本相同。
-- [ ] 版本內容寫入失敗時，回覆照常送出。
+- [x] 503 重試後仍失敗的紀錄，請求次數為 2。
+- [x] 撞到請求上限但仍貼出部分提案的紀錄，結果是已回覆，失敗原因同時標示請求上限。
+- [x] 同一伺服器、設定沒變的兩則回覆版本相同；改了人格補充說明、`persona.md`（重啟後）、任一段 Minecraft 規則、補充說明的標題或前言、safety 門檻、模型名稱、主回覆逾時秒數或任一 tool 的說明之後，版本不同。
+- [x] 兩個伺服器只有補充說明不同，或只有「是否提供 Minecraft」不同時，完整版本不同、全域版本相同。
+- [x] 版本內容寫入失敗時，回覆照常送出。
 - [ ] 部署前的舊紀錄顯示「—」；⏳ 紀錄的請求次數為 0，沒有版本與耗時，頁面不出錯。
 
 **實作設計**
@@ -1026,7 +1026,7 @@ graph LR
     - `digest(content: dict) -> str`：固定序列化（`sort_keys`、`ensure_ascii=False`）後的 SHA-256 前 12 碼。A-22 的分析器版本用同一個函式。
     - `register(base: dict, supplement: str | None, serves_mcserver: bool) -> str`：`base_version = digest(base)`，完整版本是 `base_version`、補充說明與 `serves_mcserver` 的 `digest`。第一次看到的版本寫入表（`ON CONFLICT DO NOTHING`），寫成功的記在記憶體不再查。DB 失敗只記 log，照樣回傳算好的版本。
   - `REQUEST_LIMIT` 移到 `starDiscord/ai_chat/agent.py`，`pipeline.py` 引用它；`agent.py` 不 import `pipeline.py`。
-  - `starDiscord/ai_chat/agent.py`：組出 `base`（`persona.md` 全文、三段規則、`SUPPLEMENT_HEADING`、`SUPPLEMENT_PREAMBLE`、`CHAT_TIMEOUT_SECONDS`、全部已註冊 tool 的名稱、說明與參數 schema、`MODEL_NAME`、`model_settings()` 的 safety、`REQUEST_LIMIT`），與伺服器無關，process 內算一次。`_instructions` 用同一次讀到的補充說明組 prompt 與版本，`register` 放 thread，結果寫進 `ChatDeps.config_version`；`persona` 為此提供回傳補充說明的入口，不另查第二次。
+  - `starDiscord/ai_chat/agent.py`：組出 `base`（`persona.md` 全文、三段規則、`SUPPLEMENT_HEADING`、`SUPPLEMENT_PREAMBLE`、`CHAT_TIMEOUT_SECONDS`、全部已註冊 tool 的名稱、說明與參數 schema、`MODEL_NAME`、`model_settings()` 的 safety、`REQUEST_LIMIT`），與伺服器無關，process 內算一次。`_instructions` 用同一次讀到的補充說明組 prompt 與版本，`register` 放 thread，結果寫進 `ChatDeps.config_version`。版本內容由 `agent.config_base()` 組出（`functools.cache`）。`persona.system_prompt` 回傳 `SystemPrompt`（`str` 子類，帶 `supplement`），版本用的就是組 prompt 的那一次讀取。
   - `starlib/ai_chat/model.py`：`classify_failure` 回傳 `FailureKind`，是失敗分類的唯一函式。依下表由上往下判斷：
 
     | 例外 | `FailureKind` |
@@ -1059,8 +1059,14 @@ graph LR
   - 請求次數與 token 只算回覆用的主模型，不含記憶抽取；請求次數含 503。
 - 版本只涵蓋 `snapshot` 列出的內容。`situation()`、對話脈絡組法與 tool 內部行為的程式改動不會換版本。
 - 沒有收到模型回應的失敗，token 數是 0。
+- 版本算不出來（例如讀不到 `persona.md`）時只記 log，該筆 `config_version` 留空，回覆照送。
+- 失敗與回覆送不出去的紀錄，耗時量到寫紀錄當下：A-02 規定紀錄寫完才加 ❌。
+- `/logs` 的紀錄格式由 `ops_ai_logs.entries_json` 產生，話題頁共用。
 
-**進度**：未完成
+**進度**：部分完成（2026-12-11）
+- commit：2f670f26、85d8ca42、b77268b9（驗收測試）
+- 續做：前端（`dashboard-ops-ai-logs.ts`、`ops-ai-logs.tsx`、契約 fixture）
+- 未驗：部署前在正式與本機 DB 手動 `ALTER TABLE`；前端顯示；真模型的失敗路徑；獨立審查；完整 CI 待合併回 main 前
 
 ### A-21 bot 擁有者能在對話紀錄看到每則回覆呼叫了哪些 tool
 
