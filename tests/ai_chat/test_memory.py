@@ -28,6 +28,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolRetu
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
@@ -485,7 +486,7 @@ class TestPipeline:
         msg, sent = trigger(bot, scene, "我最喜歡玩 LOL")
 
         with caplog.at_level(logging.WARNING), extract_override(ExtractSpy(error=RuntimeError("gemma down"))):
-            assert handle(bot, msg) is True
+            assert handle(bot, msg) is Handling.RESPONDED
 
         assert reply_text(msg).startswith(model.reply)
         msg.add_reaction.assert_not_awaited()
@@ -499,7 +500,7 @@ class TestPipeline:
         msg, sent = trigger(bot, scene, "我最喜歡玩 LOL")
 
         with caplog.at_level(logging.WARNING), extract_override(ExtractSpy(["我最喜歡玩 LOL"], delay=5)):
-            assert handle(bot, msg) is True
+            assert handle(bot, msg) is Handling.RESPONDED
 
         assert reply_text(msg).startswith(model.reply)
         msg.add_reaction.assert_not_awaited()

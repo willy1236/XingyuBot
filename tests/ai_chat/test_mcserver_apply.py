@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
-from starlib.database import PrivilegeLevel
 from starlib.database.postgresql.enums import McsmInstanceStatus, McsmServerAction
 from tests.ai_chat.fakes import (
     call_rendered_text,
@@ -27,6 +26,7 @@ from tests.ai_chat.fakes import (
     make_interaction,
     make_member,
     make_message,
+    make_owner,
     next_id,
 )
 from tests.ai_chat.mcsm_fakes import API_KEY, http_error, network_error
@@ -59,7 +59,7 @@ def fast_waits(monkeypatch):
 
 
 @pytest.fixture
-def scene(mcsm, mcserver_guild, privileges, fast_waits):
+def scene(mcsm, mcserver_guild, fast_waits):
     bot = make_bot()
     guild = make_guild(bot)
     mcserver_guild(guild.id)
@@ -69,9 +69,7 @@ def scene(mcsm, mcserver_guild, privileges, fast_waits):
     members = {speaker.id: speaker}
     guild.get_member = lambda uid: members.get(uid)
     trigger = make_message(channel, speaker, "開服", mentions=[bot.user])
-    return SimpleNamespace(
-        bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger, mcsm=mcsm, privileges=privileges
-    )
+    return SimpleNamespace(bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger, mcsm=mcsm)
 
 
 def make_ctx(scene):
@@ -134,7 +132,7 @@ def new_message():
 async def press_confirm(scene, items, message):
     from starDiscord.ai_chat.proposal import ProposalView
 
-    view = ProposalView(user_id=scene.speaker.id, guild=scene.guild, items=list(items))
+    view = ProposalView(bot=scene.bot, user_id=scene.speaker.id, guild=scene.guild, items=list(items))
     view.message = message
     [button] = [c for c in view.children if isinstance(c, discord.ui.Button) and c.label == "確認"]
     await button.callback(make_interaction(scene.speaker, message))
@@ -278,11 +276,11 @@ class TestChangedBeforeConfirm:
         assert "權限不足" in result.final
         assert scene.mcsm.calls[calls_before:] == [], "權限不足時不查也不送"
 
-    def test_level2_still_allowed(self, scene):
+    def test_bot_owner_still_allowed(self, scene):
         scene.mcsm.add("生存服", status=S.Stopped)
         items = propose(scene, "start")
         scene.speaker.guild_permissions = discord.Permissions.none()
-        scene.privileges.levels[scene.speaker.id] = PrivilegeLevel.Level2
+        make_owner(scene.bot, scene.speaker)
 
         result = confirm(scene, items)
 

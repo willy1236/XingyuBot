@@ -13,6 +13,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from starlib.ai_chat import log, memory, model, notices, quota
 from starlib.notify_fields import CHANNEL_SPECS
@@ -196,7 +197,7 @@ def test_send_failure_still_counts_records_and_reacts(bot, scene, usage, exchang
 
     msg.reply = AsyncMock(side_effect=reject)
 
-    assert run(bot, msg, lambda m, i: ModelResponse(parts=[TextPart(output)])) is True
+    assert run(bot, msg, lambda m, i: ModelResponse(parts=[TextPart(output)])) is Handling.RESPONDED
 
     assert usage() == 1
     assert [e.outcome for e in exchanges] == ["error"]
@@ -227,7 +228,7 @@ def test_safety_block_is_reported_when_reaction_fails(bot, scene, exchanges, mon
     msg = mention(bot, channel, member)
     msg.add_reaction.side_effect = forbidden()
 
-    assert run(bot, msg, safety_block) is True
+    assert run(bot, msg, safety_block) is Handling.SILENT
 
     report.assert_awaited_once()
     assert [e.outcome for e in exchanges] == ["safety_blocked"]
@@ -239,7 +240,7 @@ def test_limited_is_recorded_when_reaction_fails(bot, scene, exchanges, monkeypa
     msg = mention(bot, channel, member)
     msg.add_reaction.side_effect = forbidden()
 
-    assert run(bot, msg, say) is True
+    assert run(bot, msg, say) is Handling.SILENT
 
     assert [e.outcome for e in exchanges] == ["limited"]
 
@@ -278,7 +279,7 @@ def test_failure_before_the_run_gets_x_and_record(bot, scene, exchanges, monkeyp
     else:
         patch_seam(monkeypatch, model, "chat_model", boom)
 
-    assert run(bot, msg, say) is True
+    assert run(bot, msg, say) is Handling.RESPONDED
 
     msg.add_reaction.assert_awaited_once_with("❌")
     assert [e.outcome for e in exchanges] == ["error"]
@@ -290,7 +291,7 @@ def test_no_read_message_history_stays_silent(bot, scene):
     msg = mention(bot, channel, member)
     calls = []
 
-    assert run(bot, msg, lambda m, i: calls.append(1) or say(m, i)) is True
+    assert run(bot, msg, lambda m, i: calls.append(1) or say(m, i)) is Handling.SILENT
 
     assert calls == []
     msg.reply.assert_not_awaited()
@@ -335,7 +336,7 @@ def test_unopened_guild_does_not_fetch_parent_even_when_mentioned(bot):
     ours = make_message(channel, bot.user, "我是星羽")
     msg = make_message(channel, member, f"{bot.user.mention} 嗨", mentions=[bot.user], reply_to=ours, resolved=False)
 
-    assert run(bot, msg, say) is False
+    assert run(bot, msg, say) is Handling.NOT_MINE
 
     channel.fetch_message.assert_not_awaited()
 
@@ -346,7 +347,7 @@ def test_forwarded_bot_message_is_not_a_reply_to_bot(bot, scene):
     msg = make_message(channel, member, "", reply_to=ours, resolved=False)
     msg.reference.type = discord.MessageReferenceType.forward
 
-    assert run(bot, msg, say) is False
+    assert run(bot, msg, say) is Handling.NOT_MINE
 
     msg.reply.assert_not_awaited()
 
@@ -500,3 +501,29 @@ def test_safety_block_on_the_retried_request_is_still_safety(bot, scene, usage, 
     report.assert_awaited_once()
     assert [e.outcome for e in exchanges] == ["safety_blocked"]
     assert usage() == 1
+
+
+def test_drain_background_returns_when_task_just_finished(monkeypatch):
+    """task 結束到 done callback 執行之間呼叫 `drain_background` 要能返回，不能在不讓出 loop 的迴圈裡空轉。"""
+    from starDiscord.ai_chat import pipeline
+
+    gather = asyncio.gather
+    calls = []
+
+    def bounded_gather(*args, **kwargs):
+        # 空轉時不讓出 loop，`wait_for` 逾時不了；用呼叫次數讓測試失敗而不是掛住
+        calls.append(1)
+        assert len(calls) < 5, "drain_background 沒讓出 loop 就重複 gather"
+        return gather(*args, **kwargs)
+
+    async def noop():
+        pass
+
+    async def go():
+        task = pipeline._spawn(noop())
+        await asyncio.sleep(0)  # task 跑完，done callback 還排在 ready queue
+        assert task.done() and task in pipeline._background
+        monkeypatch.setattr(pipeline.asyncio, "gather", bounded_gather)
+        await pipeline.drain_background()
+
+    asyncio.run(go())

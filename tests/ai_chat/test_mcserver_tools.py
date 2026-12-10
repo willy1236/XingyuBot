@@ -22,9 +22,8 @@ import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 
-from starlib.database import PrivilegeLevel
 from starlib.database.postgresql.enums import McsmInstanceStatus
-from tests.ai_chat.fakes import make_bot, make_channel, make_guild, make_member, make_message
+from tests.ai_chat.fakes import make_bot, make_channel, make_guild, make_member, make_message, make_owner
 from tests.ai_chat.mcsm_fakes import (
     API_KEY,
     RCON_PASSWORD,
@@ -38,7 +37,7 @@ S = McsmInstanceStatus
 
 UNAVAILABLE = "目前連不到 MCSManager"
 NODE_OFFLINE = "MCSManager 節點目前離線"
-MC_PERMISSION_NAME = "Manage Channels 或 Level2"
+MC_PERMISSION_NAME = "Manage Channels 或 bot 擁有者"
 ADDED = "已加入提案，等待發話者確認"
 TOOL_NAMES = {"query_mcserver_status", "propose_mcserver_action"}
 
@@ -51,7 +50,7 @@ def fixed_persona(monkeypatch):
 
 
 @pytest.fixture
-def scene(mcsm, mcserver_guild, privileges):
+def scene(mcsm, mcserver_guild):
     bot = make_bot()
     guild = make_guild(bot)
     mcserver_guild(guild.id)
@@ -61,9 +60,7 @@ def scene(mcsm, mcserver_guild, privileges):
     members = {speaker.id: speaker}
     guild.get_member = lambda uid: members.get(uid)
     trigger = make_message(channel, speaker, "麥塊開了嗎", mentions=[bot.user])
-    return SimpleNamespace(
-        bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger, mcsm=mcsm, privileges=privileges
-    )
+    return SimpleNamespace(bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger, mcsm=mcsm)
 
 
 def make_ctx(scene):
@@ -153,7 +150,7 @@ class TestOnlyInMcserverGuilds:
         assert TOOL_NAMES <= tools
         assert mc_tools_rules() in instructions
 
-    def test_tools_absent_elsewhere(self, mcsm, privileges):
+    def test_tools_absent_elsewhere(self, mcsm):
         bot = make_bot()
         guild = make_guild(bot)
         channel = make_channel(guild)
@@ -348,9 +345,9 @@ class TestProposeAction:
         [item] = items(ctx)
         assert (item.before, item.after) == ("離線", "更新")
 
-    def test_level2_without_manage_channels(self, scene):
+    def test_bot_owner_without_manage_channels(self, scene):
         scene.speaker.guild_permissions = discord.Permissions.none()
-        scene.privileges.levels[scene.speaker.id] = PrivilegeLevel.Level2
+        make_owner(scene.bot, scene.speaker)
         scene.mcsm.add("生存服")
         ctx = make_ctx(scene)
 

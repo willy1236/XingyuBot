@@ -78,7 +78,9 @@ async def confirm_proposal(guild, items) -> str:
     """以 `ProposalView` 按下「確認」，回傳寫回提案訊息的文字。"""
     from starDiscord.ai_chat.proposal import ProposalView
 
-    view = ProposalView(user_id=guild.speaker.id, guild=guild, items=list(items))
+    view = ProposalView(
+        bot=MagicMock(is_owner=AsyncMock(return_value=False)), user_id=guild.speaker.id, guild=guild, items=list(items)
+    )
     message = MagicMock(spec=discord.Message)
     message.id = next_id()
     message.edit = AsyncMock()

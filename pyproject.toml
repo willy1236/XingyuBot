@@ -57,6 +57,8 @@ testpaths = ["tests"]
 pythonpath = ["."]
 # 預設不跑整合測試；要跑時用 `pytest -m integration`（命令列的 -m 會覆寫這裡）
 addopts = "-m 'not integration'"
+# 單一測試超過這個秒數就印出所有 thread 的 stack；只用來定位卡住，不會中止測試
+faulthandler_timeout = 120
 markers = [
     "integration: tests that call external services or require live credentials",
 ]

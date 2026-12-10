@@ -14,7 +14,7 @@ XingyuBot 目前自己管理使用者身分：`cloud_user` 是帳號本體，`ex
 - bot 端的使用者身分以 auth server 的帳號（`account_id`）為準，bot 不再自己建立或綁定帳號。
 - 沒有析域帳號的人照常能用 bot 的所有功能，不需要註冊步驟。
 - 使用者之後註冊析域帳號時，他在 bot 累積的資料自動接到正式帳號，不需要任何手動操作。
-- 權限等級改由 auth server 的身分組決定。
+- bot 不設權限等級，管理操作只看 Discord 伺服器權限或 bot 擁有者。
 
 **非目標**
 - 網站登入改走 OIDC、前端 session 調整：另案處理。網站目前本來就無法登入，短期內不打算修。
@@ -32,7 +32,7 @@ XingyuBot 目前自己管理使用者身分：`cloud_user` 是帳號本體，`ex
 
 - bot 端的身分解析：由 Discord ID 取得使用者 ID（正式或臨時），包含發臨時 ID、重查、臨時轉正式。
 - 所有原本掛在 `cloud_user` 底下的業務資料改掛到新的使用者 ID：歌單、NetBird 綁定、Minecraft 綁定、Twitch／Google 綁定。
-- 權限檢查改看 auth server 的身分組。
+- 管理操作的權限檢查：看 Discord 伺服器權限或 bot 擁有者，不需要註冊析域帳號。
 - 舊資料一次性轉換。
 - 部署設定：bot 呼叫內部 API 用的 service key，包含 `/etc/xingyubot/env` 與 shark-ansible 的對應設定。
 
@@ -91,10 +91,10 @@ flowchart TD
 
 ### 權限
 
-- 權限等級由 auth server 的身分組決定：每個權限等級對應一個同名身分組，一人有多個時取最高等級。
-- 臨時使用者一律當一般使用者。
-- auth server 連不上時，沒有快取的人當一般使用者。
-- 需要預先在 auth server 建好與權限等級同名的身分組，並把現有管理員加進去，才能切換。
+- bot 不設權限等級（使用者決定），也不用 auth server 的身分組判斷權限。
+- 操作 Minecraft 伺服器（`/mcserver panel` 與 AI 對話的提案）：伺服器層級 Manage Channels 或 bot 擁有者。
+- 除錯指令只有 bot 擁有者能用。
+- 權限檢查不經身分解析，沒註冊、auth server 連不上都不影響結果。
 
 ### 停權
 
@@ -128,7 +128,6 @@ flowchart TD
 - **網站要等 OIDC 版才會恢復**：Google 的新綁定、網站登入在這段期間都無法使用。Twitch 改在 auth server 連結。網站本來就壞了，已接受。
 - **沒訂閱帳號事件**：auth 端的合併、刪除、停權要等 TTL 過期、使用者再次使用時才反映到 bot。
 - **auth server 的可用性**：連不上時沿用快取，但第一次使用的人那次操作會失敗。
-- **權限依賴 auth server 的身分組設定**：切換前沒建好同名身分組，管理員會掉成一般使用者。
 
 ## 待決事項
 

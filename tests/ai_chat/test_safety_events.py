@@ -22,6 +22,7 @@ import pytest
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starDiscord.bot import DiscordBot
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
@@ -356,7 +357,7 @@ class TestPipeline:
         msg = make_message(channel, member, f"{bot.user.mention} 危險的話", mentions=[bot.user])
         written_events.append(msg.id)
 
-        assert asyncio.run(handle_message(bot, msg)) is True
+        assert asyncio.run(handle_message(bot, msg)) is Handling.RESPONDED
 
         with real_sqldb.engine.connect() as conn:
             [row] = event_rows(conn, msg.id)

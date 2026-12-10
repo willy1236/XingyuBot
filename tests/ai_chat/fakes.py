@@ -56,6 +56,11 @@ def make_bot() -> MagicMock:
     return bot
 
 
+def make_owner(bot: MagicMock, member) -> None:
+    """讓 `bot.is_owner` 只對這位成員回 True。"""
+    bot.is_owner = AsyncMock(side_effect=lambda user: user.id == member.id)
+
+
 def make_member(guild, *, name: str = "小明", bot: bool = False, user_id: int | None = None) -> MagicMock:
     m = MagicMock(spec=discord.Member)
     m.id = user_id or next_id()

@@ -70,10 +70,10 @@ def _cached(name: str, settings: GoogleModelSettings | None = None) -> GoogleMod
 
 
 def model_settings() -> GoogleModelSettings:
-    """safety 一律 BLOCK_MEDIUM_AND_ABOVE；`max_retries=0` 讓失敗的請求不重送（Google client 預設也不重試，這裡寫死）。"""
+    """safety 一律 BLOCK_ONLY_HIGH；`max_retries=0` 讓失敗的請求不重送（Google client 預設也不重試，這裡寫死）。"""
     return GoogleModelSettings(
         google_safety_settings=[
-            {"category": c, "threshold": HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE} for c in _SAFETY_CATEGORIES
+            {"category": c, "threshold": HarmBlockThreshold.BLOCK_ONLY_HIGH} for c in _SAFETY_CATEGORIES
         ],
         max_retries=0,
     )
