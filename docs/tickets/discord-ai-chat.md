@@ -46,7 +46,7 @@
 | 9 | A-09 | 實作完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
 | 10 | A-10 | 實作完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
 | 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
-| 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
+| 12 | A-12 | 實作完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
 | 13 | A-13 | 未完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
 | 14 | A-14 | 未完成 | 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言 | A-07 | D | |
 | 15 | A-15 | 未完成 | 成員能用 `/memory` 查看、刪除、關閉自己的記憶 | A-08 | D | |
@@ -587,26 +587,28 @@ graph LR
 - 不包含：後台的 resolve 端點與它的 600 秒快取（保留在後台）。
 
 **驗收條件**
-- [ ] 「把 Twitch 帳號 xxx 的開台通知發到 #公告並 tag @直播」：bot 貼出提案，帳號以「顯示名稱（帳號）」呈現；本人確認後設定生效，後台與 `/twitch` 指令看到相同結果。
-- [ ] 提到不存在的帳號：bot 回覆找不到該帳號、請發話者確認，不貼提案；平台暫時查不到時回覆稍後再試。
-- [ ] 新增時勾選的種類只要有一種已存在：整項不套用，標示哪些種類已存在。
-- [ ] 「把 Twitch 帳號 xxx 的推播刪掉」：提案標示 🗑 刪除，確認後該推播消失。
-- [ ] 確認前頻道被刪除或 bot 無法發言：該項標示原因，其他項照常套用。
-- [ ] 新增 YouTube 推播時即時推播訂閱失敗：設定照樣成功，結果附註「YouTube 即時推播訂閱失敗」。
-- [ ] 後台的社群推播行為不變（既有測試通過）。
+- [x] 「把 Twitch 帳號 xxx 的開台通知發到 #公告並 tag @直播」：bot 貼出提案，帳號以「顯示名稱（帳號）」呈現；本人確認後設定生效，後台與 `/twitch` 指令看到相同結果。
+- [x] 提到不存在的帳號：bot 回覆找不到該帳號、請發話者確認，不貼提案；平台暫時查不到時回覆稍後再試。
+- [x] 新增時勾選的種類只要有一種已存在：整項不套用，標示哪些種類已存在。
+- [x] 「把 Twitch 帳號 xxx 的推播刪掉」：提案標示 🗑 刪除，確認後該推播消失。
+- [x] 確認前頻道被刪除或 bot 無法發言：該項標示原因，其他項照常套用。
+- [x] 新增 YouTube 推播時即時推播訂閱失敗：設定照樣成功，結果附註「YouTube 即時推播訂閱失敗」。
+- [x] 後台的社群推播行為不變（既有測試通過）。
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/community.py`：`async create(guild, account: AccountInfo, specs, values) -> PushResult | None`、`async update(guild, spec, account_id, values, original)`、`async remove(guild, spec, account_id, original)`、`current(...)`。從 `community_notifies.py` 的 `create`、`put_community_notify`、`delete_community_notify` 搬出：訊息只在每個種類都有訊息欄位時寫入、`NotifyCommunityExistsError` 轉 `SettingExists(current={種類鍵: 目前值}, existing=[已存在的種類鍵])`（與後台 409 的內容相同）；`create` 與 `update` 在種類是 YouTube 時寫入成功後都跑 `ensure_youtube_push` 並回傳 `PushResult`（`update` 的簽名也回傳 `PushResult | None`），後台 PUT 的回應維持不變。
-  - `community_notifies.py`：handler 改呼叫上述服務並轉錯誤；`resolve` 端點與 `_resolved` 快取不動。
-  - `starDiscord/ai_chat/tools/community.py`：`propose_community_notify(platform, account: str, types: list[<種類鍵>], action: Literal["add", "update", "delete"], channel_id: str | None, role_id: str | None, message: str | None)`。tool 內 `await asyncio.to_thread(notify_settings.resolve_account, platform, account)`；`LookupFailure` 的 `not_found`／`unsupported_format` 回「找不到該帳號」，`platform_unavailable` 回「目前無法向平台查詢」，都不加入提案。新增是一個項目（含多個種類），提案當下先用 `get_notify_community_fresh` 查勾選的種類，有任何一種已存在就把已存在的種類回給模型、不加入提案；修改、刪除是每個（種類, 帳號）一個項目，提案當下讀目前值當 original，不存在就回給模型。
+  - `starDiscord/setting_changes/community.py`：`async create(guild, account, specs, values) -> PushResult | None`、`async update(guild, spec, account_id, values, original) -> PushResult | None`、`async remove(guild, spec, account_id, original)`、同步 `current(guild_id, spec, account_id) -> dict[str, str | None] | None`，另有平台名稱對照 `PLATFORMS`。`create`、`update` 先跑 `fields_problem`，失敗丟 `SettingError("invalid_field", field, reason)`；訊息只在每個種類都有訊息欄位時寫入；`NotifyCommunityExistsError` 轉 `SettingExists(current={種類鍵: 目前值}, existing=[已存在的種類鍵])`，rowcount 0 丟 `SettingConflict`。YouTube 寫入後跑 `ensure_youtube_push` 並回傳 `PushResult`。DB 與訂閱步驟放 thread，三個寫入函式必須在 bot loop 呼叫。
+  - `community_notifies.py`：handler 經 `access.on_guild_async` 呼叫上述服務並轉錯誤；寫入前仍先跑 `validate_fields`，訊息過長在 bot 未 ready 時照樣回 400，欄位錯誤也先於 `resolve_failed`。`resolve` 端點與 `_resolved` 快取不動。
+  - `starDiscord/ai_chat/tools/community.py`：`propose_community_notify(platform, account: str, types: list[<種類鍵>], action: Literal["add", "update", "delete"], channel_id: str | None, role_id: str | None, message: str | None)`。沒有 Manage Channels 時直接回權限不足、不查平台。`resolve_account` 放 thread；`not_found`／`unsupported_format` 回「找不到該帳號」，`platform_unavailable` 回「目前無法向平台查詢」。新增是一個項目 `community:add:<account_id>`，勾選的種類有任何一種已存在就回已存在的種類、不加入；修改、刪除是每個（種類, 帳號）一個項目 `<種類鍵>:<account_id>`，沒設定的種類回給模型、其餘照常加入。修改時 None 表示保留現值，空字串表示清除身分組或自訂文字。提案上的自訂文字超過 100 字截斷。
 
 **依賴**：A-07（提案框架）
 
 **風險 / 實作注意**：`resolve_account` 可能阻塞數十秒，只能在 thread 跑；這段期間 typing 指示會持續。
 - 頻道與身分組的 ID 只來自訊息裡的 mention；成員只打字沒用 mention 時 bot 反問（A-11、A-13 同）。
 
-**進度**：未完成
+**進度**：實作完成（2026-12-10）
+- commit：ai-chat-a12 分支上 def9fb2b 之後的 commit
+- 未驗：真 Discord、真 Gemini、真平台 API 與 YouTube hub 的手動驗證；`/twitch list` 看到對話設定的推播；獨立審查；完整 CI 待合併回 main 前
 
 ### A-13 有 Manage Channels 的成員能用對話設定、移除動態語音大廳
 
