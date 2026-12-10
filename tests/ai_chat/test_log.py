@@ -56,7 +56,7 @@ def log_rows(session_or_conn, trigger_message_id: int) -> list:
 
 
 @pytest.fixture
-def log_db(repo, monkeypatch):
+def log_db(repo, monkeypatch, real_log):
     from starlib.ai_chat import log
 
     monkeypatch.setattr(log, "sqldb", repo, raising=False)
@@ -288,7 +288,7 @@ def handle(bot, message) -> bool:
 
 
 @pytest.fixture
-def written_logs():
+def written_logs(real_log):
     """把觸發訊息 ID 加進回傳的串列，測試結束刪掉這些紀錄。"""
     ids: list[int] = []
     yield ids

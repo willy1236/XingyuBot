@@ -11,7 +11,7 @@ from sqlalchemy import delete, text
 
 from starlib import sqldb
 from starlib.database import NotifyChannel, NotifyChannelType
-from tests.ai_chat.fakes import ModelSpy, make_bot
+from tests.ai_chat.fakes import ModelSpy, make_bot, patch_seam
 
 
 @pytest.fixture
@@ -101,18 +101,29 @@ def block_user():
         access.set_blocked(user_id, False)
 
 
-# ── A-04：告知 ────────────────────────────────────────────
+# ── 後續卡的接縫隔離 ──────────────────────────────────────
 
 
 @pytest.fixture(autouse=True)
-def _notices_off(request, monkeypatch):
-    """A-04 實作 `take_notices` 後，每位新成員的第一次回覆都會附告知；A-02 的測試比對完整回覆文字，
-    所以預設把告知關掉。要測真的告知時請求 `real_notices`。"""
-    if "real_notices" in request.fixturenames:
-        return
-    from starlib.ai_chat import notices
+def _isolate_later_seams(request, monkeypatch):
+    """A-04～A-06 實作的接縫預設換成 A-02 的 no-op 行為，A-02 的測試前提（回覆文字等於模型輸出、不受上限影響、
+    prompt 只有 persona）才不會因後續卡上線而失效。要測真的接縫時請求對應的 fixture：
+    `real_notices`（告知）、`real_log`（對話紀錄）、`real_quota`（上限與用量）、`real_persona`（伺服器補充說明）。
+    A-03 的頻道開關與封鎖只看記憶體，未設定時就是 A-02 的預設，不需要隔離。"""
+    from starlib.ai_chat import log, notices, persona, quota
 
-    monkeypatch.setattr(notices, "take_notices", lambda user_id, candidates: [])
+    names = set(request.fixturenames)
+    if "real_notices" not in names:
+        patch_seam(monkeypatch, notices, "take_notices", lambda user_id, candidates: [])
+    if "real_log" not in names:
+        patch_seam(monkeypatch, log, "record_exchange", lambda ex: None)
+    if "real_quota" not in names:
+        patch_seam(monkeypatch, quota, "check", lambda guild_id, user_id: "ok")
+        patch_seam(monkeypatch, quota, "check_guild", lambda guild_id: "ok")
+        patch_seam(monkeypatch, quota, "record", lambda guild_id, user_id, tokens, *, count_call: None)
+    if "real_persona" not in names:
+        # A-05 才新增；system_prompt 經模組全域的 get_supplement 讀補充說明
+        monkeypatch.setattr(persona, "get_supplement", lambda guild_id: None, raising=False)
 
 
 @pytest.fixture
@@ -126,3 +137,18 @@ def real_notices():
                 text("DELETE FROM ai_chat.ai_member_notice WHERE user_id = ANY(:ids)"),
                 {"ids": users},
             )
+
+
+@pytest.fixture
+def real_log():
+    """用真的 `log.record_exchange`；資料的清理由使用的測試負責。"""
+
+
+@pytest.fixture
+def real_quota():
+    """用真的 `quota.check`／`check_guild`／`record`；資料與記憶體狀態的還原由使用的測試負責。"""
+
+
+@pytest.fixture
+def real_persona():
+    """用真的 `persona.get_supplement`；資料的清理由使用的測試負責。"""
