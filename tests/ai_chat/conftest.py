@@ -121,6 +121,7 @@ def _isolate_later_seams(request, monkeypatch):
         patch_seam(monkeypatch, quota, "check", lambda guild_id, user_id: "ok")
         patch_seam(monkeypatch, quota, "check_guild", lambda guild_id: "ok")
         patch_seam(monkeypatch, quota, "record", lambda guild_id, user_id, tokens, *, count_call: None)
+        patch_seam(monkeypatch, quota, "record_key_calls", lambda calls: None)
     if "real_persona" not in names:
         # A-05 才新增；system_prompt 經模組全域的 get_supplement 讀補充說明
         monkeypatch.setattr(persona, "get_supplement", lambda guild_id: None, raising=False)
