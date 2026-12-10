@@ -135,7 +135,7 @@ graph LR
   - 正式與本機 DB 各插入一組 `Credential(type=Bearer_Token, source=APIType.Google, source_seq=6, client_name="discord_ai_chat")` 與 `AccessToken`；`tests/helpers/seed.py` 的 `_CREDENTIALS` 加同一列。部署說明寫在卡上（INSERT SQL）。
 - 後端：
   - `starlib/ai_chat/model.py`：`chat_model() -> GoogleModel`，第一次呼叫才讀 key 建立並快取（不在 import 時查 DB）；`GoogleModelSettings` 的 safety 一律 `BLOCK_MEDIUM_AND_ABOVE`，`model_settings()` 回傳它，所有 agent 都經這個函式取得，不在別處建 `GoogleModel`。
-  - `starlib/ai_chat/persona.md`：星羽的共用角色設定，bot 擁有者撰寫，隨程式部署。
+  - `starlib/ai_chat/persona.md`：星羽的共用角色設定，bot 擁有者撰寫，不進 repo，部署時手動放到正式機；repo 附範本 `persona.example.md`。
   - 接縫（各卡填實作，A-02 先寫 no-op 預設與型別）。全部是同步函式，標「讀記憶體」的可直接在 bot loop 呼叫，其餘放 `asyncio.to_thread` 並在 `finally` 呼叫 `sqldb.release_session()`：
     - `starlib/ai_chat/access.py`：`load()`（bot ready 時從 DB 載入）、`guild_enabled(guild_id) -> bool`（讀記憶體，A-02 實作）、`set_guild_enabled(guild_id, enabled)`（寫 DB 再更新記憶體，A-02 實作，A-03 使用）、`channel_enabled(channel_id) -> bool`（讀記憶體，預設 True，A-03 實作）、`user_blocked(user_id) -> bool`（讀記憶體，預設 False，A-03 實作）。
     - `starlib/ai_chat/quota.py`：`check(guild_id, user_id) -> Literal["ok", "limited"]`（讀記憶體，預設 ok）、`check_guild(guild_id) -> Literal["ok", "limited"]`（給主動插話用）、`record(guild_id, user_id: int | None, tokens: int, *, count_call: bool)`（DB；`count_call` 為真時 `calls` 加一，主回覆與主動插話傳 True，記憶抽取傳 False）。A-06 實作。
@@ -184,7 +184,8 @@ graph LR
 - `on_message` 呼叫 `handle_message` 丟例外時記 log、視為 AI 已處理（不出介紹 embed），貢丸防制照跑。
 - 會查 DB 的同步接縫經 `starDiscord/ai_chat/__init__.py` 的 `off_loop` 放 thread，結束時 `release_session()`。
 - 伺服器開關的記憶體集合在 worker thread 寫、bot loop 讀，寫入時整個集合換新，不原地修改。
-- `persona.md` 是 `D:/Ink_Mist_OS/20_Areas/追憶幻境/星羽.md` 的全文，後面另加一節「說話規則」：回覆只寫星羽說出口的話，不寫括號內的動作、神態、服裝或場景描寫，口語、簡短。這是使用者的決定，因為只有原文時 Gemini 會在回覆裡寫括號動作描寫。兩份檔案從此不是逐字相同的副本；原文更新時，同步的是「說話規則」以上的部分，這一節要保留。
+- `persona.md` 是 `D:/Ink_Mist_OS/20_Areas/追憶幻境/星羽.md` 的全文，後面另加一節「說話規則」：回覆只寫星羽說出口的話，不寫括號內的動作、神態、服裝或場景描寫，口語、簡短。這是使用者的決定，因為只有原文時 Gemini 會在回覆裡寫括號動作描寫。原文更新時，同步的是「說話規則」以上的部分，這一節要保留。
+- `persona.md` 不進 repo（`.gitignore` 排除），repo 只附結構範本與「說話規則」的 `persona.example.md`。部署時要手動把 `persona.md` 放到正式機的 `starlib/ai_chat/`；缺檔時 bot 照常啟動，在第一次 AI 回覆時丟 `FileNotFoundError`，訊息提示從 `persona.example.md` 複製。
 - 部署：`ai_chat` schema 與 `ai_guild` 表由 bot 啟動時的 `create_sqldb` 自動建立。正式 DB 要先插入 Gemini key，再開放伺服器（A-03 上線前用 SQL，執行後重啟 bot）：
 
   ```sql
@@ -662,7 +663,7 @@ graph LR
 - A-02：模型用 `gemini-3.6-flash`，與 LINE 防詐同一款。
 - A-02：Discord AI 用新的一組 key（`APIType.Google` seq 6），與 LINE 的 seq 5 分開，用量與額度互不影響。
 - A-02：Gemini safety 門檻用 `BLOCK_MEDIUM_AND_ABOVE`（比 LINE 的 `BLOCK_ONLY_HIGH` 嚴格），❌ 會比較常出現，但公開場合失言的機會較低。
-- A-02：星羽的共用角色設定寫在 repo 的 `starlib/ai_chat/persona.md`，修改要重新部署，ops console 不提供編輯。
+- A-02：星羽的共用角色設定寫在 `starlib/ai_chat/persona.md`，不進 repo，修改要手動更新正式機上的檔案並重啟 bot，ops console 不提供編輯。
 - A-02：bot 的 AI 回覆不會 ping 任何人或身分組（含 @everyone），即使模型輸出了 mention。
 - A-02：回覆超過 2000 字時截斷並以「…」結尾，不分成多則。
 - A-02：回覆鏈最多往上讀 50 則。
