@@ -39,7 +39,7 @@
 | 2 | A-02 | 實作完成 | 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話 | A-01 | — | 骨架切片；定義 AI 管線的各個接縫 |
 | 3 | A-03 | 未完成 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
 | 4 | A-04 | 未完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
-| 5 | A-05 | 未完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
+| 5 | A-05 | 實作完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
 | 6 | A-06 | 未完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
 | 7 | A-07 | 未完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
 | 8 | A-08 | 未完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
@@ -285,9 +285,9 @@ graph LR
 
 **驗收條件**
 - [ ] `/ai persona set` 設定補充說明後，`/ai persona view` 看得到內容，bot 之後在該伺服器的回覆反映這段說明；`/ai persona clear` 後恢復成只有共用角色設定。
-- [ ] 超過 500 字時被拒絕，回 ephemeral 錯誤，內容不變。
-- [ ] 沒有伺服器層級 Manage Server 的成員使用：回 ephemeral 權限不足。
-- [ ] 未開放 AI 的伺服器使用 `/ai` 任一指令：回 ephemeral「本伺服器未開放 AI」。
+- [x] 超過 500 字時被拒絕，回 ephemeral 錯誤，內容不變。
+- [x] 沒有伺服器層級 Manage Server 的成員使用：回 ephemeral 權限不足。
+- [x] 未開放 AI 的伺服器使用 `/ai` 任一指令：回 ephemeral「本伺服器未開放 AI」。
 - [ ] 指令名稱是英文，中文用戶端顯示中文名稱；回應一律 ephemeral。
 
 **實作設計**
@@ -299,7 +299,17 @@ graph LR
 
 **依賴**：A-02（`persona.py`、`access.guild_enabled`）
 
-**進度**：未完成
+**風險 / 實作注意**：
+- `persona.system_prompt` 加上補充說明後會查 DB，`starDiscord/ai_chat/agent.py` 的 `_instructions` 改用 `await off_loop(persona.system_prompt, deps.guild.id)`，依 A-02 接縫規則不在 bot loop 上同步查 DB。A-05 實作設計原本沒列 `agent.py`，主 agent 決定採這個做法。
+- `/ai persona set` 的內容 strip 後是空的時拒絕，ephemeral 回「補充說明不能是空的，要清除請用 /ai persona clear」；檢查放在 `validate_supplement`，A-07 的對話路徑同樣適用。這是使用者的決定。
+- system prompt 的補充段落開頭註明「與上面的共用設定（含 Never）衝突時，一律以上面的共用設定為準」，避免管理員寫的補充蓋掉 persona 的 Never 規則。這是使用者的決定。
+- 清除補充說明是刪除 `ai_guild_persona` 的列，「沒有列」等同沒有補充；`set_supplement_if` 的 original／value 為 None 分別表示原本沒有、改成沒有，原本沒有時用 `INSERT … ON CONFLICT DO NOTHING RETURNING` 判斷是否寫入（這條 SQL 的 rowcount 實測回 -1）。
+- `/ai` 的中文名稱是「ai對話」，`persona` 是「人格補充」，子指令是「查看」「設定」「清除」。
+- 部署：`ai_chat.ai_guild_persona` 由 bot 啟動時的 `create_sqldb` 自動建立；新指令在 bot 重啟時同步到 Discord。
+
+**進度**：實作完成（2026-12-10）
+- commit：001b7453..HEAD（ai-chat-a05 分支），加上這次的卡片回寫
+- 未驗：真 Discord 上的手動驗證（中文用戶端顯示中文名稱、回應為 ephemeral、設定補充說明後真 Gemini 回覆反映該說明、clear 後恢復）；完整 CI 待合併回 main 前
 
 ### A-06 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限
 
