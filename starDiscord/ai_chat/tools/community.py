@@ -24,7 +24,7 @@ Platform = Literal["twitch", "youtube", "twitter"]
 Action = Literal["add", "update", "delete"]
 CommunityKey = Literal["community:1", "community:2", "community:3", "community:4", "community:5"]
 
-#: 提案上自訂文字最多顯示幾字：多項各帶舊值與新值，全文會超過 embed 的 4096 字上限
+#: 單項預覽的長度；整則的總長由 `proposal.py` 控制
 MESSAGE_PREVIEW = 100
 PUSH_FAILED_NOTE = "YouTube 即時推播訂閱失敗"
 

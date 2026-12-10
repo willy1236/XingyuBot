@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from starlib import sqldb as real_sqldb
 from starlib.ai_chat import log, memory, model, notices, quota
+from starlib.notify_fields import CHANNEL_SPECS
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
     make_channel,
@@ -167,15 +168,35 @@ def test_endless_tool_calls_are_cut_off(bot, scene, usage):
     msg.add_reaction.assert_awaited_once_with("❌")
 
 
+def one_proposal_per_request(channel_id, count):
+    """每次請求只提一項通知頻道變更，提完 `count` 項才回文字。"""
+    types = [spec.key for spec in CHANNEL_SPECS[:count]]
+    sent = []
+
+    def fn(messages, info):
+        if len(sent) < count:
+            sent.append(1)
+            args = {"notify_type": types[len(sent) - 1], "channel_id": str(channel_id)}
+            return ModelResponse(parts=[ToolCallPart("propose_channel_notify", args)])
+        return say(messages, info)
+
+    return fn
+
+
 @pytest.mark.parametrize("error", ["send", "blank"])
 def test_send_failure_still_counts_records_and_reacts(bot, scene, usage, exchanges, error):
     _, channel, member = scene
     msg = mention(bot, channel, member)
-    msg.reply = AsyncMock(
-        side_effect=discord.HTTPException(SimpleNamespace(status=400, reason="Bad Request"), "Invalid Form Body")
-    )
+    output = "   " if error == "blank" else "好喔"
 
-    assert run(bot, msg, say) is True
+    def reject(content, **kwargs):
+        # blank：Discord 只拒收空白內容
+        if error == "send" or not content.strip():
+            raise discord.HTTPException(SimpleNamespace(status=400, reason="Bad Request"), "Invalid Form Body")
+
+    msg.reply = AsyncMock(side_effect=reject)
+
+    assert run(bot, msg, lambda m, i: ModelResponse(parts=[TextPart(output)])) is True
 
     assert usage() == 1
     assert [e.outcome for e in exchanges] == ["error"]
@@ -362,3 +383,40 @@ def test_meatball_timeout_does_not_wait_for_the_ai_reply(bot, enable_ai, monkeyp
         asyncio.run(bot_event.event(bot).on_message(msg))
 
     assert timed_out_when_model_ran == [1]
+
+
+def test_hitting_the_request_limit_still_posts_the_collected_proposal(bot, scene, usage, exchanges, monkeypatch):
+    from starDiscord.ai_chat import pipeline
+    from starDiscord.ai_chat.proposal import ProposalView
+
+    posted = []
+
+    async def post(self, send, channel_id):
+        posted.append(len(self.items))
+        return await send()
+
+    monkeypatch.setattr(ProposalView, "post", post)
+    _, channel, member = scene
+    member.guild_permissions = discord.Permissions(manage_channels=True)
+    msg = mention(bot, channel, member, "把這些通知都改到 #公告")
+
+    run(bot, msg, one_proposal_per_request(channel.id, 5))
+
+    assert posted == [5]
+    assert pipeline.PARTIAL_PROPOSAL in msg.reply.await_args.args[0]
+    msg.add_reaction.assert_not_awaited()
+    assert [e.outcome for e in exchanges] == ["replied"]
+    assert usage() == 5
+
+
+def test_model_is_told_to_propose_all_changes_at_once(bot, scene):
+    _, channel, member = scene
+    seen = []
+
+    def fn(messages, info):
+        seen.append(info.instructions)
+        return say(messages, info)
+
+    run(bot, mention(bot, channel, member), fn)
+
+    assert "同一次回應裡一起呼叫工具" in seen[0]
