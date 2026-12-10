@@ -146,7 +146,7 @@ graph LR
     - `starDiscord/ai_chat/safety.py`：`async report_blocked(bot, event: BlockedEvent)`（預設 no-op，A-10 實作）。`BlockedEvent`：`guild_id`、`channel_id`、`user_id | None`、`kind`、`trigger_message_id`、`context: str`（送給模型的完整對話文字）、`detail: str`。
     - `starlib/ai_chat/proactive_channels.py`：`load()`、`is_proactive_channel(channel_id) -> bool`（讀記憶體，預設 False，A-16 實作）。
     - `starlib/ai_chat/scheduled.py`（A-02 實作）：`is_scheduled_channel(guild_id, channel_id) -> bool`，判斷頻道是否為任一 `channel_spec(type).scheduled` 為真的 `notify_channel` 列的頻道。以伺服器為單位快取 60 秒（`TTLCache`），沒命中時在 thread 查 DB；種類判斷用 A-01 的 `starlib.notify_fields`，不另寫種類清單。A-16 與 `/ai channels` 共用。
-  - 啟動：`starDiscord/ai_chat/lifecycle.py` 的 `async on_ready()` 依序在 thread 呼叫 `access.load()`、`quota.load()`、`proactive_channels.load()`（`quota.load` 在 A-02 是 no-op，由 A-06 實作），由 A-02 新增的 `starDiscord/cmds/ai_chat.py`（cog `AIChat`）的 `on_ready` 呼叫，不受 `debug_mode` 影響。之後的卡只實作各自模組的 `load()`，不改 `lifecycle.py`、`task.py`。
+  - 啟動：`starDiscord/ai_chat/lifecycle.py` 的 `async on_ready()` 依序在 thread 呼叫 `access.load()`、`quota.load()`、`proactive_channels.load()`（`quota.load` 在 A-02 是 no-op，由 A-06 實作），由 A-02 新增的 `starDiscord/cmds/ai_chat.py`（cog `AIChat`）的 `on_ready` 呼叫，不受 `debug_mode` 影響。三個 `load()` 各自攔例外並記 error log（送 Sentry），一個失敗不影響其他兩個；不重試，下次 `on_ready` 才再載入。之後的卡只實作各自模組的 `load()`，不改 `lifecycle.py`、`task.py`。
   - 頻道 ID：訊息在 thread 裡時，頻道開關、定時通知、插話頻道的判斷一律用父頻道的 ID（`channel.parent_id`），對話紀錄則記實際的 thread ID。
   - `starDiscord/ai_chat/agent.py`：`ChatDeps` dataclass（`bot`、`guild`、`channel`、`speaker: discord.Member`、`trigger: discord.Message`）；`reply_agent` 用 `chat_model()`、`model_settings()`，system prompt 由 `persona.system_prompt` 加上 `memory.context_for` 組成；tools 由 `starDiscord/ai_chat/tools/` 套件的每個模組的 `TOOLS: list[Tool[ChatDeps]]` 收集（`pkgutil.iter_modules`，同後台 router 的作法），A-02 時套件是空的。加 tool 一律在這個套件新增模組，不改 `agent.py`。
   - tool 參數與 agent 結構化輸出（`output_type`）裡的 Discord ID（頻道、身分組、成員、訊息）一律宣告為 `str`，在程式內轉 int，轉不了就回錯誤訊息給模型或放棄。Gemini function call 的參數經 protobuf Struct 傳遞，數字是 double，19 位數的 snowflake 會失去精度；Pydantic AI 的結構化輸出預設也走 output tool。測試檢查：所有 `TOOLS` 的參數 schema 與所有 agent 的 `output_type` schema 裡，名稱以 `_id` 或 `_ids` 結尾的欄位都必須是字串型別。
@@ -226,7 +226,7 @@ graph LR
   - `ai_channel_disabled`：`channel_id` bigint PK、`guild_id` bigint、`disabled_at`。
   - `ai_blocked_user`：`user_id` bigint PK、`blocked_at`、`note` varchar(200) nullable。
 - 後端：
-  - `starlib/ai_chat/access.py` 實作 `channel_enabled`、`user_blocked`，新增 `set_channel_enabled(guild_id, channel_id, enabled)`、`set_blocked(user_id, blocked, note=None)`、`list_blocked()`；寫 DB 後更新記憶體集合。
+  - `starlib/ai_chat/access.py` 實作 `channel_enabled`、`user_blocked`，新增 `set_channel_enabled(guild_id, channel_id, enabled)`、`set_blocked(user_id, blocked, note=None)`、`list_blocked()`；寫 DB 後更新記憶體集合。寫入與 `load()` 全程持有同一把 `threading.Lock`，`load()` 三個查詢都成功才一起換掉記憶體集合。
   - `starServer/dashboard/ops_ai.py`（`router = APIRouter(prefix="/dashboard/ops/ai")`，全部 `Depends(require_bot_owner)`）：
     - `GET /guilds`：bot 所在每個伺服器的 id、名稱、圖示、`enabled`、已關閉的頻道（id、名稱），經 `bot.submit` 讀快取。
     - `PUT /guilds/{guild_id}` body `{enabled}`；bot 不在該伺服器回 404 `bot_not_in_guild`。
@@ -242,13 +242,14 @@ graph LR
 **依賴**：A-02（`access.py` 與 `ai_guild`）
 
 **風險 / 實作注意**：記憶體集合在 bot loop 讀、在 `run_db` 的 worker thread 寫；用整個集合替換（新物件指派）而不是原地修改，避免讀到一半的狀態。
+- 寫入之間、寫入與 `load()` 之間靠 `access` 的鎖序列化，否則後指派的集合會蓋掉先指派的，封鎖或關閉寫進了 DB 卻沒有生效。讀取不取鎖。鎖只在單一 process 內有效，直接改 DB 要重啟 bot 才生效。
 - 頻道開關可選的類型是文字（含公告）、語音、舞台、論壇頻道，即 AI 觸發頻道本身或其討論串父頻道可能的類型；頻道回應帶 `type`（`text`、`voice`、`stage`、`forum`）。這是使用者的決定，理由是只列文字頻道時，語音、舞台頻道的文字聊天與論壇討論串無法單獨關閉。
-- 錯誤碼：ID 格式錯誤 400 `invalid_id`（沿用 `ops_discord._parse_id`）；頻道不存在、不屬於該伺服器或類型不可選 404 `channel_not_found`；note 超過 200 字 400 `invalid_field`（`field: "note"`、`reason`）；bot 未 ready 503 `bot_unavailable`，但 `GET /blocks` 不回 503，名稱改回 null。權限檢查掛在 router 的 dependency，非 owner 一律先得到 403，不看 ID 格式。
+- 錯誤碼：ID 格式錯誤 400 `invalid_id`（沿用 `ops_discord._parse_id`）；頻道不存在、不屬於該伺服器或類型不可選 404 `channel_not_found`；note 超過 200 字 400 `invalid_field`（`field: "note"`、`reason`）；bot 未 ready 503 `bot_unavailable`，但 `GET /blocks` 不回 503，名稱改回 null。權限檢查掛在 router 的 dependency，非 owner 一律先得到 403，不看 ID 格式。`ai_blocked_user.user_id` 是 signed bigint，超過 2^63-1 的使用者 ID：`PUT /blocks` 回 400 `invalid_id`，`DELETE /blocks` 直接回 204。
 - 重複封鎖同一個使用者只更新 note、保留原本的 `blocked_at`；note 前後空白去掉，空字串存 null；解除未封鎖的使用者也回 204。
 - 已刪除頻道留下的 `ai_channel_disabled` 列不列出也不清除，不影響任何行為；`GET /guilds` 的已關閉頻道取自 bot 快取中仍存在的頻道。
 - 回應欄位：伺服器 `{id, name, icon_url, enabled, disabled_channels: [{id, name}]}`、頻道 `{id, name, type, enabled}`、封鎖 `{user_id, name, note, blocked_at}`，ID 一律字串；清單包在 `{"guilds": [...]}`、`{"channels": [...]}`、`{"blocks": [...]}`。`PUT /guilds/{id}` 回該伺服器、`PUT .../channels/{id}` 回該頻道、`PUT /blocks/{id}` 回該筆封鎖。
 - 前端共用的 `dashboardFetch`（domalyze_frontend `lib/dashboard-api.ts`）收到 `bot_not_in_guild` 時會 alert 並整頁導回 `/dashboard/guilds`；ops 頁載入清單後 bot 剛好離開該伺服器時切換開關會被帶離 ops console。使用者決定先不改。
-- 封鎖清單拆到 `components/dashboard/ops/ops-ai-blocks.tsx`，在伺服器清單載入成功後才渲染，不是 bot owner 時只顯示一次 `OpsForbidden`。
+- 封鎖清單拆到 `components/dashboard/ops/ops-ai-blocks.tsx`，在伺服器清單的請求有結果後才渲染，不是 bot owner 時只顯示一次 `OpsForbidden`；伺服器清單載入失敗（例如 bot 未 ready）時封鎖清單照常可用。
 
 **進度**：實作完成（2026-12-10）
 - commit：24003e94..e4070de5（後端）；domalyze_frontend 分支 ai-chat-frontend 10098c7..1f9b82f（前端）
