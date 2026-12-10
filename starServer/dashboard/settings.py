@@ -6,6 +6,7 @@ PUT /dashboard/guilds/{id}/settings   body `{values, original}`，回傳同 GET
 權限一律經 `require_section(Section.SETTINGS)`（Manage Server）。values、original 的欄位都可省略：只寫入、比對有帶的欄位，
 values 裡的欄位 original 也要帶。修改用條件式寫入（WHERE 帶原始值），後到的一定被擋下並回 409 conflict。
 資料庫欄位可為 NULL 或沒有設定列，一律視為預設值（語音時數統計關閉、自動禁言不啟用、3 次、10 分鐘），GET 回的是有效值。
+寫入與驗證在 `starDiscord.setting_changes.server_settings`，與 AI 提案共用。
 """
 
 from dataclasses import asdict
@@ -14,11 +15,11 @@ import discord
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from starlib import sqldb
-from starlib.auto_timeout import effective_setting, moderate_members_issue, valid_seconds, valid_times
-from starlib.exceptions import DataExistError
+from starDiscord.setting_changes import server_settings
+from starDiscord.setting_changes.errors import SettingConflict, SettingError
+from starlib.auto_timeout import moderate_members_issue
 
-from .access import Section, on_guild, require_section
+from .access import Section, on_guild, on_guild_async, require_section
 from .conflict import Conflict
 from .db import run_db
 from .errors import DashboardError
@@ -27,27 +28,6 @@ from .voice_ranking import member_json, minutes, ranking
 router = APIRouter(prefix="/dashboard")
 
 LEADERBOARD_SIZE = 20
-
-
-#: 對外欄位 -> 資料表欄位
-_COLUMNS = {
-    "voice_time_counter": "voice_time_counter",
-    "auto_timeout_enabled": "auto_timeout_enabled",
-    "auto_timeout_times": "timeout_after_warning_times",
-    "auto_timeout_seconds": "auto_timeout_seconds",
-}
-
-
-def _current_values(guild_id: int) -> dict[str, bool | int]:
-    """資料庫目前的有效設定（欄位同 original，NULL 與沒有設定列已換成預設值）。同步 DB，要經 run_db。"""
-    row = sqldb.get_guild_setting_fresh(guild_id)
-    auto = effective_setting(row)
-    return {
-        "voice_time_counter": bool(row.voice_time_counter) if row is not None else False,
-        "auto_timeout_enabled": auto.enabled,
-        "auto_timeout_times": auto.times,
-        "auto_timeout_seconds": auto.seconds,
-    }
 
 
 def _leaderboard(guild: discord.Guild) -> list[dict]:
@@ -59,7 +39,7 @@ def _leaderboard(guild: discord.Guild) -> list[dict]:
 
 
 async def _response(guild_id: int) -> dict:
-    values = await run_db(lambda: _current_values(guild_id))
+    values = await run_db(lambda: server_settings.current(guild_id))
 
     def _read(guild: discord.Guild) -> tuple[list[dict], list[dict]]:
         issue = moderate_members_issue(guild)
@@ -91,40 +71,21 @@ class PutBody(BaseModel):
     original: SettingValues
 
 
-def _validate(values: dict[str, bool | int], original: dict[str, bool | int]) -> None:
-    if not values or not values.keys() <= original.keys():
-        raise DashboardError(400, "invalid_request")
-    if "auto_timeout_times" in values and not valid_times(values["auto_timeout_times"]):
-        raise DashboardError(400, "invalid_request", field="auto_timeout_times")
-    if "auto_timeout_seconds" in values and not valid_seconds(values["auto_timeout_seconds"]):
-        raise DashboardError(400, "invalid_request", field="auto_timeout_seconds")
+def _to_dashboard_error(e: SettingError) -> DashboardError:
+    if isinstance(e, SettingConflict):
+        return Conflict(e.current).to_error()
+    # 沒有指到特定欄位時回應不帶 field
+    return DashboardError(400, e.code, **({} if e.field is None else {"field": e.field}))
 
 
 @router.put("/guilds/{guild_id}/settings")
 async def put_settings(body: PutBody, guild_id: int = Depends(require_section(Section.SETTINGS))):
     values = body.values.provided()
     original = body.original.provided()
-    _validate(values, original)
-    db_values = {_COLUMNS[k]: v for k, v in values.items()}
-    db_original = {_COLUMNS[k]: v for k, v in original.items()}
-
-    def _write() -> None:
-        def conflict() -> DashboardError:
-            current = _current_values(guild_id)
-            return Conflict({k: current[k] for k in original}).to_error()
-
-        if sqldb.get_guild_setting_fresh(guild_id) is None:
-            # 沒有設定列等同全部預設值：original 與目前（預設）值一致才能新增，否則是別人改過
-            current = _current_values(guild_id)
-            if any(current[k] != v for k, v in original.items()):
-                raise conflict()
-            try:
-                sqldb.insert_guild_setting(guild_id, db_values)
-            except DataExistError:
-                raise conflict() from None
-        elif sqldb.update_guild_setting_if(guild_id, db_original, db_values) == 0:
-            raise conflict()
-        sqldb.refresh_voice_time_counter_cache()
-
-    await run_db(_write)
+    try:
+        # 數值檢查不需要 bot：先擋，bot 不可用時仍回 400
+        server_settings.validate(values, original)
+        await on_guild_async(guild_id, lambda guild: server_settings.save(guild, values, original))
+    except SettingError as e:
+        raise _to_dashboard_error(e) from None
     return await _response(guild_id)
