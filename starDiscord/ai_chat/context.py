@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import discord
 
 #: 回覆鏈最多往上幾層；沒在快取的每層要一次 fetch_message
@@ -10,6 +12,8 @@ HISTORY_LIMIT = 20
 
 TRIGGER_MARK = "【觸發訊息】"
 REPLIED_MARK = "【觸發訊息回覆的訊息】"
+
+_CHANNEL_OR_ROLE = re.compile(r"(<(?:#|@&)\d+>)")
 
 
 async def build(message: discord.Message) -> str:
@@ -54,8 +58,30 @@ async def parent_of(message: discord.Message) -> discord.Message | None:
         return None
 
 
+def _content(m: discord.Message) -> str:
+    """像 `clean_content` 把 mention 換成名稱，但頻道與身分組後面保留原始 mention：設定類 tool 要靠它取得 ID。
+
+    不能對整段套 `escape_mentions`，它會把 `<@&id>` 打斷，模型就無法原樣輸出。
+    """
+    members = {str(u.id): f"@{u.display_name}" for u in m.mentions}
+    parts = _CHANNEL_OR_ROLE.split(m.content)
+    for i, part in enumerate(parts):
+        if i % 2:
+            target = int(part.strip("<#@&>"))
+            if part.startswith("<#"):
+                found, sign = m.guild.get_channel_or_thread(target), "#"
+            else:
+                found, sign = m.guild.get_role(target), "@"
+            if found is not None:
+                parts[i] = f"{discord.utils.escape_mentions(sign + found.name)} {part}"
+        else:
+            part = re.sub(r"<@!?(\d+)>", lambda ref: members.get(ref[1], ref[0]), part)
+            parts[i] = discord.utils.escape_mentions(part)
+    return "".join(parts)
+
+
 def format_message(m: discord.Message) -> str:
-    text = m.clean_content
+    text = _content(m)
     for embed in m.embeds:
         embed_text = "：".join(t for t in (embed.title, embed.description) if t)
         if embed_text:
