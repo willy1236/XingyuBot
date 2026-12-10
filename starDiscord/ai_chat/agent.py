@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import logging
 import pkgutil
+from functools import cache
+from typing import Any
 
 import discord
 from pydantic_ai import Agent, RunContext, Tool
@@ -13,13 +16,28 @@ from pydantic_ai.exceptions import ModelUnavailableError
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import ModelRequestContext
 
-from starlib.ai_chat import memory, persona
+from starlib.ai_chat import config_version, memory, persona
+from starlib.ai_chat.model import CHAT_TIMEOUT_SECONDS, MODEL_NAME, model_settings
 
 from . import off_loop, tools
 from .deps import ChatChannel, ChatDeps
 from .tools.mcserver import serves_mcserver
 
-__all__ = ["MCSERVER_RULES", "NO_MCSERVER_RULE", "SETTING_RULES", "ChatChannel", "ChatDeps", "reply_agent", "situation"]
+__all__ = [
+    "MCSERVER_RULES",
+    "NO_MCSERVER_RULE",
+    "REQUEST_LIMIT",
+    "SETTING_RULES",
+    "ChatChannel",
+    "ChatDeps",
+    "reply_agent",
+    "situation",
+]
+
+_log = logging.getLogger(__name__)
+
+#: 一次觸發最多送幾次模型請求（tool 輪次加最後的文字）；超過時 run 失敗
+REQUEST_LIMIT = 5
 
 #: 模型暫時不可用（503）時，隔這麼久重試一次。執行時讀取，測試會 monkeypatch
 RETRY_DELAY_SECONDS = 3.0
@@ -77,6 +95,7 @@ class _ModelRequests(AbstractCapability[ChatDeps]):
         self, ctx: RunContext[ChatDeps], request_context: ModelRequestContext
     ) -> ModelRequestContext:
         ctx.deps.model_requests += 1
+        ctx.deps.sent_requests += 1
         return request_context
 
     async def on_model_request_error(
@@ -92,6 +111,7 @@ class _ModelRequests(AbstractCapability[ChatDeps]):
         # 只重送這一個請求：重跑整個 run 會讓 tool 做過的事（例如收集提案）再做一次。
         # `wrap_model_request` 的 handler 只能呼叫一次，所以直接呼叫模型
         ctx.deps.model_requests += 1
+        ctx.deps.sent_requests += 1
         try:
             return await request_context.model.request(
                 request_context.messages, request_context.model_settings, request_context.model_request_parameters
@@ -101,16 +121,52 @@ class _ModelRequests(AbstractCapability[ChatDeps]):
             raise
 
 
+_TOOLS = _collect_tools()
+
 # retries output=0：空回應不再打第二次模型，直接當失敗（驗收條件「不重試」）
 # RaiseContentFilterError：safety 在已產出部分文字後才觸發時，也丟例外，不把半截文字回出去
 reply_agent = Agent(
     None,
     deps_type=ChatDeps,
     output_type=str,
-    tools=_collect_tools(),
+    tools=_TOOLS,
     retries={"output": 0},
     capabilities=[RaiseContentFilterError(), _ModelRequests()],
 )
+
+
+@cache
+def _base_config() -> dict[str, Any]:
+    """全域設定版本的內容：與伺服器無關，行程內只組一次。讀 persona.md，放 thread。"""
+    return {
+        "persona": persona.shared_persona(),
+        "rules": {
+            "SETTING_RULES": SETTING_RULES,
+            "MCSERVER_RULES": MCSERVER_RULES,
+            "NO_MCSERVER_RULE": NO_MCSERVER_RULE,
+        },
+        "supplement_framing": {
+            "SUPPLEMENT_HEADING": persona.SUPPLEMENT_HEADING,
+            "SUPPLEMENT_PREAMBLE": persona.SUPPLEMENT_PREAMBLE,
+        },
+        "tools": [
+            {"name": t.name, "description": t.description, "parameters": t.function_schema.json_schema}
+            for t in sorted(_TOOLS, key=lambda t: t.name)
+        ],
+        "model": MODEL_NAME,
+        "safety": model_settings().get("google_safety_settings"),
+        "chat_timeout": CHAT_TIMEOUT_SECONDS,
+        "request_limit": REQUEST_LIMIT,
+    }
+
+
+def _register_version(supplement: str | None, serves: bool) -> str | None:
+    """版本只供事後分析，算不出來不能擋住回覆。"""
+    try:
+        return config_version.register(_base_config(), supplement, serves)
+    except Exception:
+        _log.exception("config version unavailable")
+        return None
 
 
 @reply_agent.instructions
@@ -118,12 +174,11 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     deps = ctx.deps
     # 情境說明放在記憶之前：記憶講的是「這位成員」，要先說清楚成員是誰
     # system_prompt 會查伺服器的補充說明（DB），放 thread
-    parts = [
-        await off_loop(persona.system_prompt, deps.guild.id),
-        situation(deps),
-        SETTING_RULES,
-        MCSERVER_RULES if serves_mcserver(deps.guild.id) else NO_MCSERVER_RULE,
-    ]
+    prompt = await off_loop(persona.system_prompt, deps.guild.id)
+    serves = serves_mcserver(deps.guild.id)
+    supplement = prompt.supplement if isinstance(prompt, persona.SystemPrompt) else None
+    deps.config_version = await off_loop(_register_version, supplement, serves)
+    parts = [prompt, situation(deps), SETTING_RULES, MCSERVER_RULES if serves else NO_MCSERVER_RULE]
     remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id)
     if remembered:
         parts.append(remembered)

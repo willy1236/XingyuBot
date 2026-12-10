@@ -11,7 +11,20 @@ import re
 from typing import Literal
 
 from google.genai.types import HarmBlockThreshold, HarmCategory
-from pydantic_ai.exceptions import ContentFilterError
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    ModelConnectionError,
+    ModelContextWindowExceededError,
+    ModelQuotaExceededError,
+    ModelRateLimitError,
+    ModelRequestTimeout,
+    ModelTimeoutError,
+    ModelUnavailableError,
+    RunTimedOut,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.models.google import GoogleModel, GoogleModelSettings
 from pydantic_ai.providers.google import GoogleProvider
 
@@ -75,19 +88,46 @@ _REASON_IN_MESSAGE = re.compile(r"(Finish|Block) reason: '([A-Z_]+)'")
 _BODY_SEPARATOR = ", body:\n"
 
 
-def classify_failure(exc: BaseException) -> Literal["safety", "error"]:
-    """模型呼叫失敗的分類。
+#: 失敗原因；`send_failed` 由 pipeline 在回覆送不出去時指定，其餘由 `classify_failure` 產生
+FailureKind = Literal[
+    "safety",
+    "request_limit",
+    "timeout",
+    "unavailable",
+    "rate_limited",
+    "context_too_long",
+    "connection",
+    "api_error",
+    "bad_response",
+    "internal",
+    "send_failed",
+]
+
+# 由上往下取第一個符合的：子類要排在父類前面（`ModelTimeoutError` 也是 `ModelConnectionError`）
+_FAILURE_TYPES: tuple[tuple[tuple[type[BaseException], ...], FailureKind], ...] = (
+    ((UsageLimitExceeded,), "request_limit"),
+    ((ModelTimeoutError, ModelRequestTimeout, RunTimedOut, TimeoutError), "timeout"),
+    ((ModelUnavailableError,), "unavailable"),
+    ((ModelRateLimitError, ModelQuotaExceededError), "rate_limited"),
+    ((ModelContextWindowExceededError,), "context_too_long"),
+    ((ModelConnectionError,), "connection"),
+    ((ModelAPIError,), "api_error"),
+    ((UnexpectedModelBehavior,), "bad_response"),
+)
+
+
+def classify_failure(exc: BaseException) -> FailureKind:
+    """模型呼叫失敗的分類，是唯一的分類函式。
 
     Gemini 擋下內容時 HTTP 仍是 200，Pydantic AI 丟 `ContentFilterError`，原因在 body（序列化的 ModelResponse）
     的 `provider_details`：回應被擋是 `finish_reason`，prompt 被擋是 `block_reason`（任何值都算 safety）。
-    API 錯誤（`ModelAPIError` 家族）與其他例外一律是 error。
+    其他原因的 `ContentFilterError` 是 bad_response。
     """
-    if not isinstance(exc, ContentFilterError):
-        return "error"
-    finish_reason, block_reason = _reasons(exc)
-    if block_reason is not None or finish_reason in _SAFETY_FINISH_REASONS:
-        return "safety"
-    return "error"
+    if isinstance(exc, ContentFilterError):
+        finish_reason, block_reason = _reasons(exc)
+        if block_reason is not None or finish_reason in _SAFETY_FINISH_REASONS:
+            return "safety"
+    return next((kind for types, kind in _FAILURE_TYPES if isinstance(exc, types)), "internal")
 
 
 def failure_reason(detail: str) -> str | None:

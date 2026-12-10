@@ -9,6 +9,7 @@ from typing import Literal
 from sqlalchemy import delete, update
 from sqlmodel import Session, col, select
 
+from starlib.ai_chat.model import FailureKind
 from starlib.database import AIMessageLog, sqldb
 from starlib.utils import nowtz
 
@@ -31,6 +32,13 @@ class Exchange:
     reply_message_id: int | None
     reply_content: str | None
     outcome: Literal["replied", "limited", "error", "safety_blocked"]
+    failure_kind: FailureKind | None = None
+    #: 主模型的請求次數，含 503
+    sent_requests: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    duration_ms: int | None = None
+    config_version: str | None = None
 
 
 def _cutoff() -> datetime:
@@ -52,6 +60,12 @@ def record_exchange(ex: Exchange) -> None:
                 reply_message_id=ex.reply_message_id,
                 reply_content=ex.reply_content,
                 outcome=ex.outcome,
+                failure_kind=ex.failure_kind,
+                sent_requests=ex.sent_requests,
+                input_tokens=ex.input_tokens,
+                output_tokens=ex.output_tokens,
+                duration_ms=ex.duration_ms,
+                config_version=ex.config_version,
             )
         )
         sqldb.commit()
