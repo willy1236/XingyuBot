@@ -671,6 +671,45 @@ class AIGuildPersona(AIChatSchema, table=True):
     updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
 
 
+class AIRuntimeConfig(AIChatSchema, table=True):
+    """AI 用量上限設定，只有 id=1 一列；沒有列時用 `starlib.ai_chat.quota` 的預設值"""
+
+    __tablename__ = "ai_runtime_config"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_ai_runtime_config_single_row"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int = Field(sa_column=Column(Integer, primary_key=True, autoincrement=False))
+    daily_token_limit: int = Field(sa_column=Column(Integer, nullable=False))
+    per_minute_limit: int = Field(sa_column=Column(Integer, nullable=False))
+    proactive_cooldown_seconds: int = Field(sa_column=Column(Integer, nullable=False))
+    daily_call_limit: int = Field(sa_column=Column(Integer, nullable=False))
+    updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIUsageDaily(AIChatSchema, table=True):
+    """每個台灣日期、伺服器、成員的 AI 用量；主動插話記在 user_id=0。永久保留。"""
+
+    __tablename__ = "ai_usage_daily"
+
+    day: date = Field(sa_column=Column(Date, primary_key=True))
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    calls: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+    tokens: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+    limited: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+
+
+class AIKeyUsageDaily(AIChatSchema, table=True):
+    """整把 Gemini key 每個太平洋日期的呼叫次數（Google 的每日次數在太平洋時間午夜重置）"""
+
+    __tablename__ = "ai_key_usage_daily"
+
+    day: date = Field(sa_column=Column(Date, primary_key=True))
+    calls: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 

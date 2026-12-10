@@ -40,7 +40,7 @@
 | 3 | A-03 | 部分完成 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
 | 4 | A-04 | 實作完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
 | 5 | A-05 | 實作完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
-| 6 | A-06 | 未完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
+| 6 | A-06 | 部分完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
 | 7 | A-07 | 未完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
 | 8 | A-08 | 未完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
 | 9 | A-09 | 未完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
@@ -328,39 +328,60 @@ graph LR
 
 ### A-06 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限
 
-**使用者價值**：bot 擁有者能控制 Gemini 費用，看得到哪個伺服器、哪個成員用最多，也能即時調整上限與主動插話的冷卻時間。
+**使用者價值**：bot 擁有者能控制 Gemini 費用與免費方案的每日次數，看得到哪個伺服器、哪個成員用最多，也能即時調整上限與主動插話的冷卻時間。
 
 **範圍**
-- 包含：每伺服器每日 token 上限、每人每分鐘次數上限、⏳、用量統計、ops console 的「用量」頁（查看用量、調整三個數值）。
+- 包含：每伺服器每日 token 上限、每人每分鐘次數上限、整把 Gemini key 每日呼叫上限、⏳、用量統計、ops console 的「用量」頁（查看用量、調整四個數值）。
 - 不包含：主動插話的冷卻邏輯本身（A-16 讀這裡的設定）。
 
 **驗收條件**
-- [ ] 成員一分鐘內觸發超過上限次數：觸發訊息出現 ⏳，bot 不回覆；這個計數跨伺服器合併，在伺服器 X 用完後馬上到伺服器 Y 觸發同樣出現 ⏳。
-- [ ] 某伺服器當天 token 用量已達上限：該伺服器成員觸發時出現 ⏳；台灣時間午夜後恢復回應。
+- [x] 成員一分鐘內觸發超過上限次數：觸發訊息出現 ⏳，bot 不回覆；這個計數跨伺服器合併，在伺服器 X 用完後馬上到伺服器 Y 觸發同樣出現 ⏳。
+- [x] 某伺服器當天 token 用量已達上限：該伺服器成員觸發時出現 ⏳；台灣時間午夜後恢復回應。
+- [x] 整把 key 當天（太平洋日期）的呼叫次數（含主動插話）已達上限：每個伺服器的成員觸發時都出現 ⏳，主動插話也不呼叫模型；太平洋時間午夜（台灣下午 3 點或 4 點）後恢復，台灣午夜不重置。
 - [ ] bot 擁有者在用量頁調低每人上限後，不重啟 bot，成員超過新數值就出現 ⏳。
-- [ ] 用量頁可選日期，列出各伺服器的呼叫次數、token 用量、被擋次數、是否已達上限；展開可看各成員的同樣數字。
-- [ ] 用量頁可修改每伺服器每日上限、每人每分鐘上限、主動插話冷卻時間；輸入非正整數時被拒絕。
+- [ ] 用量頁可選日期，列出各伺服器的呼叫次數、token 用量、被擋次數、是否已達上限；展開可看各成員的同樣數字；另顯示整把 key 今天（太平洋日期）的呼叫次數與上限。
+- [ ] 用量頁可修改每伺服器每日上限、每人每分鐘上限、主動插話冷卻時間、整把 key 每日呼叫上限；輸入非正整數時被拒絕。
 
 **實作設計**
 - 資料：
-  - `ai_runtime_config`：單列（`id` 固定 1）：`daily_token_limit` int、`per_minute_limit` int、`proactive_cooldown_seconds` int、`updated_at`。沒有列時用預設值 200000、6、600。
-  - `ai_usage_daily`：PK (`day` date, `guild_id`, `user_id`)，`calls`、`tokens`、`limited`。主動插話的用量記在 `user_id = 0`。
+  - `ai_runtime_config`：單列（`id` 固定 1，`CHECK (id = 1)`）：`daily_token_limit` int、`per_minute_limit` int、`proactive_cooldown_seconds` int、`daily_call_limit` int、`updated_at`。沒有列時用預設值 200000、6、600、490。
+  - `ai_usage_daily`：PK (`day` date, `guild_id`, `user_id`)，`calls`、`tokens`、`limited`。`day` 是台灣日期，主動插話的用量記在 `user_id = 0`。
+  - `ai_key_usage_daily`：`day` date PK（太平洋日期，`America/Los_Angeles`）、`calls` int。整把 key 的呼叫次數，含主動插話。
 - 後端：
   - `starlib/ai_chat/quota.py`：
-    - 記憶體狀態：設定值、每位成員最近 60 秒的觸發時間（`deque`）、每個伺服器當天的 token 數（以 `nowtz().date()` 為鍵，換日自然歸零）。
-    - `load()`：讀 `ai_runtime_config` 與 `ai_usage_daily` 當天各伺服器合計；由 A-02 的 `lifecycle.on_ready` 呼叫。
-    - `check`：先看成員 60 秒內次數是否已達上限，再看伺服器當天 token 是否已達上限；放行時記一次觸發時間；被擋時把 `limited` 加一（寫 DB 放到 thread）。
-    - `check_guild`：只看伺服器 token。
-    - `record`：`INSERT … ON CONFLICT DO UPDATE` 累加，並更新記憶體。
-    - `get_config()`、`set_config(...)`（寫 DB 後整個替換記憶體中的設定物件）。
-  - `starServer/dashboard/ops_ai_usage.py`（prefix `/dashboard/ops/ai`）：`GET /usage?day=YYYY-MM-DD`（預設今天；伺服器名稱經 `bot.submit` 讀快取）、`GET /usage/{guild_id}/members?day=`、`GET /config`、`PUT /config`（三個欄位皆必填正整數，否則 400 `invalid_request`）。
-- 前端：`app/dashboard/ops/ai/usage/page.tsx`、`components/dashboard/ops/ops-ai-usage.tsx`（日期選擇、伺服器表格可展開、設定表單）、`lib/dashboard-ops-ai-usage.ts`＋`.test.ts`。
+    - 記憶體狀態：設定值（frozen dataclass `QuotaConfig`）、每位成員最近 60 秒的觸發時間（`time.monotonic` 的 `deque`）、每個伺服器台灣當天的 token 數、整把 key 太平洋當天的呼叫數。兩種日期都由模組裡的 `nowtz()` 換算，換日自然歸零。
+    - `load()`：讀 `ai_runtime_config`、`ai_usage_daily` 台灣當天各伺服器 token 合計、`ai_key_usage_daily` 太平洋當天的 calls；由 A-02 的 `lifecycle.on_ready` 呼叫。
+    - `check`：成員 60 秒內次數、伺服器當天 token、整把 key 當天 calls 任一已達上限就回 limited；放行時記一次觸發時間；被擋時把 `limited` 加一（寫 DB 放到 thread）。
+    - `check_guild`：看伺服器 token 與整把 key 的 calls，不記 `limited`。
+    - `record`：`INSERT … ON CONFLICT DO UPDATE` 累加 `ai_usage_daily`；`count_call` 為真時同時累加 `ai_key_usage_daily`；commit 後更新記憶體。
+    - `get_config()`、`set_config(*, daily_token_limit, per_minute_limit, proactive_cooldown_seconds, daily_call_limit)`（寫 DB 後替換記憶體中的設定物件；不是 1～2^31-1 的整數丟 `ValueError`）。
+    - 給 ops 的查詢：`usage_by_guild(day)`、`usage_by_member(day, guild_id)`（`Usage` 依 token 由多到少）、`key_usage()`（讀記憶體）。
+  - `starServer/dashboard/ops_ai_usage.py`（prefix `/dashboard/ops/ai`，router 層 `Depends(require_bot_owner)`）：`GET /usage?day=YYYY-MM-DD`（預設台灣今天；伺服器名稱經 `bot.submit` 讀快取）、`GET /usage/{guild_id}/members?day=`、`GET /config`、`PUT /config`（四個欄位皆必填正整數，否則 400 `invalid_request`）。
+- 前端：`app/dashboard/ops/ai/usage/page.tsx`、`components/dashboard/ops/ops-ai-usage.tsx`（日期選擇、伺服器表格可展開、整把 key 今天的呼叫數、設定表單）、`lib/dashboard-ops-ai-usage.ts`＋`.test.ts`。
 
-**依賴**：A-02（`quota.py` 接縫）、A-03（AI 分頁與子分頁導覽）
+**依賴**：A-02（`quota.py` 接縫）、A-03（AI 分頁與子分頁導覽；後端不依賴）
 
-**風險 / 實作注意**：上限在呼叫前檢查，最後一次呼叫可能讓用量超過上限一點；token 數取 Pydantic AI `result.usage()` 的總數。
+**風險 / 實作注意**：
+- 上限在呼叫前檢查，最後一次呼叫可能讓用量超過上限一點；token 數取 Pydantic AI `result.usage` 的總數。
+- `daily_call_limit` 預設 490：模型 `gemini-3.5-flash-lite` 的免費方案每日 500 次，留一點餘裕。Google 的每日次數（RPD）以 project 計算，在太平洋時間午夜重置（[rate limits](https://aistudio.google.com/docs/rate-limits)），所以呼叫數依太平洋日期計、另開 `ai_key_usage_daily`；用量頁的其他數字仍依台灣日期。這是使用者的決定。
+- Discord AI 與 LINE 防詐的 key 在同一個 Google project，共用每日次數；這裡只計 Discord AI 的呼叫，LINE 用掉的次數不算進來，兩邊合計超過 500 次時 Gemini 回 429，管線出 ❌。使用者決定不處理，預設仍 490。
+- 太平洋時區用 `zoneinfo.ZoneInfo("America/Los_Angeles")`：Linux 讀系統的 tzdata；Windows 靠 `tzdata` 套件（已是 lock 裡的間接依賴）。
+- 記憶體在 bot loop 讀、在 worker thread 寫，用一把 `threading.Lock` 保護（伺服器 token 字典要累加，無法整個替換）；臨界區不含 DB。
+- 被擋時的 `limited` 用 `loop.run_in_executor` 立即交給 executor，不用 `create_task`：loop 關閉時還沒開始的 task 會被取消、寫入遺失。`limited` 寫入失敗只記 log。
+- 閒置超過 60 秒的成員在每次 `check` 時從視窗字典移除，記憶體不會無限增長。
+- `GET /usage` 的 `at_limit` 是該伺服器當天 tokens ≥ 目前的 `daily_token_limit`；查過去的日期也用目前的上限比較。整把 key 的狀態看 `key_usage`。
+- `ops_discord._parse_id` 放行到 2^64-1，但 `guild_id` 是 signed bigint；超過 2^63-1 的 `guild_id` 不查 DB，直接回空清單。
+- 回應欄位（ID 一律字串）：
+  - `GET /usage` → `{"day", "key_usage": {"day"（太平洋日期）, "calls", "limit"}, "guilds": [{"id", "name"（bot 不在該伺服器或未 ready 時 null）, "calls", "tokens", "limited", "at_limit"}]}`，`guilds` 依 tokens 由多到少。
+  - `GET /usage/{guild_id}/members` → `{"day", "members": [{"user_id"（"0" 是主動插話）, "name"（`global_name` 或 `name`，查不到或主動插話時 null）, "calls", "tokens", "limited"}]}`。
+  - `GET /config`、`PUT /config` 成功時都回 `{"daily_token_limit", "per_minute_limit", "proactive_cooldown_seconds", "daily_call_limit"}`。PUT 的值要是 1～2147483647 的 JSON 整數，不接受小數、字串、null、布林。
+  - 錯誤：403 `not_bot_owner`；`day` 格式錯 400 `invalid_request`；`guild_id` 格式錯 400 `invalid_id`。
+- 部署：三張表由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。上線後才依 bot 擁有者的清單開正式伺服器（見「現況與前提」的上線順序）。
 
-**進度**：未完成
+**進度**：部分完成（2026-12-10）
+- commit：e4f87f1c..e8232d02（後端），加上這次的卡片回寫
+- 續做：前端（domalyze_frontend 的用量頁）由前端 worker 實作，完成後驗收條件 4～6
+- 未驗：真 Discord 伺服器上 ⏳ 與換日的手動驗證；完整 CI 待合併回 main 前
 
 ### A-07 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用）
 
