@@ -58,7 +58,7 @@
 | 20 | A-20 | 部分完成 | bot 擁有者能在對話紀錄看到每則回覆的失敗原因、用量、耗時與當時的設定版本 | A-09 | — | 部署前 `ALTER TABLE` |
 | 21 | A-21 | 部分完成 | bot 擁有者能在對話紀錄看到每則回覆呼叫了哪些 tool | A-20 | — | 部署前 `ALTER TABLE` |
 | 22 | A-22 | 部分完成 | 話題結束後自動分析，bot 擁有者能在 ops console 看到每段話題的結果 | A-21 | — | 部署時停 bot 跑 SQL |
-| 23 | A-23 | 未完成 | bot 擁有者能依問題類別與設定版本比較話題分析，並點進原始對話 | A-22 | — | |
+| 23 | A-23 | 部分完成 | bot 擁有者能依問題類別與設定版本比較話題分析，並點進原始對話 | A-22 | — | |
 
 並行組內的卡動到的檔案互不重疊，例外是 `models.py` 與 `database/command_name.json`：各卡只新增自己的 model class 或指令名稱項目，git 衝突只會是相鄰新增，合併時兩邊都留。
 
@@ -1226,7 +1226,7 @@ graph LR
 **實作設計**
 - 資料：不新增。
 - 後端：
-  - `starlib/ai_chat/topics.py` 加 `stats(guild_id, version)`、`list_page` 的 `guild_id`、`category`、`version` 篩選、`get(topic_id)`；`version` 比對話題的 `config_version` 或其 `base_version`。比例只算 `status=done`；`skipped`、`failed` 另回數量；回傳該範圍出現過的 `analyzer_version`。比較用的查詢排除 `mixed_version`。
+  - `starlib/ai_chat/topics.py` 加 `stats(guild_id, version)`、`list_page` 的 `guild_id`、`category`、`version` 篩選、`get(topic_id)`；`version` 比對話題的 `config_version` 或其 `base_version`。`stats` 回 `{total, categories, unresolved, corrected, dissatisfied, skipped, failed, analyzer_versions}`，`total` 是 `status=done` 的話題數、也是比例的分母。比較兩版時帶 `compare=true`，排除 `mixed_version`。統計不吃類別篩選。
   - `ops_ai_topics.py` 加 `GET /topics/stats`、`GET /topics/{id}`（`stats` 宣告在 `{id}` 之前，契約測試打一次 `/topics/stats`；話題加 `entries` 與 `expired_count = row_count - len(entries)`，`entries` 格式與 `/logs` 相同，只含 30 天內）、`GET /versions`（`[{base_version, first_seen_at, topic_count, versions: [{version, first_seen_at, topic_count}]}]`，全域版本的 `first_seen_at` 取底下最早的）、`GET /versions/{version}`（兩種版本都接受；全域版本回 `snapshot` 去掉 `supplement`、`serves_mcserver`）。
 - 前端：`ops-ai-topics.tsx` 加統計區、篩選、比較；`ops-ai-logs.tsx` export 列元件，刪除回覆改成可省略的 prop，話題頁重用列元件且不傳。
 
@@ -1237,8 +1237,13 @@ graph LR
   - 話題頁的原始對話只能看，刪除回覆到對話紀錄頁。
 - 話題數少時比例波動大，所以比例旁一律附分子與分母。
 - 設定改回舊版時版本相同，兩段時間的話題併在一起統計。
+- 版本清單包含還沒有話題的版本；`topic_count` 含混版話題。
+- 話題的 JSON 不帶 `base_version`。
 
-**進度**：未完成
+**進度**：部分完成（2026-12-11）
+- commit：c60282dc、d353c826、e32a7045（驗收測試）
+- 續做：前端（統計區、篩選、比較、版本內容、話題原始對話與列元件重用）
+- 未驗：前端畫面；獨立審查；完整 CI 待合併回 main 前
 
 ## 開工前待決
 
