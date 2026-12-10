@@ -26,16 +26,15 @@ def guild_enabled(guild_id: int) -> bool:
 
 def set_guild_enabled(guild_id: int, enabled: bool) -> None:
     """寫 DB 後更新記憶體；沒有列時新增。"""
+    global _enabled_guilds
     try:
         sqldb.session.merge(AIGuild(guild_id=guild_id, enabled=enabled, updated_at=nowtz()))
         sqldb.session.commit()
     except Exception:
         sqldb.session.rollback()
         raise
-    if enabled:
-        _enabled_guilds.add(guild_id)
-    else:
-        _enabled_guilds.discard(guild_id)
+    # 在 worker thread 寫、在 bot loop 讀：整個集合換新，不原地修改
+    _enabled_guilds = _enabled_guilds | {guild_id} if enabled else _enabled_guilds - {guild_id}
 
 
 def channel_enabled(channel_id: int) -> bool:
