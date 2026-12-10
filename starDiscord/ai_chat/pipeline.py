@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Coroutine
 from functools import partial
 from typing import Any
@@ -15,10 +16,10 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 
 from starDiscord.bot import DiscordBot
 from starlib.ai_chat import access, log, memory, notices, quota, scheduled
-from starlib.ai_chat.model import chat_model, classify_failure, model_settings
+from starlib.ai_chat.model import FailureKind, chat_model, classify_failure, model_settings
 
 from . import context, off_loop, safety
-from .agent import ChatChannel, ChatDeps, reply_agent
+from .agent import REQUEST_LIMIT, ChatChannel, ChatDeps, reply_agent
 from .proposal import ProposalView, proposal_embed
 
 _log = logging.getLogger(__name__)
@@ -27,8 +28,6 @@ MESSAGE_LIMIT = 2000
 ELLIPSIS = "…"
 #: 記憶抽取的逾時秒數；抽取模型（Gemma 4）實測要 18～55 秒以上。執行時讀取，測試會 monkeypatch
 EXTRACT_TIMEOUT_SECONDS = 120.0
-#: 一次觸發最多送幾次模型請求（tool 輪次加最後的文字）；超過時 run 失敗
-REQUEST_LIMIT = 5
 #: 撞到請求上限但已有提案時的回覆正文
 PARTIAL_PROPOSAL = "我只整理好下面提案裡的這幾項，其他的還沒處理；剩下的請再跟我說一次。"
 
@@ -39,6 +38,7 @@ _background: set[asyncio.Task] = set()
 
 async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
     """回傳 True 表示這則訊息歸 AI 處理（`on_message` 不再出介紹 embed），不代表一定有回覆。"""
+    started = time.monotonic()
     guild = message.guild
     channel = message.channel
     author = message.author
@@ -71,6 +71,8 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         return True
 
     def exchange(outcome, reply: discord.Message | None = None, reply_content: str | None = None) -> log.Exchange:
+        # ⏳ 沒有跑模型：請求次數是 0，沒有版本與耗時
+        ran = outcome != "limited"
         return log.Exchange(
             guild_id=guild.id,
             channel_id=channel.id,
@@ -82,7 +84,18 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
             reply_message_id=reply.id if reply is not None else None,
             reply_content=reply_content,
             outcome=outcome,
+            failure_kind=failure_kind,
+            sent_requests=deps.sent_requests if ran else 0,
+            input_tokens=usage.input_tokens if ran else None,
+            output_tokens=usage.output_tokens if ran else None,
+            duration_ms=round((time.monotonic() - started) * 1000) if ran else None,
+            config_version=deps.config_version if ran else None,
         )
+
+    prompt = ""
+    usage = RunUsage()
+    deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
+    failure_kind: FailureKind | None = None
 
     if quota.check(guild.id, author.id) == "limited":
         await off_loop(log.record_exchange, exchange("limited"))
@@ -101,9 +114,6 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         else None
     )
 
-    prompt = ""
-    usage = RunUsage()
-    deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
     async with channel.typing():
         try:
             prompt = await context.build(message, parent)
@@ -120,6 +130,8 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         except UsageLimitExceeded as exc:
             # 上限擋的是停不下來的 tool 迴圈；已經收集到的提案照樣交給發話者確認
             _log.warning("AI reply hit the request limit", extra={"message_id": message.id}, exc_info=exc)
+            # 有部分提案時照常回覆，紀錄仍要看得出撞到上限
+            failure_kind = classify_failure(exc)
             output = PARTIAL_PROPOSAL if deps.proposal else exc
         except Exception as exc:
             output = exc
@@ -129,7 +141,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
     await off_loop(_record_usage, guild.id, author.id, deps.model_requests, usage.total_tokens, replied=replied)
 
     if isinstance(output, BaseException):
-        kind = classify_failure(output)
+        failure_kind = kind = classify_failure(output)
         _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=output)
         if kind == "safety":
             # 被擋下的內容不送去抽取記憶
@@ -161,6 +173,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
             reply = await send_reply(message, content)
     except discord.HTTPException:
         _log.warning("AI reply send failed", extra={"message_id": message.id}, exc_info=True)
+        failure_kind = "send_failed"
         await off_loop(log.record_exchange, exchange("error"))
         await _react(message, "❌")
         return True

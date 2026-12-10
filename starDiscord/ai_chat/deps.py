@@ -33,3 +33,7 @@ class ChatDeps:
     model_requests: int = 0
     #: 503 重試一次回覆只有一次
     retried_unavailable: bool = False
+    #: 實際送出的主模型請求次數，含 503；寫進對話紀錄。跟配額用的 `model_requests` 分開計
+    sent_requests: int = 0
+    #: 這次回覆的設定版本；組出 instructions 時填入
+    config_version: str | None = None

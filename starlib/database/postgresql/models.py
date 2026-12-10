@@ -649,6 +649,26 @@ class AIMessageLog(AIChatSchema, table=True):
     reply_content: str | None = Field(default=None, sa_column=Column(Text))
     outcome: str = Field(nullable=False)
     reply_deleted_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+    #: `starlib.ai_chat.model.FailureKind`；成功或 ⏳ 為 None
+    failure_kind: str | None = Field(default=None, sa_column=Column(String))
+    #: 主模型的請求次數，含 503
+    sent_requests: int | None = Field(default=None, sa_column=Column(Integer))
+    input_tokens: int | None = Field(default=None, sa_column=Column(Integer))
+    output_tokens: int | None = Field(default=None, sa_column=Column(Integer))
+    duration_ms: int | None = Field(default=None, sa_column=Column(Integer))
+    config_version: str | None = Field(default=None, sa_column=Column(String(12)))
+
+
+class AIConfigVersion(AIChatSchema, table=True):
+    """回覆用過的設定版本與內容快照；不清除。"""
+
+    __tablename__ = "ai_config_version"
+
+    version: str = Field(sa_column=Column(String(12), primary_key=True))
+    #: 不含伺服器補充說明與 Minecraft 與否的全域版本
+    base_version: str = Field(sa_column=Column(String(12), nullable=False))
+    first_seen_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    snapshot: dict[str, Any] = Field(sa_column=Column(JSONB, nullable=False))
 
 
 class AIMemberNotice(AIChatSchema, table=True):
