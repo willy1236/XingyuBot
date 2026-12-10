@@ -40,6 +40,8 @@ _CREDENTIALS = [
     (APIType.Google, 4, CredentialType.WebSub, "bot_website.websub_config"),
     (APIType.Line, 1, CredentialType.LineBot, "bot_website LINE webhook"),
     (APIType.Google, 5, CredentialType.Bearer_Token, "starAgent_line（bot_website import）"),
+    # starlib.ai_chat.model 第一次呼叫 chat_model() 時讀
+    (APIType.Google, 6, CredentialType.Bearer_Token, "discord_ai_chat"),
     # starDiscord.cmds.system_game 在 import 時建立的 client
     (APIType.Riot, 1, CredentialType.Bearer_Token, "system_game.riot_api"),
     # 測試與 twitch_tokens 讀的實況主授權 client
