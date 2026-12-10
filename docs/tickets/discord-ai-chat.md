@@ -37,7 +37,7 @@
 |---|---|---|---|---|---|---|
 | 1 | A-01 | 全部完成 | [共用] 設定寫入規則：把頻道／身分組驗證、通知種類表與設定錯誤型別搬出後台 | 無 | — | A-02、A-07、A-11～A-14 依賴 |
 | 2 | A-02 | 實作完成 | 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話 | A-01 | — | 骨架切片；定義 AI 管線的各個接縫 |
-| 3 | A-03 | 未完成 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
+| 3 | A-03 | 進行中 | bot 擁有者能在 ops console 開關伺服器與頻道的 AI、封鎖成員 | A-02 | B | 建立 ops console 的 AI 分頁 |
 | 4 | A-04 | 未完成 | 對話紀錄保存 30 天，成員第一次對話時收到告知 | A-02 | B | |
 | 5 | A-05 | 未完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
 | 6 | A-06 | 未完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
@@ -243,8 +243,14 @@ graph LR
 **依賴**：A-02（`access.py` 與 `ai_guild`）
 
 **風險 / 實作注意**：記憶體集合在 bot loop 讀、在 `run_db` 的 worker thread 寫；用整個集合替換（新物件指派）而不是原地修改，避免讀到一半的狀態。
+- 頻道開關可選的類型是文字（含公告）、語音、舞台、論壇頻道，即 AI 觸發頻道本身或其討論串父頻道可能的類型；頻道回應帶 `type`（`text`、`voice`、`stage`、`forum`）。這是使用者的決定，理由是只列文字頻道時，語音、舞台頻道的文字聊天與論壇討論串無法單獨關閉。
+- 錯誤碼：ID 格式錯誤 400 `invalid_id`（沿用 `ops_discord._parse_id`）；頻道不存在、不屬於該伺服器或類型不可選 404 `channel_not_found`；note 超過 200 字 400 `invalid_field`（`field: "note"`、`reason`）；bot 未 ready 503 `bot_unavailable`，但 `GET /blocks` 不回 503，名稱改回 null。權限檢查掛在 router 的 dependency，非 owner 一律先得到 403，不看 ID 格式。
+- 重複封鎖同一個使用者只更新 note、保留原本的 `blocked_at`；note 前後空白去掉，空字串存 null；解除未封鎖的使用者也回 204。
+- 已刪除頻道留下的 `ai_channel_disabled` 列不列出也不清除，不影響任何行為；`GET /guilds` 的已關閉頻道取自 bot 快取中仍存在的頻道。
+- 回應欄位：伺服器 `{id, name, icon_url, enabled, disabled_channels}`、頻道 `{id, name, type, enabled}`、封鎖 `{id, name, note, blocked_at}`，ID 一律字串；清單包在 `{"guilds": [...]}`、`{"channels": [...]}`、`{"blocks": [...]}`。`PUT /guilds/{id}` 回該伺服器、`PUT .../channels/{id}` 回該頻道、`PUT /blocks/{id}` 回該筆封鎖。
 
-**進度**：未完成
+**進度**：進行中（2026-12-10）
+- 續做：等驗收測試 commit，merge `refs/heads/discord-ai-chat` 後跑 `uv run pytest tests/ai_chat tests/dashboard -q`；前端由另一個 worker 在 domalyze_frontend 做
 
 ### A-04 對話紀錄保存 30 天，成員第一次對話時收到告知
 

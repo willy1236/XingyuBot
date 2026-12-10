@@ -605,6 +605,26 @@ class AIGuild(AIChatSchema, table=True):
     updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
 
 
+class AIChannelDisabled(AIChatSchema, table=True):
+    """關閉 AI 對話的頻道（討論串以父頻道判斷）；沒有列等同開啟"""
+
+    __tablename__ = "ai_channel_disabled"
+
+    channel_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    disabled_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
+class AIBlockedUser(AIChatSchema, table=True):
+    """被 bot 擁有者封鎖、在所有伺服器都不會得到 AI 回應的使用者"""
+
+    __tablename__ = "ai_blocked_user"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    blocked_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    note: str | None = Field(default=None, sa_column=Column(String(200), nullable=True))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 
