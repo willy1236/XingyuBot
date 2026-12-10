@@ -542,18 +542,27 @@ class TestApply:
         assert len(scene.mcsm.calls_of("update_event_task")) == 2
         assert s.auto_restart is True
 
-    def test_shares_server_lock_with_actions(self, scene, monkeypatch):
-        """同一台的啟動還在等待時確認設定變更：設定等啟動那項做完才重讀、寫入。"""
+    @pytest.mark.parametrize(
+        ("action_name", "waiting"), [("start", S.Starting), ("stop", S.Stopping), ("update", S.Busy)]
+    )
+    def test_not_blocked_by_actions_on_same_server(self, scene, monkeypatch, action_name, waiting):
+        """同一台的啟停或更新還在等待時確認設定變更：設定不等那一項，直接重讀、寫入並寫回結果（使用者決定）。"""
         module = tools_module()
         monkeypatch.setattr(module, "POLL_INTERVAL_SECONDS", 0.01)
-        monkeypatch.setattr(module, "ACTION_DEADLINE_SECONDS", 2)
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        s.start_steps = [S.Starting] * 8 + [S.Running]
+        monkeypatch.setattr(module, "UPDATE_START_INTERVAL", 0.01)
+        monkeypatch.setattr(module, "ACTION_DEADLINE_SECONDS", 3)
+        monkeypatch.setattr(module, "UPDATE_DEADLINE_SECONDS", 3)
+        initial = S.Running if action_name == "stop" else S.Stopped
+        s = scene.mcsm.add("生存服", status=initial)
+        s.start_steps = [S.Starting] * 150 + [S.Running]
+        s.stop_steps = [S.Stopping] * 150 + [S.Stopped]
+        s.update_steps = [S.Busy] * 150 + [S.Stopped]
         [action] = [t for t in module.TOOLS if t.name == "propose_mcserver_action"]
         action_ctx, setting_ctx = make_ctx(scene), make_ctx(scene)
+        setting_message = MagicMock(spec=discord.Message)
 
         async def go():
-            result = action.function(action_ctx, server="生存服", action="start")
+            result = action.function(action_ctx, server="生存服", action=action_name)
             if inspect.isawaitable(result):
                 await result
             result = the_tool().function(
@@ -564,8 +573,7 @@ class TestApply:
 
             from starDiscord.ai_chat.proposal import ProposalView
 
-            async def press(items):
-                message = MagicMock(spec=discord.Message)
+            async def press(items, message):
                 message.id = next_id()
                 message.edit = AsyncMock()
                 view = ProposalView(user_id=scene.speaker.id, guild=scene.guild, items=list(items))
@@ -573,13 +581,15 @@ class TestApply:
                 [button] = [c for c in view.children if isinstance(c, discord.ui.Button) and c.label == "確認"]
                 await button.callback(make_interaction(scene.speaker, message))
 
-            first = asyncio.create_task(press(action_ctx.deps.proposal))
-            await asyncio.sleep(0.02)
-            await press(setting_ctx.deps.proposal)
+            first = asyncio.create_task(press(action_ctx.deps.proposal, MagicMock(spec=discord.Message)))
+            await asyncio.sleep(0.05)
+            await asyncio.wait_for(press(setting_ctx.deps.proposal, setting_message), 1)
+            assert not first.done(), "前提：設定寫回時同一台的動作還在等待"
             await first
 
         asyncio.run(go())
 
         [write] = scene.mcsm.calls_of("update_event_task")
-        assert write.status == S.Running, "設定寫入要排在同一台的啟動做完之後"
+        assert write.status == waiting, "設定寫入不排在同一台的動作後面"
         assert s.auto_restart is True
+        assert call_rendered_text(setting_message.edit.await_args_list[-1]).count("✅") == 1
