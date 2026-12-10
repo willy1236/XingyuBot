@@ -3,6 +3,8 @@
 import importlib.util
 
 import pytest
+
+from starlib.database import NotifyChannelType, NotifyCommunityType
 from starlib.guild_validity import channel_invalid_reason, role_invalid_reason
 from starlib.notify_fields import (
     CHANNEL_SPECS,
@@ -16,8 +18,6 @@ from starlib.notify_fields import (
     fields_problem,
     parse_key,
 )
-
-from starlib.database import NotifyChannelType, NotifyCommunityType
 from tests.helpers.dashboard_notifies import (
     GUILD_ID,
     LOCKED_ROLE,

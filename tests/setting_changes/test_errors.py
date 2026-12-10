@@ -1,6 +1,7 @@
 """A-01：`starDiscord.setting_changes.errors` 三個設定錯誤型別的屬性與 `deleted` 判斷。"""
 
 import pytest
+
 from starDiscord.setting_changes.errors import SettingConflict, SettingError, SettingExists
 
 
