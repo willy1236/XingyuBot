@@ -43,8 +43,8 @@
 | 6 | A-06 | 實作完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
 | 7 | A-07 | 實作完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
 | 8 | A-08 | 實作完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
-| 9 | A-09 | 後端完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
-| 10 | A-10 | 未完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
+| 9 | A-09 | 實作完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
+| 10 | A-10 | 實作完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
 | 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
 | 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
 | 13 | A-13 | 未完成 | 有 Manage Channels 的成員能用對話設定、移除動態語音大廳 | A-07 | D | |
@@ -504,10 +504,10 @@ graph LR
 - 不回 `bot_not_in_guild`：前端 `dashboardFetch` 收到會整頁導回伺服器列表。刪除不經 `on_guild`，先 `bot.get_channel`、不在快取（如已封存的討論串）時 `bot.fetch_channel`；頻道 `NotFound` 算成功，bot 已離開該伺服器時 `fetch_channel` 得到 `Forbidden`，回 403 `bot_forbidden`。
 - ID 格式沿用 `ops_discord._parse_id`（400 `invalid_id`）；篩選的 ID 超過 2^63-1 直接回空清單、紀錄 ID 超過時回 404，不查 DB；`offset` 為負數 400 `invalid_request`。
 
-**進度**：後端完成（2026-12-10）
-- commit：acd37abd（後端），加上這次的卡片回寫；前端由前端 worker 在 domalyze_frontend 進行
+**進度**：實作完成（2026-12-10）
+- commit：acd37abd（後端），加上這次的卡片回寫；domalyze_frontend 分支 ai-chat-frontend c4b56eb、541bac3（前端）
 - 已驗：驗收條件 1、3、4 的後端部分（端點測試，假 bot）；A-04「查詢函式本身也只回 30 天內」的查詢部分（`list_page`、`get` 只取 30 天內）
-- 未驗：前端頁面與確認對話框（條件 1、3、4 的畫面）；真 Discord 上刪除 bot 回覆（含已封存討論串裡的訊息）的手動驗證；pyright（環境未安裝）；獨立審查；完整 CI 待合併回 main 前
+- 未驗：前端只對 mock 後端驗過，與真後端（`ops_ai_logs.py`）串接未驗；真 Discord 上刪除 bot 回覆（含已封存討論串裡的訊息）的手動驗證；pyright（環境未安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-10 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看
 
@@ -546,8 +546,9 @@ graph LR
 - `at` 是寫入時間，不是觸發訊息時間（`BlockedEvent` 沒有觸發時間），與 `ai_message_log.at` 差模型呼叫的時間；兩表對照用 `trigger_message_id`。這是使用者的決定。
 - 部署：新表由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
-**進度**：後端完成（2026-12-10）
-- 未驗：前端；真 Gemini safety 擋下的端到端與 `ERROR_REPORT` 實際通知畫面；主動插話（待 A-16）；獨立審查；完整 CI 待合併回 main 前
+**進度**：實作完成（2026-12-10）
+- commit：69ae8f3b（後端）、61e782d0（卡片）；domalyze_frontend 分支 ai-chat-frontend c4b56eb、a8c0598（前端）
+- 未驗：前端只對 mock 後端驗過，與真後端（`ops_ai_events.py`）串接未驗；真 Gemini safety 擋下的端到端與 `ERROR_REPORT` 實際通知畫面；主動插話（待 A-16）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-11 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知
 
