@@ -52,7 +52,8 @@ reply_agent = Agent(
 async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     deps = ctx.deps
     # 情境說明放在記憶之前：記憶講的是「這位成員」，要先說清楚成員是誰
-    parts = [persona.system_prompt(deps.guild.id), situation(deps)]
+    # system_prompt 會查伺服器的補充說明（DB），放 thread
+    parts = [await off_loop(persona.system_prompt, deps.guild.id), situation(deps)]
     remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id, proactive=False)
     if remembered:
         parts.append(remembered)

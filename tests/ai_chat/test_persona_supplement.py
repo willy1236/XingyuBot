@@ -112,3 +112,58 @@ class TestSystemPrompt:
         persona.set_supplement(guild_id, "這裡的成員都叫旅人")
         persona.set_supplement(guild_id, None)
         assert persona.system_prompt(guild_id) == PERSONA
+
+
+class TestReplyAgent:
+    """補充說明要進到 reply_agent 的 instructions；查 DB 的 system_prompt 不在 bot loop 上跑。"""
+
+    @staticmethod
+    def _instructions(guild_id: int) -> str:
+        import asyncio
+
+        from pydantic_ai.messages import ModelResponse, TextPart
+        from pydantic_ai.models.function import FunctionModel
+
+        from starDiscord.ai_chat.agent import ChatDeps, reply_agent
+        from tests.ai_chat.fakes import make_bot, make_channel, make_guild, make_member, make_message
+
+        seen: list[str] = []
+
+        def fn(messages, info):
+            seen.append(info.instructions or "")
+            return ModelResponse(parts=[TextPart("ok")])
+
+        bot = make_bot()
+        guild = make_guild(bot)
+        guild.id = guild_id
+        channel = make_channel(guild)
+        speaker = make_member(guild)
+        deps = ChatDeps(
+            bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=make_message(channel, speaker, "嗨")
+        )
+        with reply_agent.override(model=FunctionModel(fn)):
+            asyncio.run(reply_agent.run("對話", deps=deps))
+        return seen[0]
+
+    def test_supplement_reaches_instructions(self, guild_id):
+        persona.set_supplement(guild_id, "這裡的成員都叫旅人")
+        text = self._instructions(guild_id)
+        assert text.startswith(PERSONA.rstrip())
+        assert "這裡的成員都叫旅人" in text
+
+    def test_system_prompt_runs_off_loop(self, guild_id, monkeypatch):
+        import asyncio
+
+        on_loop: list[bool] = []
+
+        def spy(gid: int) -> str:
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(True)
+            except RuntimeError:
+                on_loop.append(False)
+            return PERSONA
+
+        monkeypatch.setattr(persona, "system_prompt", spy)
+        self._instructions(guild_id)
+        assert on_loop == [False]
