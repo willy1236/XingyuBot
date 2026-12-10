@@ -64,3 +64,38 @@ def model():
     spy = ModelSpy()
     with reply_agent.override(model=spy.model):
         yield spy
+
+
+# ── A-03：頻道開關與封鎖 ──────────────────────────────────
+
+
+@pytest.fixture
+def disable_channel():
+    """`disable_channel(guild_id, channel_id)`：以 `access.set_channel_enabled` 關閉頻道，測試結束開回去。"""
+    from starlib.ai_chat import access
+
+    disabled: list[tuple[int, int]] = []
+
+    def _disable(guild_id: int, channel_id: int) -> None:
+        access.set_channel_enabled(guild_id, channel_id, False)
+        disabled.append((guild_id, channel_id))
+
+    yield _disable
+    for guild_id, channel_id in disabled:
+        access.set_channel_enabled(guild_id, channel_id, True)
+
+
+@pytest.fixture
+def block_user():
+    """`block_user(user_id)`：以 `access.set_blocked` 封鎖成員，測試結束解除。"""
+    from starlib.ai_chat import access
+
+    blocked: list[int] = []
+
+    def _block(user_id: int) -> None:
+        access.set_blocked(user_id, True)
+        blocked.append(user_id)
+
+    yield _block
+    for user_id in blocked:
+        access.set_blocked(user_id, False)
