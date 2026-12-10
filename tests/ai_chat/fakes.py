@@ -302,3 +302,58 @@ def call_text(call) -> str | None:
 
 def none_mentions_dict() -> dict:
     return discord.AllowedMentions.none().to_dict()
+
+
+# ── A-07：按鈕互動與 embed ────────────────────────────────
+
+
+def make_interaction(user, message) -> MagicMock:
+    """按鈕互動的替身：`response.send_message`／`response.edit_message`／`followup.send` 都是 AsyncMock。"""
+    it = MagicMock(spec=discord.Interaction)
+    it.user = user
+    it.message = message
+    it.guild = getattr(message, "guild", None)
+    response = MagicMock()
+    response.send_message = AsyncMock()
+    response.edit_message = AsyncMock()
+    response.defer = AsyncMock()
+    response.is_done = MagicMock(return_value=False)
+    it.response = response
+    it.followup = MagicMock()
+    it.followup.send = AsyncMock()
+    it.edit_original_response = AsyncMock()
+    return it
+
+
+def embed_text(embed) -> str:
+    """embed 裡所有看得到的文字：標題、說明、欄位、footer、author。"""
+    if embed is None:
+        return ""
+    parts = [embed.title, embed.description]
+    for f in embed.fields:
+        parts.extend([f.name, f.value])
+    footer = getattr(embed, "footer", None)
+    parts.append(getattr(footer, "text", None))
+    author = getattr(embed, "author", None)
+    parts.append(getattr(author, "name", None))
+    return "\n".join(p for p in parts if isinstance(p, str))
+
+
+def call_rendered_text(call) -> str:
+    """一次送出／編輯呼叫的內容加上 embed(s) 的文字。"""
+    parts = [call_text(call) or ""]
+    if call.kwargs.get("embed") is not None:
+        parts.append(embed_text(call.kwargs["embed"]))
+    for e in call.kwargs.get("embeds") or []:
+        parts.append(embed_text(e))
+    return "\n".join(parts)
+
+
+def delete_rows_if_table(engine, table: str, where: str, params: dict) -> None:
+    """測試結束清資料；表還不存在（功能未實作）時略過，讓失敗只出現在測試本體。"""
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        if conn.execute(text("SELECT to_regclass(:t)"), {"t": table}).scalar() is None:
+            return
+        conn.execute(text(f"DELETE FROM {table} WHERE {where}"), params)  # noqa: S608  表名與條件由測試寫死
