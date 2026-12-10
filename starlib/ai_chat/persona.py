@@ -106,6 +106,11 @@ class SystemPrompt(str):
 
     supplement: str | None
 
+    def __new__(cls, text: str, supplement: str | None) -> SystemPrompt:
+        prompt = super().__new__(cls, text)
+        prompt.supplement = supplement
+        return prompt
+
 
 def shared_persona() -> str:
     """`persona.md` 全文，行程內只讀一次。"""
@@ -119,6 +124,4 @@ def system_prompt(guild_id: int) -> SystemPrompt:
     text = base
     if supplement:
         text = f"{base.rstrip()}\n\n{SUPPLEMENT_HEADING}\n\n{SUPPLEMENT_PREAMBLE}\n\n{supplement}\n"
-    prompt = SystemPrompt(text)
-    prompt.supplement = supplement
-    return prompt
+    return SystemPrompt(text, supplement)

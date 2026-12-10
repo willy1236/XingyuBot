@@ -94,6 +94,9 @@ def _member_names(guild_id: int, user_id: int) -> list[str]:
 
 async def analyze_ai_topics():
     """收攏 AI 對話話題並分析一個。"""
+    # 快取沒好時成員名稱查不到，送出的內容會整批沒遮到名稱
+    if sclient.bot is None or not sclient.bot.is_ready():
+        return
     try:
         await ai_topics.run_once(_member_names)
     except Exception:

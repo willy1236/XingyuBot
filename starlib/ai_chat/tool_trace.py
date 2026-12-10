@@ -39,6 +39,8 @@ class ToolCall(TypedDict):
 
 
 _SECRET_NAME = r"(?:api[_-]?key|token|secret|passw(?:or)?d|pwd|authorization)"
+#: 沒用引號包的值；`\x` 跳脫序列算在值裡
+_VALUE_CHARS = r"(?:\\.|[^\s\"',&;}\\])+"
 # re.ASCII：中文緊貼著英數時，`\b` 與 `\w` 仍要把中文當分界
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(pattern, re.ASCII | re.IGNORECASE), repl)
@@ -57,11 +59,11 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"[MNO][\w-]{23,28}\.[\w-]{6}\.[\w-]{27,}", MASK),
         (r"\b(bearer|bot|basic)(\s+)[\w.~+/=-]{16,}", rf"\1\2{MASK}"),
         # 引號包起來的值整段遮蔽，值裡可能有空白
-        (rf"({_SECRET_NAME}[\"']?\s*[:=]\s*)([\"'])(?:(?!\2).)+\2", rf"\1\2{MASK}\2"),
+        (rf"({_SECRET_NAME}[\"']?\s*[:=]\s*)([\"'])(?:\\.|(?!\2)[^\\])+\2", rf"\1\2{MASK}\2"),
         # `名稱=值`、`"名稱": "值"`；名稱只認明確是秘密的詞，單獨的 key 只認網址參數
         (
             rf"({_SECRET_NAME}[\"']?\s*[:=]\s*[\"']?|[?&]key=)"
-            r"(?!bearer\b|bot\b|basic\b|\[)[^\s\"',&;}\\]+",
+            rf"(?!bearer\b|bot\b|basic\b|\[){_VALUE_CHARS}(?:[\"']{_VALUE_CHARS})*",
             rf"\1{MASK}",
         ),
     )
