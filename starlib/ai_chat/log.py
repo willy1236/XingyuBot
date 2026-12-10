@@ -10,6 +10,7 @@ from sqlalchemy import delete, update
 from sqlmodel import Session, col, select
 
 from starlib.ai_chat.model import FailureKind
+from starlib.ai_chat.tool_trace import ToolCall
 from starlib.database import AIMessageLog, sqldb
 from starlib.utils import nowtz
 
@@ -39,6 +40,8 @@ class Exchange:
     output_tokens: int | None = None
     duration_ms: int | None = None
     config_version: str | None = None
+    #: `tool_trace.entry` 的清單；沒有呼叫 tool 為 None
+    tool_calls: list[ToolCall] | None = None
 
 
 def _cutoff() -> datetime:
@@ -66,6 +69,7 @@ def record_exchange(ex: Exchange) -> None:
                 output_tokens=ex.output_tokens,
                 duration_ms=ex.duration_ms,
                 config_version=ex.config_version,
+                tool_calls=ex.tool_calls,
             )
         )
         sqldb.commit()

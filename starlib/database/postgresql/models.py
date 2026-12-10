@@ -657,6 +657,8 @@ class AIMessageLog(AIChatSchema, table=True):
     output_tokens: int | None = Field(default=None, sa_column=Column(Integer))
     duration_ms: int | None = Field(default=None, sa_column=Column(Integer))
     config_version: str | None = Field(default=None, sa_column=Column(String(12)))
+    #: `starlib.ai_chat.tool_trace` 產生的 `[{name, args, result, ok}]`
+    tool_calls: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
 
 
 class AIConfigVersion(AIChatSchema, table=True):

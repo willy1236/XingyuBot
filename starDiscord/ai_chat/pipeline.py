@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -11,11 +12,13 @@ from functools import partial
 from typing import Any
 
 import discord
+from pydantic_ai import capture_run_messages
 from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import ModelMessage, RetryPromptPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from starDiscord.bot import DiscordBot
-from starlib.ai_chat import access, log, memory, notices, quota, scheduled
+from starlib.ai_chat import access, log, memory, notices, quota, scheduled, tool_trace
 from starlib.ai_chat.model import FailureKind, chat_model, classify_failure, model_settings
 
 from . import context, off_loop, safety
@@ -90,12 +93,14 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
             output_tokens=usage.output_tokens if ran else None,
             duration_ms=round((time.monotonic() - started) * 1000) if ran else None,
             config_version=deps.config_version if ran else None,
+            tool_calls=_tool_calls(messages) or None,
         )
 
     prompt = ""
     usage = RunUsage()
     deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
     failure_kind: FailureKind | None = None
+    messages: list[ModelMessage] = []
 
     if quota.check(guild.id, author.id) == "limited":
         await off_loop(log.record_exchange, exchange("limited"))
@@ -118,14 +123,16 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         try:
             prompt = await context.build(message, parent)
             model = await off_loop(chat_model)
-            run_result = await reply_agent.run(
-                prompt,
-                deps=deps,
-                model=model,
-                model_settings=model_settings(),
-                usage=usage,
-                usage_limits=UsageLimits(request_limit=REQUEST_LIMIT),
-            )
+            # 失敗的 run 沒有 result，經 capture 才拿得到失敗前的 tool 呼叫
+            with capture_run_messages() as messages:
+                run_result = await reply_agent.run(
+                    prompt,
+                    deps=deps,
+                    model=model,
+                    model_settings=model_settings(),
+                    usage=usage,
+                    usage_limits=UsageLimits(request_limit=REQUEST_LIMIT),
+                )
             output = run_result.output
         except UsageLimitExceeded as exc:
             # 上限擋的是停不下來的 tool 迴圈；已經收集到的提案照樣交給發話者確認
@@ -182,6 +189,32 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
 
     await off_loop(log.record_exchange, exchange("replied", reply, content))
     return True
+
+
+def _tool_calls(messages: list[ModelMessage]) -> list[tool_trace.ToolCall]:
+    """依呼叫順序配對 tool 呼叫與回傳；沒有回傳的呼叫（run 中途失敗）算沒成功。"""
+    returns: dict[str, ToolReturnPart | RetryPromptPart] = {
+        part.tool_call_id: part
+        for message in messages
+        for part in message.parts
+        if isinstance(part, ToolReturnPart | RetryPromptPart)
+    }
+    calls: list[tool_trace.ToolCall] = []
+    for message in messages:
+        for call in message.parts:
+            if not isinstance(call, ToolCallPart):
+                continue
+            part = returns.get(call.tool_call_id)
+            if isinstance(part, ToolReturnPart):
+                result, ok = part.model_response_str(), part.outcome == "success"
+            elif part is None:
+                result, ok = "", False
+            else:
+                content = part.content
+                result = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, default=str)
+                ok = False
+            calls.append(tool_trace.entry(call.tool_name, call.args, result, ok))
+    return calls
 
 
 def _record_usage(guild_id: int, user_id: int, requests: int, tokens: int, *, replied: bool) -> None:

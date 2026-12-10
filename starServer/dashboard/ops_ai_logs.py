@@ -80,6 +80,7 @@ def _entry_json(row: AIMessageLog, names: Names, bases: dict[str, str]) -> dict[
         "duration_ms": row.duration_ms,
         "config_version": row.config_version,
         "base_version": bases.get(row.config_version) if row.config_version is not None else None,
+        "tool_calls": row.tool_calls,
     }
 
 
