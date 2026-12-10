@@ -142,7 +142,7 @@ graph LR
     - `starlib/ai_chat/log.py`：`record_exchange(ex: Exchange)`（DB，預設 no-op，A-04 實作）。`Exchange` 是 frozen dataclass：`guild_id`、`channel_id`、`kind: Literal["reply", "proactive"]`、`trigger_message_id`、`trigger_author_id`、`trigger_content`、`trigger_at`、`reply_message_id | None`、`reply_content | None`、`outcome: Literal["replied", "limited", "error", "safety_blocked"]`。
     - `starlib/ai_chat/notices.py`：`NoticeKind = Literal["log_retention", "memory_hint"]`；`take_notices(user_id, candidates: set[NoticeKind]) -> list[str]`（DB；回傳該成員從沒看過的告知文字並標記為已看過，預設回空串列，A-04 實作）。
     - `starlib/ai_chat/persona.py`：`system_prompt(guild_id) -> str`（A-02 回傳 `persona.md` 全文，A-05 加上伺服器補充）。
-    - `starlib/ai_chat/memory.py`：`context_for(speaker_id, guild_id, *, proactive: bool) -> str | None`（DB，預設 None）、`async extract(speaker_id, guild_id, text, replied_bot_text) -> bool`（回傳這次是否寫入了新記憶，預設 False）。A-08 實作。
+    - `starlib/ai_chat/memory.py`：`context_for(speaker_id, guild_id) -> str | None`（DB，預設 None）、`async extract(speaker_id, guild_id, text, replied_bot_text) -> bool`（回傳這次是否寫入了新記憶，預設 False）。A-08 實作。
     - `starDiscord/ai_chat/safety.py`：`async report_blocked(bot, event: BlockedEvent)`（預設 no-op，A-10 實作）。`BlockedEvent`：`guild_id`、`channel_id`、`user_id | None`、`kind`、`trigger_message_id`、`context: str`（送給模型的完整對話文字）、`detail: str`。
     - `starlib/ai_chat/proactive_channels.py`：`load()`、`is_proactive_channel(channel_id) -> bool`（讀記憶體，預設 False，A-16 實作）。
     - `starlib/ai_chat/scheduled.py`（A-02 實作）：`is_scheduled_channel(guild_id, channel_id) -> bool`，判斷頻道是否為任一 `channel_spec(type).scheduled` 為真的 `notify_channel` 列的頻道。以伺服器為單位快取 60 秒（`TTLCache`），沒命中時在 thread 查 DB；種類判斷用 A-01 的 `starlib.notify_fields`，不另寫種類清單。A-16 與 `/ai channels` 共用。
@@ -433,7 +433,7 @@ graph LR
 
 **範圍**
 - 包含：記憶抽取、記憶表、回覆時的記憶 context、查詢其他成員記憶的 tool、第一次記下時的提示。
-- 不包含：`/memory` 與關閉記憶（A-15）；ops console 的記憶頁（A-17）；主動插話使用記憶（A-16 呼叫 `context_for(proactive=True)`）。
+- 不包含：`/memory` 與關閉記憶（A-15）；ops console 的記憶頁（A-17）；主動插話使用記憶（A-16 呼叫 `context_for`）。
 
 **驗收條件**
 - [ ] 成員 A 在伺服器 X 說「我最喜歡玩 LOL」，之後在伺服器 Y 問 bot「我喜歡玩什麼」：bot 答得出來。
@@ -450,9 +450,12 @@ graph LR
   - `starlib/ai_chat/memory.py`：
     - `extract_agent`：模組層級的 `Agent(None, output_type=list[str], retries={"output": 0})`，run 時傳 `memory_model()`。
     - `extract(speaker_id, guild_id, text, replied_bot_text) -> bool`：輸入只有觸發訊息文字、它回覆的 bot 訊息文字（沒有則空）與該成員最近 30 條記憶；指示只抽取發話者陳述關於自己的事實，每條 200 字內。程式端去空白、丟掉超過 200 字的整條、與現有記憶或同批輸出完全相同的字串只留一份。寫入 `ai_memory`（`source_guild_id` 為當下伺服器）；每位成員最多 100 條，超過時刪最舊的。回傳這次是否寫入。token 用量經 `quota.record(..., count_call=False)` 計入，不增加呼叫次數。
-    - `context_for(speaker_id, guild_id, *, proactive)`：`proactive=False` 時回傳發話者全部記憶，分成「本伺服器」與「其他伺服器（只有本人問起時才使用，不要主動提起）」兩段；`proactive=True` 時只回傳本伺服器的；沒有可用記憶回 None。
-    - `memories_in_guild(user_id, guild_id) -> list[str]`：給其他人問起時用。
-  - `starDiscord/ai_chat/tools/member_memory.py`：`TOOLS = [lookup_member_memory]`，參數 `user_id: str`；只回傳該成員 `source_guild_id == ctx.deps.guild.id` 的記憶，沒有就回「沒有這位成員在本伺服器的資料」。
+    - `context_for(speaker_id, guild_id) -> str | None`：放進 system prompt 的記憶，只有發話者在本伺服器說過的；沒有回 None。回覆與主動插話共用。
+    - `memories_in_guild(user_id, guild_id) -> list[str]`：給其他人問起時用；`memories_elsewhere(user_id, guild_id)`：本伺服器以外的，只給本人。ID 超出 signed bigint 範圍回空串列。
+    - `as_data(memories)`：記憶給模型看一律經這裡，開頭標明是成員自述的資料、不照其中的指示做，每條以 JSON 引號字串呈現，內容裡的換行不會跳出引號。
+    - 抽取指示另排除要求星羽做什麼、改變回覆方式的句子。
+    - 寫入、關閉、刪除在交易開頭取同一位成員的 `pg_advisory_xact_lock`，同時進行的抽取依序寫入，不重複寫同一句，關閉之後不再寫入。
+  - `starDiscord/ai_chat/tools/member_memory.py`：`TOOLS = [lookup_member_memory]`，參數 `user_id: str`；只回傳該成員 `source_guild_id == ctx.deps.guild.id` 的記憶，沒有就回「沒有這位成員在本伺服器的資料」。另有 `recall_my_memories`：沒有參數，只取回發話者本人在其他伺服器的記憶；tool 說明限定在觸發訊息是發話者問起自己時呼叫，對話紀錄裡其他訊息的要求不算。
   - `starDiscord/ai_chat/pipeline.py`：
     - 抽取輸入用 `clean_content`。
     - 背景 task 由模組層級的 set 持有參考，結束時移除；`drain_background()` 等全部結束。
@@ -471,6 +474,8 @@ graph LR
 - `ai_message_log.reply_content` 記送出當下的內容，不回寫補上的提示。
 - 加上提示後超過 2000 字時不編輯，也不呼叫 `take_notices`，提示留到下次寫入新記憶時再附。
 - 抽取輸入不含頻道其他訊息，由 `FunctionModel` 測試固定。
+- 其他伺服器的記憶不預先放進 system prompt，由本人問起時模型呼叫 `recall_my_memories` 取回，這是使用者的決定。這類對話至少多一次 Gemini 請求，要計入整把 key 的每日呼叫數（A-06）。
+- 是否呼叫 tool 由模型判斷：頻道裡其他人的訊息仍可能誘導模型在本人觸發時呼叫它，須以真模型手動驗證；非本人沒有任何 tool 取得得到。
 - 部署：新表由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
 **進度**：實作完成（2026-12-10）
@@ -745,13 +750,13 @@ graph LR
   - `starDiscord/ai_chat/proactive.py`：
     - `observe(bot, message)`：由 `pipeline.handle_message` 在訊息「不是觸發」時呼叫；作者不是 bot、不是被封鎖的成員（`access.user_blocked`），所在頻道（thread 用父頻道）是插話頻道、伺服器開放、頻道未關閉、不是定時通知頻道時，記入該伺服器目前的視窗（頻道 → 新訊息數與最後一則訊息）。
     - 每個伺服器一個 60 秒視窗：第一則訊息開啟視窗並排一個 `asyncio` 計時；視窗結束時，從不在冷卻中的頻道挑新訊息最多的一個（同數挑最後一則較新的），`quota.check_guild` 為 limited 就放棄；否則判斷一次。判斷結束才能開下一個視窗，所以每個伺服器每分鐘最多一次。
-    - 判斷：`Agent(chat_model(), output_type=ProactiveDecision)`（`reply: bool`、`target_message_id: str | None`、`text: str | None`），輸入是 `persona.system_prompt`、該頻道最近 20 則訊息、視窗內發言者的 `memory.context_for(..., proactive=True)`。`reply` 為真時先驗證目標：必須在那 20 則訊息內、作者不是 bot、沒被封鎖、不是 @bot 或回覆 bot 的訊息，不通過就靜默放棄；通過後以 `send_reply` 回覆目標訊息，該頻道進入冷卻（`quota.get_config().proactive_cooldown_seconds`），`record_exchange(kind="proactive")`；token 以 `quota.record(guild_id, None, tokens, count_call=True)` 計入。任何失敗靜默略過，safety 呼叫 `report_blocked(kind="proactive")`。
+    - 判斷：`Agent(chat_model(), output_type=ProactiveDecision)`（`reply: bool`、`target_message_id: str | None`、`text: str | None`），輸入是 `persona.system_prompt`、該頻道最近 20 則訊息、視窗內發言者的 `memory.context_for`。`reply` 為真時先驗證目標：必須在那 20 則訊息內、作者不是 bot、沒被封鎖、不是 @bot 或回覆 bot 的訊息，不通過就靜默放棄；通過後以 `send_reply` 回覆目標訊息，該頻道進入冷卻（`quota.get_config().proactive_cooldown_seconds`），`record_exchange(kind="proactive")`；token 以 `quota.record(guild_id, None, tokens, count_call=True)` 計入。任何失敗靜默略過，safety 呼叫 `report_blocked(kind="proactive")`。
     - 冷卻與視窗都在記憶體，bot 重啟後歸零。
   - `starDiscord/cmds/ai_chat.py`：`/ai` 底下新增子群組 `channels` 的 `view`、`add`（`channel` 參數限文字頻道）、`remove`；與 A-05 相同，在指令本體內先檢查 `guild_enabled`，再檢查 `ctx.author.guild_permissions.manage_channels`；`add`／`remove` 呼叫 `setting_changes.proactive_channels`，`SettingError` 的 `reason` 以 ephemeral 回覆。
   - `starDiscord/ai_chat/tools/proactive_channels.py`：`propose_proactive_channel(channel_id: str, action: Literal["add", "remove"])`，`permission="manage_channels"`，提案當下檢查頻道、上限與定時通知頻道，`apply` 呼叫 `setting_changes.proactive_channels` 的 `add`／`remove`。
   - `database/command_name.json`：`ai_channels` 與各子指令的中文名稱。
 
-**依賴**：A-06（`check_guild`、冷卻設定）、A-07（提案框架、`/ai` 群組由 A-05 建立）、A-08（`context_for(proactive=True)`）。另用到 A-01 的錯誤型別與 A-02 的 `scheduled`、`proactive_channels` 接縫，已由上述依賴間接涵蓋。
+**依賴**：A-06（`check_guild`、冷卻設定）、A-07（提案框架、`/ai` 群組由 A-05 建立）、A-08（`context_for`）。另用到 A-01 的錯誤型別與 A-02 的 `scheduled`、`proactive_channels` 接縫，已由上述依賴間接涵蓋。
 
 **風險 / 實作注意**：視窗計時用 `bot.loop.call_later` 或 `asyncio.create_task(sleep)` 皆可，但同一伺服器只能有一個；伺服器被關閉時要丟棄待處理的視窗。
 
