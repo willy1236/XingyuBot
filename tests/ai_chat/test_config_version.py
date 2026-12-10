@@ -180,10 +180,9 @@ def test_same_settings_give_same_version(chat):
 
 
 def test_snapshot_contents(chat, real_persona):
-    from starlib.ai_chat.config_version import digest
-
     from starDiscord.ai_chat import agent, pipeline
     from starDiscord.ai_chat.agent import reply_agent
+    from starlib.ai_chat.config_version import digest
 
     set_supplement(chat.guild.id, "說話溫柔一點")
     full, base = versions(chat)
