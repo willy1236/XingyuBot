@@ -57,7 +57,7 @@ FRAGMENTS = {
 
 
 @pytest.fixture
-def mc(chat, mcsm, mcserver_guild, privileges):
+def mc(chat, mcsm, mcserver_guild):
     """提供 Minecraft 的伺服器與假 MCSManager。"""
     mcserver_guild(chat.guild.id)
     return mcsm
