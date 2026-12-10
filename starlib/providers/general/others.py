@@ -3,10 +3,10 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from starlib.database import APIType, McsmServerAction, McssServerAction, sqldb
+from starlib.database import APIType, McsmInstanceStatus, McsmServerAction, McssServerAction, sqldb
 
 from ..base import APICaller
-from .models import McsmInstance, McsmServerSummary, McssServer
+from .models import MCSM_PLACEHOLDER_NAME, McsmInstance, McsmServerSummary, McssServer
 
 if TYPE_CHECKING:
     # starlib.mcserver 在 import 時就要 starlib.instance 建好的 mcsm_api，執行期反向 import 會循環
@@ -77,10 +77,28 @@ class McsManagerAPI(APICaller):
         return {daemon["uuid"] for daemon in daemons}
 
     def get_servers(self):
+        """使用者可操作的實例；節點沒回應的實例以佔位項目（`MCSM_PLACEHOLDER_NAME`、狀態 Busy）列出。
+
+        advanced 清單會逐台問節點，節點回應太慢的那台直接被略過，看起來就像實例不存在；
+        所以再用不問節點的清單補上被略過的實例，讓呼叫端分得出「不存在」與「節點沒回應」。
+        """
         r = self.get("auth", params={"apikey": self.apikey, "advanced": "true"})
         if r is None:
             return []
-        return [McsmServerSummary(**instance) for instance in r.json()["data"]["instances"]]
+        servers = [McsmServerSummary(**instance) for instance in r.json()["data"]["instances"]]
+        listed = {server.server_id for server in servers}
+        r = self.get("auth", params={"apikey": self.apikey})
+        for instance in r.json()["data"]["instances"] if r is not None else []:
+            if instance["instanceUuid"] not in listed:
+                servers.append(
+                    McsmServerSummary(
+                        instanceUuid=instance["instanceUuid"],
+                        daemonId=instance["daemonId"],
+                        nickname=MCSM_PLACEHOLDER_NAME,
+                        status=McsmInstanceStatus.Busy,
+                    )
+                )
+        return servers
 
     def get_server_detail(self, server_id: str):
         r = self.get("instance", params={"apikey": self.apikey, "uuid": server_id, "daemonId": self.daemon_id})

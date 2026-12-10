@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, assert_never
 
 import discord
 
@@ -97,10 +97,16 @@ async def has_permission(member: discord.Member | None, permission: Permission) 
     """提案、套用與 tool 的事前檢查都經這裡。"""
     if member is None:
         return False
-    if permission == "mcserver_operator":
-        return await is_mcserver_operator(member)
-    # 一律看伺服器層級：在某頻道有權限、伺服器層級沒有時不算
-    return bool(getattr(member.guild_permissions, permission))
+    # Discord 權限一律看伺服器層級：在某頻道有權限、伺服器層級沒有時不算
+    match permission:
+        case "manage_channels":
+            return member.guild_permissions.manage_channels
+        case "manage_guild":
+            return member.guild_permissions.manage_guild
+        case "mcserver_operator":
+            return await is_mcserver_operator(member)
+        case _:
+            assert_never(permission)
 
 
 async def propose(ctx: RunContext[ChatDeps], item: ChangeItem) -> str:
