@@ -689,7 +689,7 @@ class AITopic(AIChatSchema, table=True):
     #: 話題中第一個非空的設定版本
     config_version: str | None = Field(default=None, sa_column=Column(String(12)))
     mixed_version: bool = Field(sa_column=Column(Boolean, nullable=False))
-    analyzer_version: str | None = Field(default=None, sa_column=Column(String(12)))
+    analyzer_version: str | None = Field(default=None, sa_column=Column(String))
     #: pending、done、skipped、failed
     status: str = Field(nullable=False)
     attempts: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))

@@ -395,7 +395,7 @@ class TestSeams:
         handle(bot, msg)
 
         text = assert_replied_without_ping(msg, channel)
-        assert asked == [(member.id, {"log_retention"})]
+        assert asked == [(member.id, {"log_retention", "analysis_retention"})]
         assert text.endswith("-# 對話紀錄會保存 30 天")
         assert len(text) <= 2000
         assert "…" in text

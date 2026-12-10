@@ -2,7 +2,6 @@ import asyncio
 import logging
 import subprocess
 from datetime import datetime, timedelta
-from functools import partial
 
 import discord
 import nmap
@@ -79,8 +78,10 @@ async def purge_ai_safety_event():
             log.info("已清除 %s 筆過期的 AI 可疑事件", deleted)
 
 
-def _member_names(bot: discord.Bot, guild_id: int, user_id: int) -> list[str]:
+def _member_names(guild_id: int, user_id: int) -> list[str]:
     """話題分析要遮掉的名稱；成員已離開伺服器時用快取裡的帳號資料。"""
+    bot = sclient.bot
+    assert bot is not None
     guild = bot.get_guild(guild_id)
     member = guild.get_member(user_id) if guild is not None else None
     if member is not None:
@@ -91,10 +92,10 @@ def _member_names(bot: discord.Bot, guild_id: int, user_id: int) -> list[str]:
     return [n for n in names if n]
 
 
-async def analyze_ai_topics(bot: discord.Bot):
+async def analyze_ai_topics():
     """收攏 AI 對話話題並分析一個。"""
     try:
-        await ai_topics.run_once(partial(_member_names, bot))
+        await ai_topics.run_once(_member_names)
     except Exception:
         log.exception("analyze_ai_topics failed")
 
@@ -293,7 +294,6 @@ class task(Cog_Extension):
             scheduler.add_job(
                 analyze_ai_topics,
                 "interval",
-                args=[self.bot],
                 id="analyze_ai_topics",
                 name="AI 話題分析",
                 minutes=3,
