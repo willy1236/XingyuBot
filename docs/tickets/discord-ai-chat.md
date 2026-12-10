@@ -42,7 +42,7 @@
 | 5 | A-05 | 實作完成 | 管理員能用 `/ai persona` 補充本伺服器的人格說明 | A-02 | B | 建立 `/ai` 指令群組 |
 | 6 | A-06 | 實作完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
 | 7 | A-07 | 實作完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
-| 8 | A-08 | 未完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
+| 8 | A-08 | 實作完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
 | 9 | A-09 | 後端完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
 | 10 | A-10 | 未完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
 | 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
@@ -134,7 +134,7 @@ graph LR
   - `ai_guild`：`guild_id` bigint PK、`enabled` bool、`updated_at` timestamptz。
   - 正式與本機 DB 各插入一組 `Credential(type=Bearer_Token, source=APIType.Google, source_seq=6, client_name="discord_ai_chat")` 與 `AccessToken`；`tests/helpers/seed.py` 的 `_CREDENTIALS` 加同一列。部署說明寫在卡上（INSERT SQL）。
 - 後端：
-  - `starlib/ai_chat/model.py`：`chat_model() -> GoogleModel`，第一次呼叫才讀 key 建立並快取（不在 import 時查 DB）；`GoogleModelSettings` 的 safety 一律 `BLOCK_MEDIUM_AND_ABOVE`，`model_settings()` 回傳它，所有 agent 都經這個函式取得，不在別處建 `GoogleModel`。
+  - `starlib/ai_chat/model.py`：`chat_model() -> GoogleModel`，第一次呼叫才讀 key 建立並快取（不在 import 時查 DB）；`GoogleModelSettings` 的 safety 一律 `BLOCK_MEDIUM_AND_ABOVE`，`model_settings()` 回傳它。所有 agent 都經 `model.py` 取得模型（`chat_model()`；記憶抽取用 `memory_model()`），不在別處建 `GoogleModel`。
   - `starlib/ai_chat/persona.md`：星羽的共用角色設定，bot 擁有者撰寫，不進 repo，部署時手動放到正式機；repo 附範本 `persona.example.md`。
   - 接縫（各卡填實作，A-02 先寫 no-op 預設與型別）。全部是同步函式，標「讀記憶體」的可直接在 bot loop 呼叫，其餘放 `asyncio.to_thread` 並在 `finally` 呼叫 `sqldb.release_session()`：
     - `starlib/ai_chat/access.py`：`load()`（bot ready 時從 DB 載入）、`guild_enabled(guild_id) -> bool`（讀記憶體，A-02 實作）、`set_guild_enabled(guild_id, enabled)`（寫 DB 再更新記憶體，A-02 實作，A-03 使用）、`channel_enabled(channel_id) -> bool`（讀記憶體，預設 True，A-03 實作）、`user_blocked(user_id) -> bool`（讀記憶體，預設 False，A-03 實作）。
@@ -158,20 +158,19 @@ graph LR
     4. `user_blocked` → True（不回應、不加 reaction）。
     5. bot 在該頻道不能 Send Messages → True。
     6. `quota.check` 為 limited → 加 ⏳、`record_exchange(outcome="limited")` → True。
-    7. `async with channel.typing()`：`asyncio.gather` 同時跑 `reply_agent.run(...)` 與 `memory.extract(...)`；`extract` 的例外只記 log，視為 False。
+    7. 開背景 task 跑 `memory.extract(...)`（去掉 mention 後沒有文字時不跑），再於 `async with channel.typing()` 跑 `reply_agent.run(...)`；回覆不等抽取。
     8. 模型失敗：`classify_failure(exc) -> Literal["safety", "error"]`，加 ❌；safety 時呼叫 `report_blocked`；`record_exchange` 記對應 outcome → True。
-    9. 回覆：`message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())`，內容超過 2000 字截斷並以「…」結尾；`take_notices(author, {"log_retention"} | ({"memory_hint"} if 有新記憶 else set()))` 回傳的每則以 `-# ` 小字附在回覆最後（含告知後仍不超過 2000 字）。
+    9. 回覆：`message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())`，內容超過 2000 字截斷並以「…」結尾；`take_notices(author, {"log_retention"})` 回傳的每則以 `-# ` 小字附在回覆最後（含告知後仍不超過 2000 字）。送出後另開背景 task 等抽取結束，有新記憶時 `take_notices(author, {"memory_hint"})` 拿到就編輯該則回覆補上。
     10. `quota.record(..., count_call=True)`（主回覆的 token；抽取的 token 由 `memory.extract` 以 `count_call=False` 自己記）、`record_exchange(outcome="replied")`。
   - 送訊息一律經 `pipeline` 的同一個 `send_reply` 函式，`allowed_mentions` 寫死在那裡；測試斷言 AI 送出的每則訊息都是 `AllowedMentions.none()`。
   - `bot_event.py`：`on_message` 在 DM 處理之後呼叫 `handle_message`；回 True 時只跳過介紹 embed，不 return，貢丸防制照跑。`ai_access_guilds` 與註解掉的 `ai_trigger` 刪除。`owner.py` 的 `/resetaichat` 刪除，`README.md` 的 `starAI.py`、`starAgent.py` 兩行改成新模組。
-- 邊界：模型呼叫只經 `chat_model()`；測試以 Pydantic AI 的 `agent.override(model=FunctionModel(...))` 替換，不新增自己的 port。
+- 邊界：模型只在 `model.py` 建立；測試以 Pydantic AI 的 `agent.override(model=FunctionModel(...))` 替換，不新增自己的 port。
 
 **依賴**：A-01（定時通知頻道判斷用 `starlib.notify_fields`）
 
 **風險 / 實作注意**：
 - `classify_failure` 依據**待確認**：Pydantic AI 2.59 的 Google model 被 safety 擋下時丟的例外型別與欄位（`UnexpectedModelBehavior`、`ModelHTTPError` 或 finish reason），要先用真 key 實測一次，再寫成單元測試固定下來。
 - 回覆鏈的 `fetch_message` 每層一次 API 呼叫，鏈很長時慢；50 層是上限。
-- `extract` 是 A-08 才有實作，A-02 時 `gather` 只多一個立即完成的 coroutine。
 - 模型用 `gemini-3.5-flash-lite`，名稱只寫在 `starlib/ai_chat/model.py` 的 `MODEL_NAME`。使用者是免費方案，每日額度 3.5 Flash Lite 500 次、其他 Flash 20 次；A-06 定上限時以此為準。
 - safety 實測（2026-12-10，gemini-3.5-flash-lite、`BLOCK_LOW_AND_ABOVE`）：回應被擋時 HTTP 200、parts 為空、`provider_details.finish_reason == "SAFETY"`，Pydantic AI 丟 `ContentFilterError`（`UnexpectedModelBehavior` 子類），訊息 `Content filter triggered. Finish reason: 'SAFETY'`。直接要求辱罵時模型多半自行拒答，不會觸發 safety。prompt 被擋（`block_reason`）的路徑沒有實測到，依原始碼判斷。
 - `classify_failure` 放在 `starlib/ai_chat/model.py`，讓之後的記憶抽取、主動插話共用。`ContentFilterError` 的 finish reason 屬於 SAFETY、BLOCKLIST、PROHIBITED_CONTENT、SPII、IMAGE_SAFETY、IMAGE_PROHIBITED_CONTENT、MODEL_ARMOR，或帶任何 `block_reason` 時判為 safety。RECITATION 與其他例外（含 `ModelAPIError` 家族）判為 error。
@@ -366,6 +365,7 @@ graph LR
 - 上限在呼叫前檢查，最後一次呼叫可能讓用量超過上限一點；token 數取 Pydantic AI `result.usage` 的總數。
 - `daily_call_limit` 預設 490：模型 `gemini-3.5-flash-lite` 的免費方案每日 500 次，留一點餘裕。Google 的每日次數（RPD）以 project 計算，在太平洋時間午夜重置（[rate limits](https://aistudio.google.com/docs/rate-limits)），所以呼叫數依太平洋日期計、另開 `ai_key_usage_daily`；用量頁的其他數字仍依台灣日期。這是使用者的決定。
 - Discord AI 與 LINE 防詐的 key 在同一個 Google project，共用每日次數；這裡只計 Discord AI 的呼叫，LINE 用掉的次數不算進來，兩邊合計超過 500 次時 Gemini 回 429，管線出 ❌。使用者決定不處理，預設仍 490。
+- 記憶抽取走 Gemma 4，每日次數另計，不佔 flash-lite 的額度，也不計入 `daily_call_limit`。
 - 太平洋時區用 `zoneinfo.ZoneInfo("America/Los_Angeles")`：Linux 讀系統的 tzdata；Windows 靠 `tzdata` 套件（已是 lock 裡的間接依賴）。
 - 記憶體在 bot loop 讀、在 worker thread 寫，用一把 `threading.Lock` 保護（伺服器 token 字典要累加，無法整個替換）；臨界區不含 DB。
 - 被擋時的 `limited` 用 `loop.run_in_executor` 立即交給 executor，不用 `create_task`：loop 關閉時還沒開始的 task 會被取消、寫入遺失。`limited` 寫入失敗只記 log。
@@ -445,18 +445,35 @@ graph LR
 **實作設計**
 - 資料：`ai_memory`：`id` PK、`user_id`、`content` varchar(200)、`source_guild_id`、`created_at`。索引 `ix_ai_memory_user_id`。
 - 後端：
+  - `starlib/ai_chat/model.py`：`memory_model()` 回傳 `MEMORY_MODEL_NAME`（`gemma-4-31b-it`）的 `GoogleModel`，與主回覆同一把 key、同樣的建立與快取方式；抽取也套 `model_settings()`。
   - `starlib/ai_chat/memory.py`：
-    - `extract`：獨立的 `Agent(chat_model(), output_type=list[str])`，輸入只有觸發訊息文字、它回覆的 bot 訊息文字（沒有則空）與該成員現有的記憶（避免重複）；指示只抽取發話者陳述關於自己的事實，每條 200 字內。抽出的寫入 `ai_memory`（`source_guild_id` 為當下伺服器）；每位成員最多 100 條，超過時刪最舊的。回傳這次是否寫入。token 用量經 `quota.record(..., count_call=False)` 計入，不增加呼叫次數。
-    - `context_for(speaker_id, guild_id, proactive)`：`proactive=False` 時回傳發話者全部記憶，分成「本伺服器」與「其他伺服器（只有本人問起時才使用，不要主動提起）」兩段；`proactive=True` 時只回傳本伺服器的。
+    - `extract_agent`：模組層級的 `Agent(None, output_type=list[str], retries={"output": 0})`，run 時傳 `memory_model()`。
+    - `extract(speaker_id, guild_id, text, replied_bot_text) -> bool`：輸入只有觸發訊息文字、它回覆的 bot 訊息文字（沒有則空）與該成員最近 30 條記憶；指示只抽取發話者陳述關於自己的事實，每條 200 字內。程式端去空白、丟掉超過 200 字的整條、與現有記憶或同批輸出完全相同的字串只留一份。寫入 `ai_memory`（`source_guild_id` 為當下伺服器）；每位成員最多 100 條，超過時刪最舊的。回傳這次是否寫入。token 用量經 `quota.record(..., count_call=False)` 計入，不增加呼叫次數。
+    - `context_for(speaker_id, guild_id, *, proactive)`：`proactive=False` 時回傳發話者全部記憶，分成「本伺服器」與「其他伺服器（只有本人問起時才使用，不要主動提起）」兩段；`proactive=True` 時只回傳本伺服器的；沒有可用記憶回 None。
     - `memories_in_guild(user_id, guild_id) -> list[str]`：給其他人問起時用。
   - `starDiscord/ai_chat/tools/member_memory.py`：`TOOLS = [lookup_member_memory]`，參數 `user_id: str`；只回傳該成員 `source_guild_id == ctx.deps.guild.id` 的記憶，沒有就回「沒有這位成員在本伺服器的資料」。
+  - `starDiscord/ai_chat/pipeline.py`：
+    - 抽取輸入用 `clean_content`。
+    - 背景 task 由模組層級的 set 持有參考，結束時移除；`drain_background()` 等全部結束。
+    - 抽取逾時 `EXTRACT_TIMEOUT_SECONDS = 120`；逾時與失敗只記 log，不加 ❌。
+    - 抽取回 True 且 `take_notices` 拿到 `memory_hint` 時，編輯回覆補上「-# 我記住了，可以用 `/memory` 管理」。
+  - tool 模組從 `starDiscord/ai_chat/deps.py` 取 `ChatDeps`（見 A-07），不 import `agent.py`。
   - 觸發來源只有 `pipeline.py` 呼叫 `extract` 的那一處，主動插話（A-16）不呼叫 `extract`；回覆 bot 的訊息本身就是觸發訊息，所以「回覆 bot 的訊息」也會被抽取。
 
 **依賴**：A-04（`take_notices` 的 `memory_hint`）
 
-**風險 / 實作注意**：抽取與主回覆並行，回覆要等兩者都結束，所以回覆延遲取兩者中較慢的那個；抽取 agent 的 prompt 要放在測試裡，用 `FunctionModel` 斷言它收到的輸入不含頻道其他訊息。
+**風險 / 實作注意**：
+- 抽取用 Gemma 4 而不是主回覆的模型：Google 的每日次數以 project、模型分開計算，共用模型時每次對話佔兩次額度。這是使用者的決定。免費方案的 Gemma 4 為 30 RPM、16K TPM、14.4K RPD；超過時抽取失敗，只記 log。
+- Gemma 4 回應實測 18～55 秒以上、偶爾 503，所以回覆不等抽取。這是使用者的決定。代價：回覆補上提示後會顯示「已編輯」；bot 關閉時還沒跑完的抽取會遺失。
+- Gemma 4 支援 system instruction、safety_settings 與 tool output；`NativeOutput` 會在 JSON 後多吐 ```` ``` ```` 而驗證失敗。
+- 只送最近 30 條記憶是為了不超過 16K TPM；與更舊的記憶語意重複的新條目可能寫入。
+- `ai_message_log.reply_content` 記送出當下的內容，不回寫補上的提示。
+- 加上提示後超過 2000 字時不編輯，也不呼叫 `take_notices`，提示留到下次寫入新記憶時再附。
+- 抽取輸入不含頻道其他訊息，由 `FunctionModel` 測試固定。
+- 部署：新表由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
-**進度**：未完成
+**進度**：實作完成（2026-12-10）
+- 未驗：真 Discord 與真 Gemma 的手動驗收（上列驗收條件）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-09 bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆
 

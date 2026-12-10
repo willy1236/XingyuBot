@@ -758,6 +758,23 @@ class AISafetyEvent(AIChatSchema, table=True):
     detail: str = Field(sa_column=Column(Text, nullable=False))
 
 
+class AIMemory(AIChatSchema, table=True):
+    """成員本人說過關於自己的事；跨伺服器共用，每人最多 100 條，超過時刪最舊的。"""
+
+    __tablename__ = "ai_memory"
+    __table_args__ = (
+        Index("ix_ai_memory_user_id", "user_id"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    user_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    content: str = Field(sa_column=Column(String(200), nullable=False))
+    #: 這條記憶是在哪個伺服器說的；其他人問起時只回答同一個伺服器的記憶
+    source_guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    created_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 
