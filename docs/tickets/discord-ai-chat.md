@@ -125,7 +125,7 @@ graph LR
 - [x] 未開放 AI 的伺服器裡 @bot、只 @bot、回覆 bot：行為與改版前相同（只 @bot 回介紹 embed，其他不回應）。
 - [x] 其他 bot 或 webhook 發出 @bot 的訊息：bot 不回應。
 - [x] 在天氣預報、Apex 地圖輪替的定時通知頻道 @bot 或回覆 bot：bot 不回應、不加 reaction、不回介紹 embed。
-- [x] 模型回傳 API 錯誤、額度用盡或被 safety 擋下：觸發訊息出現 ❌，沒有文字回覆，不重試。
+- [x] 模型回傳 API 錯誤、額度用盡或被 safety 擋下：觸發訊息出現 ❌，沒有文字回覆，不重試；唯一例外是模型暫時不可用（503）時重試一次。
 - [x] 非 owner 的 @bot 照樣送到提及回報頻道；happycamp 開放 AI 後，貢丸防制對 @bot 的訊息照樣生效。
 
 **實作設計**
@@ -176,6 +176,8 @@ graph LR
 - safety 實測（2026-12-10，gemini-3.5-flash-lite、`BLOCK_LOW_AND_ABOVE`）：回應被擋時 HTTP 200、parts 為空、`provider_details.finish_reason == "SAFETY"`，Pydantic AI 丟 `ContentFilterError`（`UnexpectedModelBehavior` 子類），訊息 `Content filter triggered. Finish reason: 'SAFETY'`。直接要求辱罵時模型多半自行拒答，不會觸發 safety。prompt 被擋（`block_reason`）的路徑沒有實測到，依原始碼判斷。
 - `classify_failure` 放在 `starlib/ai_chat/model.py`，讓之後的記憶抽取、主動插話共用。`ContentFilterError` 的 finish reason 屬於 SAFETY、BLOCKLIST、PROHIBITED_CONTENT、SPII、IMAGE_SAFETY、IMAGE_PROHIBITED_CONTENT、MODEL_ARMOR，或帶任何 `block_reason` 時判為 safety。RECITATION 與其他例外（含 `ModelAPIError` 家族）判為 error。
 - `reply_agent` 設 `retries={"output": 0}`、`capabilities=[RaiseContentFilterError()]`，`model_settings()` 設 `max_retries=0`。空回應時 Pydantic AI 預設會再打一次模型；safety 在已產出部分文字後才觸發時，預設會把半截文字當成輸出。
+- 主回覆的模型請求回 503（`ModelUnavailableError`）時，隔 `RETRY_DELAY_SECONDS`（3 秒）重送該請求，每次回覆只重試一次；429 與其他錯誤不重試。只重送單一請求，tool 不會重跑；每次請求各自受 30 秒逾時限制。這是使用者的決定。
+- 回 503 的請求不計入 `ai_key_usage_daily`，其他失敗照舊計入。依據是 AI Studio 實測（2026-12-10）：28 天 Total requests 43、其中 503 有 6 次，Rate Limit 頁各模型的 RPD 峰值合計 37（flash-lite 30、gemma-4-31b 5、gemma-4-26b 2），即 503 不計入 Google 的 RPD。
 - `chat_model()` 帶 `timeout=CHAT_TIMEOUT_SECONDS`（30 秒，單次請求），逾時歸 error。`model_settings()` 不帶逾時：記憶抽取的 Gemma 要 18～55 秒以上，由 `EXTRACT_TIMEOUT_SECONDS` 限制。
 - Gemini key 第一次讀取後快取在行程裡，在 DB 換 key（例如外洩後重發）要重啟 bot 才生效。
 - `reply_agent` 建立時不帶模型（`Agent(None)`），每次 run 傳 `chat_model()`；`agent.override(model=...)` 的優先權高於 run 傳入的模型。
@@ -363,7 +365,7 @@ graph LR
     - `read_config()`、`read_key_usage()`：直接讀 DB。`ai_runtime_config` 的值不是正整數時（例如手動 SQL 寫成 0）記 error、用預設值。
     - `get_config()`、`set_config(*, daily_token_limit, per_minute_limit, proactive_cooldown_seconds, daily_call_limit)`（寫 DB 後替換記憶體中的設定物件；不是 1～2^31-1 的整數丟 `ValueError`）。
     - 給 ops 的查詢：`usage_by_guild(day)`、`usage_by_member(day, guild_id)`（`Usage` 依 token 由多到少）。
-  - 呼叫次數的算法：整把 key 算每一次模型請求，含 tool 輪次、429、500 與被 safety 擋下的。`reply_agent` 掛一個在每次請求送出前累加 `ChatDeps.model_requests` 的 capability（`RunUsage.requests` 不算失敗的請求）。pipeline 在有回覆時呼叫 `record(count_call=True)` 再以 `record_key_calls` 補足其餘請求；沒有回覆時以 `record_key_calls` 記全部，有 token 就以 `record(count_call=False)` 計入伺服器上限。伺服器與成員的 `calls` 只算模型有成功回應的觸發（回覆送不出去也算）。用量寫入失敗只記 log。
+  - 呼叫次數的算法：整把 key 算每一次模型請求，含 tool 輪次、429、500 與被 safety 擋下的，不含 503。`reply_agent` 掛一個在每次請求送出前累加 `ChatDeps.model_requests` 的 capability（`RunUsage.requests` 不算失敗的請求），遇到 503 時扣回。pipeline 在有回覆時呼叫 `record(count_call=True)` 再以 `record_key_calls` 補足其餘請求；沒有回覆時以 `record_key_calls` 記全部，有 token 就以 `record(count_call=False)` 計入伺服器上限。伺服器與成員的 `calls` 只算模型有成功回應的觸發（回覆送不出去也算）。用量寫入失敗只記 log。
   - `starServer/dashboard/ops_ai_usage.py`（prefix `/dashboard/ops/ai`，router 層 `Depends(require_bot_owner)`）：`GET /usage?day=YYYY-MM-DD`（預設台灣今天；伺服器名稱經 `bot.submit` 讀快取）、`GET /usage/{guild_id}/members?day=`、`GET /config`、`PUT /config`（四個欄位皆必填正整數，否則 400 `invalid_request`）。設定與整把 key 的呼叫數一律讀 DB（`read_config`、`read_key_usage`），bot 還沒 `load()` 時也是正確值。
 - 前端：`app/dashboard/ops/ai/usage/page.tsx`、`components/dashboard/ops/ops-ai-usage.tsx`（日期選擇、伺服器表格可展開、整把 key 今天的呼叫數、設定表單）、`lib/dashboard-ops-ai-usage.ts`＋`.test.ts`。
 

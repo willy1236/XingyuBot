@@ -29,5 +29,7 @@ class ChatDeps:
     trigger: discord.Message
     #: 這輪對話提出的設定變更，經 `proposal.propose` 加入；非空時 pipeline 把提案貼在回覆上
     proposal: list[ChangeItem] = field(default_factory=list)
-    #: 這輪送出的模型請求數，含失敗的；由 `agent.py` 的 `_CountRequests` 累加
+    #: 這輪計入整把 key 的模型請求數，含失敗的、不含 503；由 `agent.py` 的 `_ModelRequests` 累加
     model_requests: int = 0
+    #: 503 重試一次回覆只有一次
+    retried_unavailable: bool = False
