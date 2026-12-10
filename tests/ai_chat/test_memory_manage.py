@@ -15,6 +15,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from tests.ai_chat.fakes import (
     call_text,
@@ -216,7 +217,7 @@ def test_disabled_member_can_still_chat(user, enable_ai, model):
     )
 
     async def run():
-        assert await pipeline.handle_message(bot, trigger) is True
+        assert await pipeline.handle_message(bot, trigger) is Handling.RESPONDED
         await pipeline.drain_background()
 
     with memory.extract_agent.override(model=extracted):

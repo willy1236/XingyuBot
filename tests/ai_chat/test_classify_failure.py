@@ -66,7 +66,9 @@ def test_content_filter_reasons(parts, details, expected):
 
 def test_message_used_when_body_missing():
     assert classify_failure(ContentFilterError("Content filter triggered. Finish reason: 'SAFETY'")) == "safety"
-    assert classify_failure(ContentFilterError("Content filter triggered. Finish reason: 'RECITATION'")) == "bad_response"
+    assert (
+        classify_failure(ContentFilterError("Content filter triggered. Finish reason: 'RECITATION'")) == "bad_response"
+    )
 
 
 @pytest.mark.parametrize(

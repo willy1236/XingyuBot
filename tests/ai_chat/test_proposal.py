@@ -164,7 +164,9 @@ class Harness:
     async def build(self):
         from starDiscord.ai_chat.proposal import ProposalView
 
-        self.view = ProposalView(user_id=self.scene.speaker.id, guild=self.scene.guild, items=list(self.items))
+        self.view = ProposalView(
+            bot=self.scene.bot, user_id=self.scene.speaker.id, guild=self.scene.guild, items=list(self.items)
+        )
         self.view.message = self.message
         return self.view
 

@@ -13,7 +13,7 @@ from starlib.message_content import from_message, to_json
 from starlib.messaging import get_bus
 from starlib.utils import nowtz
 
-from ..ai_chat.pipeline import handle_message
+from ..ai_chat.pipeline import Handling, handle_message
 from ..extension import Cog_Extension
 from ..ticket_channel import restore_ticket_views
 from ..uiElement.view import PollView, ReactionRoleView, TicketLobbyView, reply_poll_gone
@@ -261,17 +261,16 @@ class event(Cog_Extension):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         is_owner = await self.bot.is_owner(message.author)
+        report_mention = not is_owner and self.bot.user in message.mentions
 
-        if not is_owner:
-            # 被提及回報
-            if self.bot.user in message.mentions:
-                await self.bot.mentioned(message)
-            # 被提及所有人回報
-            if message.mention_everyone and not message.author.bot:
-                await self.bot.mention_everyone(message)
+        # 被提及所有人回報
+        if not is_owner and message.mention_everyone and not message.author.bot:
+            await self.bot.mention_everyone(message)
 
         # 私人訊息回報
         if isinstance(message.channel, discord.DMChannel) and message.author != self.bot.user:
+            if report_mention:
+                await self.bot.mentioned(message)
             await self.bot.dm(message)
             return
 
@@ -280,13 +279,17 @@ class event(Cog_Extension):
 
         # AI 對話；歸 AI 處理的訊息不出介紹 embed
         try:
-            handled_by_ai = await handle_message(self.bot, message)
+            handling = await handle_message(self.bot, message)
         except Exception:
             log.exception("AI chat failed", extra={"message_id": message.id})
-            handled_by_ai = True
+            handling = Handling.SILENT
+
+        # 被提及回報；成員已經得到 AI 回應的不回報
+        if report_mention and handling is not Handling.RESPONDED:
+            await self.bot.mentioned(message)
 
         # 介紹
-        if not handled_by_ai and message.content == self.bot.user.mention:
+        if handling is Handling.NOT_MINE and message.content == self.bot.user.mention:
             await message.reply(embed=self.bot.about_embed())
             return
 
