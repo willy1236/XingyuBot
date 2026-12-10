@@ -311,5 +311,49 @@
     "link_code": {
         "en-US": "link_code",
         "zh-TW": "產生綁定碼"
+    },
+    "ai": {
+        "en-US": "ai",
+        "zh-TW": "ai對話"
+    },
+    "ai_persona": {
+        "en-US": "persona",
+        "zh-TW": "人格補充"
+    },
+    "ai_persona_view": {
+        "en-US": "view",
+        "zh-TW": "查看"
+    },
+    "ai_persona_set": {
+        "en-US": "set",
+        "zh-TW": "設定"
+    },
+    "ai_persona_clear": {
+        "en-US": "clear",
+        "zh-TW": "清除"
+    },
+    "memory": {
+        "en-US": "memory",
+        "zh-TW": "記憶"
+    },
+    "memory_view": {
+        "en-US": "view",
+        "zh-TW": "查看"
+    },
+    "memory_delete": {
+        "en-US": "delete",
+        "zh-TW": "刪除"
+    },
+    "memory_clear": {
+        "en-US": "clear",
+        "zh-TW": "全部清除"
+    },
+    "memory_off": {
+        "en-US": "off",
+        "zh-TW": "關閉"
+    },
+    "memory_on": {
+        "en-US": "on",
+        "zh-TW": "開啟"
     }
 }

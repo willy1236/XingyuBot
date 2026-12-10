@@ -14,9 +14,9 @@ from starlib.database import (
     NotifyCommunityType,
     PlatformType,
 )
+from starlib.guild_validity import channel_invalid_reason, role_invalid_reason
+from starlib.notify_fields import CHANNEL_SPECS, COMMUNITY_SPECS, channel_spec, parse_key
 from starServer.dashboard import notifies
-from starServer.dashboard.notify_fields import CHANNEL_SPECS, COMMUNITY_SPECS, channel_spec, parse_key
-from starServer.dashboard.validity import channel_invalid_reason, role_invalid_reason
 from tests.helpers.dashboard_auth import make_app, make_session
 from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g
 from tests.helpers.dashboard_notifies import (

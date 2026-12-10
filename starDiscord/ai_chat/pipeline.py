@@ -1,0 +1,271 @@
+"""成員 @bot 或回覆 bot 時的 AI 回覆流程。判斷順序見任務卡 A-02，改順序等於改產品行為。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Coroutine
+from functools import partial
+from typing import Any
+
+import discord
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.usage import RunUsage, UsageLimits
+
+from starDiscord.bot import DiscordBot
+from starlib.ai_chat import access, log, memory, notices, quota, scheduled
+from starlib.ai_chat.model import chat_model, classify_failure, model_settings
+
+from . import context, off_loop, safety
+from .agent import ChatChannel, ChatDeps, reply_agent
+from .proposal import ProposalView, proposal_embed
+
+_log = logging.getLogger(__name__)
+
+MESSAGE_LIMIT = 2000
+ELLIPSIS = "…"
+#: 記憶抽取的逾時秒數；抽取模型（Gemma 4）實測要 18～55 秒以上。執行時讀取，測試會 monkeypatch
+EXTRACT_TIMEOUT_SECONDS = 120.0
+#: 一次觸發最多送幾次模型請求（tool 輪次加最後的文字）；超過時 run 失敗
+REQUEST_LIMIT = 5
+#: 撞到請求上限但已有提案時的回覆正文
+PARTIAL_PROPOSAL = "我只整理好下面提案裡的這幾項，其他的還沒處理；剩下的請再跟我說一次。"
+
+_MENTION = re.compile(r"<(@[!&]?|#)\d+>")
+#: 管線開出的背景 task；持有參考避免被 GC，結束時自己移除
+_background: set[asyncio.Task] = set()
+
+
+async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
+    """回傳 True 表示這則訊息歸 AI 處理（`on_message` 不再出介紹 embed），不代表一定有回覆。"""
+    guild = message.guild
+    channel = message.channel
+    author = message.author
+    if guild is None or author.bot or message.webhook_id is not None:
+        return False
+    if not isinstance(channel, ChatChannel) or not isinstance(author, discord.Member):
+        return False
+    assert bot.user is not None
+
+    mentioned = any(u.id == bot.user.id for u in message.mentions)
+    # 未開放的伺服器不為了判斷「是不是回覆 bot」去 fetch 訊息；兩種情況結果都是 False
+    if (not mentioned and message.reference is None) or not access.guild_enabled(guild.id):
+        return False
+    parent = await context.parent_of(message) if message.reference is not None else None
+    replied_bot = parent is not None and parent.author.id == bot.user.id
+    if not (mentioned or replied_bot):
+        return False
+
+    base_channel_id = channel.parent_id if isinstance(channel, discord.Thread) else channel.id
+    if not access.channel_enabled(base_channel_id):
+        return False
+    if await off_loop(scheduled.is_scheduled_channel, guild.id, base_channel_id):
+        return True
+    if access.user_blocked(author.id):
+        return True
+    perms = channel.permissions_for(guild.me)
+    can_send = perms.send_messages_in_threads if isinstance(channel, discord.Thread) else perms.send_messages
+    # 讀對話紀錄與 reply 都需要 Read Message History
+    if not (can_send and perms.read_message_history):
+        return True
+
+    def exchange(outcome, reply: discord.Message | None = None, reply_content: str | None = None) -> log.Exchange:
+        return log.Exchange(
+            guild_id=guild.id,
+            channel_id=channel.id,
+            kind="reply",
+            trigger_message_id=message.id,
+            trigger_author_id=author.id,
+            trigger_content=message.content,
+            trigger_at=message.created_at,
+            reply_message_id=reply.id if reply is not None else None,
+            reply_content=reply_content,
+            outcome=outcome,
+        )
+
+    if quota.check(guild.id, author.id) == "limited":
+        await off_loop(log.record_exchange, exchange("limited"))
+        await _react(message, "⏳")
+        return True
+
+    # 抽取比主回覆慢得多，回覆不等它；第一次記下時才在抽取完成後編輯回覆補上提示
+    # 只有 mention 沒有文字時不可能抽到東西，省一次呼叫
+    extraction = (
+        _spawn(
+            _extract(
+                author.id, guild.id, message.clean_content, parent.clean_content if replied_bot and parent else None
+            )
+        )
+        if _MENTION.sub("", message.content).strip()
+        else None
+    )
+
+    prompt = ""
+    usage = RunUsage()
+    deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
+    async with channel.typing():
+        try:
+            prompt = await context.build(message, parent)
+            model = await off_loop(chat_model)
+            run_result = await reply_agent.run(
+                prompt,
+                deps=deps,
+                model=model,
+                model_settings=model_settings(),
+                usage=usage,
+                usage_limits=UsageLimits(request_limit=REQUEST_LIMIT),
+            )
+            output = run_result.output
+        except UsageLimitExceeded as exc:
+            # 上限擋的是停不下來的 tool 迴圈；已經收集到的提案照樣交給發話者確認
+            _log.warning("AI reply hit the request limit", extra={"message_id": message.id}, exc_info=exc)
+            output = PARTIAL_PROPOSAL if deps.proposal else exc
+        except Exception as exc:
+            output = exc
+
+    # 用量在送出回覆之前記：請求已經送到 Google，之後哪一步失敗都要算
+    replied = isinstance(output, str)
+    await off_loop(_record_usage, guild.id, author.id, deps.model_requests, usage.total_tokens, replied=replied)
+
+    if isinstance(output, BaseException):
+        kind = classify_failure(output)
+        _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=output)
+        if kind == "safety":
+            # 被擋下的內容不送去抽取記憶
+            if extraction is not None:
+                extraction.cancel()
+            event = safety.BlockedEvent(
+                guild_id=guild.id,
+                channel_id=channel.id,
+                user_id=author.id,
+                kind="reply",
+                trigger_message_id=message.id,
+                context=prompt,
+                detail=str(output),
+            )
+            await safety.report_blocked(bot, event)
+        await off_loop(log.record_exchange, exchange("safety_blocked" if kind == "safety" else "error"))
+        await _react(message, "❌")
+        return True
+
+    notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention"})
+    content = compose(output, notice_texts)
+    items = list(deps.proposal)
+    try:
+        if items:
+            view = ProposalView(user_id=author.id, guild=guild, items=items)
+            send = partial(send_reply, message, content, embed=proposal_embed(items), view=view)
+            reply = await view.post(send, channel.id)
+        else:
+            reply = await send_reply(message, content)
+    except discord.HTTPException:
+        _log.warning("AI reply send failed", extra={"message_id": message.id}, exc_info=True)
+        await off_loop(log.record_exchange, exchange("error"))
+        await _react(message, "❌")
+        return True
+    if extraction is not None:
+        _spawn(_add_memory_hint(extraction, author.id, reply, content))
+
+    await off_loop(log.record_exchange, exchange("replied", reply, content))
+    return True
+
+
+def _record_usage(guild_id: int, user_id: int, requests: int, tokens: int, *, replied: bool) -> None:
+    """整把 key 的呼叫次數算每一次模型請求，成員與伺服器的呼叫次數只算模型有成功回應的觸發（回覆送不出去也算）。
+
+    寫入失敗只記 log：用量是統計與上限，不該讓回覆或對話紀錄消失。
+    """
+    try:
+        if replied:
+            quota.record(guild_id, user_id, tokens, count_call=True)
+            requests -= 1  # `count_call=True` 已含一次整把 key 的呼叫
+        elif tokens:
+            quota.record(guild_id, user_id, tokens, count_call=False)
+        if requests > 0:
+            quota.record_key_calls(requests)
+    except Exception:
+        _log.exception("quota record failed", extra={"guild_id": guild_id, "user_id": user_id})
+
+
+async def _react(message: discord.Message, emoji: str) -> None:
+    """觸發訊息可能已刪除，bot 也可能沒有 Add Reactions 權限；加不上只記 log。"""
+    try:
+        await message.add_reaction(emoji)
+    except discord.HTTPException:
+        _log.warning("reaction failed", extra={"message_id": message.id}, exc_info=True)
+
+
+def _spawn[R](coro: Coroutine[Any, Any, R]) -> asyncio.Task[R]:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return task
+
+
+async def drain_background() -> None:
+    """等管線開出的背景 task（記憶抽取、補提示）全部結束；測試與關機前用。"""
+    while _background:
+        await asyncio.gather(*_background, return_exceptions=True)
+
+
+async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: str | None) -> bool:
+    """失敗或逾時只記 log、當作沒有新記憶：抽取是附帶功能，不影響回覆。"""
+    try:
+        return await asyncio.wait_for(
+            memory.extract(speaker_id, guild_id, text, replied_bot_text), EXTRACT_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        _log.warning("memory extract timed out", extra={"user_id": speaker_id, "guild_id": guild_id})
+    except Exception:
+        _log.warning("memory extract failed", extra={"user_id": speaker_id, "guild_id": guild_id}, exc_info=True)
+    return False
+
+
+async def _add_memory_hint(extraction: asyncio.Task[bool], user_id: int, reply: discord.Message, content: str) -> None:
+    """第一次記下記憶時，把提示補在已送出的回覆後面。
+
+    加上提示超過 2000 字時不編輯，也不標記提示已看過，留到下次再附。
+    對話紀錄的 `reply_content` 記送出當下的內容，不回寫這裡補上的提示。
+    """
+    if not await extraction:
+        return
+    edited = f"{content}\n-# {notices.TEXTS['memory_hint']}"
+    if len(edited) > MESSAGE_LIMIT:
+        return
+    if not await off_loop(notices.take_notices, user_id, {"memory_hint"}):
+        return
+    try:
+        await edit_reply(reply, edited)
+    except discord.HTTPException:
+        _log.warning("memory hint edit failed", extra={"message_id": reply.id}, exc_info=True)
+
+
+def compose(text: str, notice_texts: list[str]) -> str:
+    """回覆正文加上 `-# ` 小字告知，總長不超過 2000；正文超出時截斷並以「…」結尾。"""
+    suffix = "".join(f"\n-# {n}" for n in notice_texts)
+    limit = MESSAGE_LIMIT - len(suffix)
+    if len(text) > limit:
+        text = text[: limit - len(ELLIPSIS)] + ELLIPSIS
+    return text + suffix
+
+
+async def send_reply(
+    message: discord.Message,
+    content: str,
+    *,
+    embed: discord.Embed | None = None,
+    view: discord.ui.View | None = None,
+) -> discord.Message:
+    """AI 送出的訊息一律經這裡或 `edit_reply`：回在觸發訊息上、不 ping 任何人。提案的 embed 與按鈕跟回覆放在同一則訊息。"""
+    extra: dict[str, Any] = {}
+    if embed is not None:
+        extra["embed"] = embed
+    if view is not None:
+        extra["view"] = view
+    return await message.reply(content, mention_author=False, allowed_mentions=discord.AllowedMentions.none(), **extra)
+
+
+async def edit_reply(reply: discord.Message, content: str) -> None:
+    """改寫已送出回覆的文字。`edit` 沒帶 `allowed_mentions` 時 Discord 會重新解析整段 mention。"""
+    await reply.edit(content=content, allowed_mentions=discord.AllowedMentions.none())

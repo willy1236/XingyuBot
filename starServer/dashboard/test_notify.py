@@ -11,17 +11,16 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from starlib import sqldb
+from starlib.guild_validity import channel_invalid_reason
+from starlib.notify_fields import NotifySpec, field_names, parse_key
 
 from .access import on_guild_async, require_guild_access
 from .conflict import Conflict
 from .db import run_db
 from .errors import DashboardError
 from .notify_cooldown import COOLDOWN_SECONDS, acquire, commit, cooldown_key, release
-from .notify_fields import NotifySpec, parse_key
-from .notify_input import field_names
 from .samples import build_sample
 from .session import DiscordSessionInfo, require_session
-from .validity import channel_invalid_reason
 
 router = APIRouter(prefix="/dashboard")
 

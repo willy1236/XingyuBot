@@ -28,18 +28,37 @@ class PrivilegeError(commands.CheckFailure, discord.ApplicationCommandError):
     同時繼承 ApplicationCommandError，單獨使用時 error.py 會直接顯示訊息。"""
 
 
+async def has_privilege(user_id: int, level: PrivilegeLevel) -> bool:
+    """權限等級由 auth server 的身分組決定，對照表見設定 PRIVILEGE_ROLES。身分服務連不上且沒有紀錄時視為一般使用者。"""
+    try:
+        # create=False：只是檢查權限，不替沒用過 bot 的人發臨時 ID
+        identity = await resolve_identity(user_id, create=False)
+    except IdentityUnavailable:
+        identity = None
+    return privilege_of(identity) >= level
+
+
 def has_privilege_level(privilege: PrivilegeLevel):
-    """權限等級由 auth server 的身分組決定，對照表見設定 PRIVILEGE_ROLES。可直接放進 commands.check_any。"""
+    """指令的權限等級 check。可直接放進 commands.check_any。"""
 
     async def predicate(ctx: discord.ApplicationContext):
-        try:
-            # create=False：只是檢查權限，不替沒用過 bot 的人發臨時 ID
-            identity = await resolve_identity(ctx.author.id, create=False)
-        except IdentityUnavailable:
-            identity = None
-        if privilege_of(identity) >= privilege:
+        if await has_privilege(ctx.author.id, privilege):
             return True
         raise PrivilegeError(f"權限錯誤：你沒有權限使用此指令，所需權限等級：{privilege.name}（{privilege.value}）")
+
+    return commands.check(predicate)
+
+
+async def is_mcserver_operator(member: discord.Member) -> bool:
+    """能操作 Minecraft 伺服器的人：伺服器層級 Manage Channels 或 Level2。`/mcserver panel` 與 AI 對話共用這一份。"""
+    return member.guild_permissions.manage_channels or await has_privilege(member.id, PrivilegeLevel.Level2)
+
+
+def mcserver_operator():
+    async def predicate(ctx: discord.ApplicationContext):
+        if isinstance(ctx.author, discord.Member) and await is_mcserver_operator(ctx.author):
+            return True
+        raise PrivilegeError("權限錯誤：你沒有權限使用此指令")
 
     return commands.check(predicate)
 

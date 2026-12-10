@@ -416,6 +416,8 @@ class McsmTerminalOption(BaseModel):
 class McsmEventTask(BaseModel):
     autoStart: bool
     autoRestart: bool
+    # MCSM 舊設定沒有這個值時存成 null，寫成 int 會讓 get_server_detail 驗證失敗、連面板一起壞掉；None 視同 -1（不限）
+    autoRestartMaxTimes: int | None = -1
     ignore: bool
 
 
@@ -476,12 +478,17 @@ class McsmProcessInfo(BaseModel):
     timestamp: float
 
 
+#: 節點沒有回應時，MCSM 在 advanced 清單裡放的佔位項目名稱（狀態為 Busy）
+MCSM_PLACEHOLDER_NAME = "-- Unknown --"
+
+
 class McsmServerSummary(BaseModel):
     """`GET /api/auth?advanced=true` 回傳的 instance 清單項目。"""
 
     server_id: str = Field(alias="instanceUuid")
     daemon_id: str = Field(alias="daemonId")
     nickname: str
+    status: McsmInstanceStatus
 
     @property
     def name(self) -> str:

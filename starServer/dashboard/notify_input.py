@@ -1,14 +1,9 @@
 """通知表單欄位的轉換與驗證，頻道通知與社群推播共用。"""
 
+from starlib.notify_fields import Fields, NotifySpec, field_names, fields_problem, message_problem
+
 from .access import on_guild
 from .errors import DashboardError
-from .notify_fields import NotifySpec
-from .validity import channel_invalid_reason, role_invalid_reason
-
-#: Discord 訊息內容上限
-MESSAGE_MAX_LENGTH = 2000
-
-type Fields = dict[str, int | str | None]
 
 
 def to_id(value: str | None) -> int | None:
@@ -18,11 +13,6 @@ def to_id(value: str | None) -> int | None:
     if not value.isascii() or not value.isdigit():
         raise DashboardError(400, "invalid_request")
     return int(value)
-
-
-def field_names(spec: NotifySpec) -> list[str]:
-    """該種類用得到的欄位名稱，順序固定。"""
-    return ["channel_id", *(["role_id"] if spec.has_role else []), *(["message"] if spec.has_message else [])]
 
 
 def parse_fields(spec: NotifySpec, raw: dict[str, str | None], *, strict: bool, blank_message_is_none: bool) -> Fields:
@@ -46,19 +36,9 @@ def parse_fields(spec: NotifySpec, raw: dict[str, str | None], *, strict: bool, 
 
 async def validate_fields(guild_id: int, spec: NotifySpec, fields: Fields) -> None:
     """驗證自訂文字長度，以及頻道與身分組目前是否有效；失效回 400 invalid_field 附欄位與原因。"""
-    message = fields.get("message")
-    if isinstance(message, str) and len(message) > MESSAGE_MAX_LENGTH:
-        raise DashboardError(400, "invalid_field", field="message", reason=f"自訂文字不能超過 {MESSAGE_MAX_LENGTH} 字")
-
-    def _check(guild):
-        channel_reason = channel_invalid_reason(guild, fields["channel_id"], spec.scheduled)  # pyright: ignore[reportArgumentType]
-        if channel_reason is not None:
-            return "channel_id", channel_reason
-        role_id = fields.get("role_id")
-        if role_id is not None and (role_reason := role_invalid_reason(guild, role_id)) is not None:  # pyright: ignore[reportArgumentType]
-            return "role_id", role_reason
-        return None
-
-    problem = await on_guild(guild_id, _check)
+    # 長度檢查不需要 bot，先在 on_guild 之外做：bot 未 ready 時訊息過長仍回 400，而不是 503
+    problem = message_problem(fields)
+    if problem is None:
+        problem = await on_guild(guild_id, lambda guild: fields_problem(guild, spec, fields))
     if problem is not None:
         raise DashboardError(400, "invalid_field", field=problem[0], reason=problem[1])

@@ -18,13 +18,13 @@ from pydantic import BaseModel
 
 from starlib import sclient, sqldb
 from starlib.database import UserModerate, WarningType
+from starlib.guild_validity import channel_invalid_reason
 from starlib.moderation import MAX_TIMEOUT, AutoTimeoutResult, PunishResult, announcement, punish
 
 from .access import Section, on_guild, on_guild_async, require_section
 from .db import run_db
 from .errors import DashboardError
 from .session import DiscordSessionInfo, require_session
-from .validity import channel_invalid_reason
 
 router = APIRouter(prefix="/dashboard")
 

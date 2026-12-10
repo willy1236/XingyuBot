@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import select
 
+from starDiscord.setting_changes import community
 from starlib import notify_settings, sclient
 from starlib.database import Community, CommunityCache, NotifyCommunity, PushRecord
 from starlib.database import NotifyCommunityType as N
@@ -186,7 +187,7 @@ def http_error(status: int | None) -> APINetworkError:
 @pytest.fixture
 def apis(monkeypatch, repo, dashboard_env):
     monkeypatch.setattr(notify_settings, "sqldb", repo)
-    monkeypatch.setattr(community_notifies, "sqldb", repo)
+    monkeypatch.setattr(community, "sqldb", repo)
     monkeypatch.setattr(community_notifies, "_resolved", {})
     return FakeApis(monkeypatch)
 

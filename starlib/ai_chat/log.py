@@ -1,0 +1,113 @@
+"""對話紀錄：寫入、查詢與 30 天到期清除。同步函式，由呼叫端放在 thread 上執行。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Literal
+
+from sqlalchemy import delete, update
+from sqlmodel import Session, col, select
+
+from starlib.database import AIMessageLog, sqldb
+from starlib.utils import nowtz
+
+#: 紀錄保留的天數，查詢與清除都以此為界
+RETENTION_DAYS = 30
+#: ops console 每頁的筆數
+PAGE_SIZE = 50
+
+
+@dataclass(frozen=True)
+class Exchange:
+    guild_id: int
+    #: 實際的頻道 ID，thread 裡記 thread ID
+    channel_id: int
+    kind: Literal["reply", "proactive"]
+    trigger_message_id: int
+    trigger_author_id: int
+    trigger_content: str
+    trigger_at: datetime
+    reply_message_id: int | None
+    reply_content: str | None
+    outcome: Literal["replied", "limited", "error", "safety_blocked"]
+
+
+def _cutoff() -> datetime:
+    return nowtz() - timedelta(days=RETENTION_DAYS)
+
+
+def record_exchange(ex: Exchange) -> None:
+    """寫一筆紀錄；`at` 是觸發訊息的時間。"""
+    try:
+        sqldb.session.add(
+            AIMessageLog(
+                at=ex.trigger_at,
+                guild_id=ex.guild_id,
+                channel_id=ex.channel_id,
+                kind=ex.kind,
+                trigger_message_id=ex.trigger_message_id,
+                trigger_author_id=ex.trigger_author_id,
+                trigger_content=ex.trigger_content,
+                reply_message_id=ex.reply_message_id,
+                reply_content=ex.reply_content,
+                outcome=ex.outcome,
+            )
+        )
+        sqldb.commit()
+    except BaseException:
+        sqldb.session.rollback()
+        raise
+
+
+def list_page(
+    session: Session, guild_id: int | None = None, user_id: int | None = None, offset: int = 0
+) -> list[AIMessageLog]:
+    """30 天內的紀錄，新的在前；`user_id` 篩觸發者。多讀一筆以判斷有沒有下一頁。"""
+    stmt = select(AIMessageLog).where(col(AIMessageLog.at) >= _cutoff())
+    if guild_id is not None:
+        stmt = stmt.where(AIMessageLog.guild_id == guild_id)
+    if user_id is not None:
+        stmt = stmt.where(AIMessageLog.trigger_author_id == user_id)
+    stmt = (
+        stmt.order_by(col(AIMessageLog.at).desc(), col(AIMessageLog.id).desc())
+        .offset(max(offset, 0))
+        .limit(PAGE_SIZE + 1)
+        .execution_options(populate_existing=True)
+    )
+    return list(session.exec(stmt).all())
+
+
+def get(log_id: int) -> AIMessageLog | None:
+    """單筆紀錄；不存在或已超過保留期限回 None。"""
+    row = sqldb.session.get(AIMessageLog, log_id, populate_existing=True)
+    if row is None or row.at < _cutoff():
+        return None
+    return row
+
+
+def mark_reply_deleted(log_id: int) -> None:
+    """標示 bot 回覆已刪除；已標示過的保留第一次的時間。"""
+    try:
+        sqldb.session.execute(
+            update(AIMessageLog)
+            .where(col(AIMessageLog.id) == log_id, col(AIMessageLog.reply_deleted_at).is_(None))
+            .values(reply_deleted_at=nowtz())
+        )
+        sqldb.commit()
+    except BaseException:
+        sqldb.session.rollback()
+        raise
+
+
+def purge_expired() -> int:
+    """刪除超過保留期限的紀錄，回傳刪除筆數。"""
+    try:
+        result = sqldb.session.execute(delete(AIMessageLog).where(col(AIMessageLog.at) < _cutoff()))
+        sqldb.commit()
+        return result.rowcount
+    except BaseException:
+        sqldb.session.rollback()
+        raise
+    finally:
+        sqldb.release_session()
