@@ -43,7 +43,7 @@
 | 6 | A-06 | 實作完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
 | 7 | A-07 | 未完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
 | 8 | A-08 | 未完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
-| 9 | A-09 | 未完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
+| 9 | A-09 | 後端完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
 | 10 | A-10 | 未完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
 | 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
 | 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
@@ -462,10 +462,10 @@ graph LR
 
 **驗收條件**
 - [ ] 「對話紀錄」頁依時間新到舊列出 30 天內的紀錄：時間、伺服器、頻道、觸發者、觸發內容、bot 回覆、結果；可依伺服器 ID、使用者 ID 篩選，分頁。
-- [ ] 超過 30 天的紀錄查不到。
+- [x] 超過 30 天的紀錄查不到。
 - [ ] 按下刪除某則 bot 回覆：Discord 上的訊息消失，該筆標示「已刪除」；訊息早已被刪也視為成功。
 - [ ] bot 沒有權限刪除或 Discord 錯誤：顯示失敗原因，紀錄不變。
-- [ ] 非 bot owner 得到 403 `not_bot_owner`。
+- [x] 非 bot owner 得到 403 `not_bot_owner`。
 
 **實作設計**
 - 後端：
@@ -476,8 +476,15 @@ graph LR
 **依賴**：A-03（AI 分頁）、A-04（紀錄表）
 
 **風險 / 實作注意**：`ops.py` 的 docstring 說明 ops 端點不能用 `no_permission`／`discord_required`，錯誤碼要避開這兩個。
+- 回應欄位（ID 一律字串）：`GET /logs` → `{"entries": [...], "has_next"}`，每頁 `log.PAGE_SIZE`（50）筆；每筆 `{id, at, guild_id, guild_name, channel_id, channel_name, user_id, user_name, kind, trigger_content, reply_content, reply_message_id, outcome, reply_deleted_at}`，`user_id` 是觸發者，`user_name` 取 `global_name`、沒有時用 `name`。名稱經 bot 快取讀取，查不到或 bot 未 ready 時為 null，列表照回。這是使用者的決定。
+- `DELETE /logs/{id}/reply` 成功回 200 與該筆紀錄；紀錄不存在或超過 30 天 404 `log_not_found`；沒有 bot 回覆（⏳、❌ 的紀錄）409 `no_reply`；已標示刪除時不呼叫 Discord，直接回 200（冪等，保留第一次的 `reply_deleted_at`）；bot 未 ready 503 `bot_unavailable`。這是使用者的決定。
+- 不回 `bot_not_in_guild`：前端 `dashboardFetch` 收到會整頁導回伺服器列表。刪除不經 `on_guild`，先 `bot.get_channel`、不在快取（如已封存的討論串）時 `bot.fetch_channel`；頻道 `NotFound` 算成功，bot 已離開該伺服器時 `fetch_channel` 得到 `Forbidden`，回 403 `bot_forbidden`。
+- ID 格式沿用 `ops_discord._parse_id`（400 `invalid_id`）；篩選的 ID 超過 2^63-1 直接回空清單、紀錄 ID 超過時回 404，不查 DB；`offset` 為負數 400 `invalid_request`。
 
-**進度**：未完成
+**進度**：後端完成（2026-12-10）
+- commit：acd37abd（後端），加上這次的卡片回寫；前端由前端 worker 在 domalyze_frontend 進行
+- 已驗：驗收條件 1、3、4 的後端部分（端點測試，假 bot）；A-04「查詢函式本身也只回 30 天內」的查詢部分（`list_page`、`get` 只取 30 天內）
+- 未驗：前端頁面與確認對話框（條件 1、3、4 的畫面）；真 Discord 上刪除 bot 回覆（含已封存討論串裡的訊息）的手動驗證；pyright（環境未安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-10 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看
 
