@@ -5,15 +5,13 @@
 大廳 cache 由 repository 方法同步，這裡不碰。
 """
 
-import asyncio
-from collections.abc import Callable
-
 import discord
 
 from starlib import sqldb
 from starlib.dynamic_voice import normalize_room_template, room_template_too_long
 from starlib.exceptions import DataExistError
 
+from . import run_db
 from .errors import SettingConflict, SettingError, SettingExists
 
 
@@ -67,7 +65,7 @@ async def save(guild: discord.Guild, values: dict[str, str | None], original: di
         if sqldb.update_dynamic_voice_lobby_if(guild_id, _columns(original), new) == 0:
             raise SettingConflict(current(guild_id))
 
-    await _off_loop(write)
+    await run_db(write)
 
 
 async def remove(guild: discord.Guild, original: dict[str, str | None]) -> None:
@@ -82,19 +80,9 @@ async def remove(guild: discord.Guild, original: dict[str, str | None]) -> None:
         if sqldb.delete_dynamic_voice_lobby_if(guild_id, _columns(original)) == 0:
             raise SettingConflict(current(guild_id))
 
-    await _off_loop(delete)
+    await run_db(delete)
 
 
 def _columns(values: dict[str, str | None]) -> dict[str, int | str | None]:
     """對外欄位轉成資料表欄位。"""
     return {"channel_id": int(values["channel_id"]), "default_room_name": values["template"]}  # pyright: ignore[reportArgumentType]
-
-
-async def _off_loop(fn: Callable[[], None]) -> None:
-    def run() -> None:
-        try:
-            fn()
-        finally:
-            sqldb.release_session()
-
-    await asyncio.to_thread(run)

@@ -14,6 +14,7 @@ from starlib.notify_fields import CHANNEL_SPECS, Fields, NotifySpec, field_names
 
 from .. import off_loop
 from ..deps import ChatDeps
+from ..preview import preview
 from ..proposal import NONE_MARK, ChangeItem, Permission, propose
 
 _SPECS = {spec.key: spec for spec in CHANNEL_SPECS}
@@ -42,8 +43,7 @@ def _describe(fields: Fields | dict[str, str | None]) -> str:
     if (role_id := fields.get("role_id")) is not None:
         parts.append(f"<@&{role_id}>")
     if (message := fields.get("message")) is not None:
-        line = " ".join(str(message).split())
-        parts.append(line if len(line) <= _MESSAGE_PREVIEW else line[:_MESSAGE_PREVIEW] + "…")
+        parts.append(preview(str(message), _MESSAGE_PREVIEW))
     return " / ".join(parts)
 
 
