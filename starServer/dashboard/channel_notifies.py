@@ -10,13 +10,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from starDiscord.setting_changes import notify_channels
-from starDiscord.setting_changes.errors import SettingConflict, SettingError, SettingExists
-from starlib.notify_fields import NotifySpec, parse_key
+from starDiscord.setting_changes.errors import SettingError
+from starlib.notify_fields import NotifySpec, message_problem, parse_key
 
 from .access import on_guild_async, require_guild_access
-from .conflict import Conflict
 from .errors import DashboardError
 from .notify_input import parse_fields
+from .setting_errors import setting_error_to_http
 
 router = APIRouter(prefix="/dashboard")
 
@@ -42,16 +42,6 @@ def _spec(notify_type: str) -> NotifySpec:
     return spec
 
 
-def _http_error(exc: SettingError) -> DashboardError:
-    if isinstance(exc, SettingConflict):
-        return Conflict(exc.current).to_error()
-    if isinstance(exc, SettingExists):
-        return DashboardError(409, "already_exists", current=exc.current)
-    if exc.code == "invalid_field":
-        return DashboardError(400, exc.code, field=exc.field, reason=exc.reason)
-    return DashboardError(400, exc.code, field=exc.field)
-
-
 @router.put("/guilds/{guild_id}/channel-notifies/{notify_type}")
 async def put_channel_notify(notify_type: str, body: PutBody, guild_id: int = Depends(require_guild_access)):
     spec = _spec(notify_type)
@@ -59,10 +49,13 @@ async def put_channel_notify(notify_type: str, body: PutBody, guild_id: int = De
     original = (
         None if body.original is None else parse_fields(spec, body.original, strict=True, blank_message_is_none=False)
     )
+    # 長度檢查不需要 bot：先擋，bot 不可用時仍回 400
+    if (problem := message_problem(values)) is not None:
+        raise DashboardError(400, "invalid_field", field=problem[0], reason=problem[1])
     try:
         await on_guild_async(guild_id, lambda guild: notify_channels.save(guild, spec, values, original))
     except SettingError as exc:
-        raise _http_error(exc) from None
+        raise setting_error_to_http(exc) from None
     return {"values": {k: None if v is None else str(v) for k, v in values.items()}}
 
 
@@ -73,5 +66,5 @@ async def delete_channel_notify(notify_type: str, body: DeleteBody, guild_id: in
     try:
         await on_guild_async(guild_id, lambda guild: notify_channels.remove(guild, spec, original))
     except SettingError as exc:
-        raise _http_error(exc) from None
+        raise setting_error_to_http(exc) from None
     return {"ok": True}

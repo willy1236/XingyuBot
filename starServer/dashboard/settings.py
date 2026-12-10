@@ -16,13 +16,12 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from starDiscord.setting_changes import server_settings
-from starDiscord.setting_changes.errors import SettingConflict, SettingError
+from starDiscord.setting_changes.errors import SettingError
 from starlib.auto_timeout import moderate_members_issue
 
 from .access import Section, on_guild, on_guild_async, require_section
-from .conflict import Conflict
 from .db import run_db
-from .errors import DashboardError
+from .setting_errors import setting_error_to_http
 from .voice_ranking import member_json, minutes, ranking
 
 router = APIRouter(prefix="/dashboard")
@@ -71,13 +70,6 @@ class PutBody(BaseModel):
     original: SettingValues
 
 
-def _to_dashboard_error(e: SettingError) -> DashboardError:
-    if isinstance(e, SettingConflict):
-        return Conflict(e.current).to_error()
-    # 沒有指到特定欄位時回應不帶 field
-    return DashboardError(400, e.code, **({} if e.field is None else {"field": e.field}))
-
-
 @router.put("/guilds/{guild_id}/settings")
 async def put_settings(body: PutBody, guild_id: int = Depends(require_section(Section.SETTINGS))):
     values = body.values.provided()
@@ -87,5 +79,5 @@ async def put_settings(body: PutBody, guild_id: int = Depends(require_section(Se
         server_settings.validate(values, original)
         await on_guild_async(guild_id, lambda guild: server_settings.save(guild, values, original))
     except SettingError as e:
-        raise _to_dashboard_error(e) from None
+        raise setting_error_to_http(e) from None
     return await _response(guild_id)

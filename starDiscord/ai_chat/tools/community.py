@@ -16,6 +16,7 @@ from starlib.notify_settings import AccountInfo, LookupFailure
 
 from .. import off_loop
 from ..deps import ChatDeps
+from ..preview import preview
 from ..proposal import ChangeItem, Permission, permission_denied, propose
 
 # 不用 `type` 敘述：那會讓 tool schema 的 enum 變成 $ref
@@ -34,7 +35,7 @@ def _summary(values: Mapping[str, Any]) -> str:
     if values.get("role_id") is not None:
         parts.append(f"<@&{values['role_id']}>")
     if message := values.get("message"):
-        parts.append(message if len(message) <= MESSAGE_PREVIEW else message[:MESSAGE_PREVIEW] + "…")
+        parts.append(preview(message, MESSAGE_PREVIEW))
     return " / ".join(parts)
 
 
@@ -125,6 +126,8 @@ async def propose_community_notify(
     specs = tuple(parse_key(key) for key in dict.fromkeys(types))
     if not specs or any(spec.platform != community.PLATFORMS[platform] for spec in specs):
         return "通知種類要至少一種，而且要屬於指定的平台"
+    if action != "delete" and message and not all(spec.has_message for spec in specs):
+        return "Twitter 推播不支援自訂文字"
     try:
         channel, role = _parse_id(channel_id), _parse_id(role_id)
     except ValueError:

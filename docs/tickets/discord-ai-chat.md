@@ -97,7 +97,7 @@ graph LR
   - `class SettingError(Exception)`：`code: Literal["invalid_field", "invalid_request"]`（必填、無預設，對應後台現在回的錯誤碼）、`field: str | None`、`reason: str`（中文，給 AI 提案顯示；`invalid_field` 時與後台的 reason 同一套字串）。
   - `class SettingConflict(SettingError)`：建構子 `SettingConflict(current: dict[str, Any] | None)`，`deleted` 屬性為 `current is None`；`code` 固定 `"invalid_request"`、`field` 為 None、`reason` 固定「設定已被變更」（三者由建構子填入，呼叫端不傳；後台依型別轉 409，不讀 `code`）。用在條件式更新、刪除 rowcount 為 0。
   - `class SettingExists(SettingError)`：建構子 `SettingExists(current: dict[str, Any] | None = None, existing: Sequence[str] = ())`；`current` 在社群推播是 `{種類鍵: {欄位: 值}}`，`existing` 是社群推播的已存在種類鍵，其他設定為空；`code`、`field`、`reason`（「設定已存在」）同樣由建構子填入。用在新增遇到已存在。
-  - 呼叫端約定：`setting_changes` 底下的服務只丟這三種錯誤（加上無法預期的例外）；後台 handler 把 `SettingConflict` 轉 409 `conflict`、`SettingExists` 轉 409 `already_exists`（帶 `current`，有 `existing` 時一併帶上）、其他 `SettingError` 轉 400 `code`：`invalid_field` 帶 `field` 與 `reason`，`invalid_request` 只帶 `field`（與現行回應相同，不帶 reason）。
+  - 呼叫端約定：`setting_changes` 底下的服務只丟這三種錯誤（加上無法預期的例外）；後台由 `starServer/dashboard/setting_errors.py` 的 `setting_error_to_http` 一處轉換：`SettingConflict` 轉 409 `conflict`、`SettingExists` 轉 409 `already_exists`（帶 `current`，有 `existing` 時一併帶上）、其他 `SettingError` 轉 400 `code`：`invalid_field` 帶 `field` 與 `reason`，`invalid_request` 只帶 `field`（與現行回應相同，不帶 reason）。
   - `guild_validity` 的函式讀 Discord 快取，必須在 bot loop 上呼叫。
 
 **依賴**：無
@@ -568,17 +568,18 @@ graph LR
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/notify_channels.py`：`async save(guild, spec, values, original | None) -> None`、`async remove(guild, spec, original) -> None`、`current(guild_id, spec) -> dict | None`（同步，只含 `field_names(spec)`，值轉成字串，`SettingExists`／`SettingConflict` 的 `current` 同格式）。`values`、`original` 的 ID 是 int。內容是 `channel_notifies.py` 的 `_write`／`_delete`／`_current`：驗證用 `starlib.notify_fields.fields_problem`（失敗丟 `SettingError("invalid_field", field, reason)`），DB 用 `asyncio.to_thread`＋`release_session`，新增遇到 `DataExistError` 丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。必須在 bot loop 呼叫。
-  - `starServer/dashboard/channel_notifies.py`：handler 只剩解析 body、`await asyncio.wrap_future(bot.submit(save(...)))`（經 `access.on_guild_async` 取得 guild）、把 A-01 的錯誤轉成既有的 `DashboardError`。
+  - `starDiscord/setting_changes/notify_channels.py`：`async save(guild, spec, values, original | None) -> None`、`async remove(guild, spec, original) -> None`、`current(guild_id, spec) -> dict | None`（同步，只含 `field_names(spec)`，值轉成字串，`SettingExists`／`SettingConflict` 的 `current` 同格式）。`values`、`original` 的 ID 是 int。內容是 `channel_notifies.py` 的 `_write`／`_delete`／`_current`：驗證用 `starlib.notify_fields.fields_problem`（失敗丟 `SettingError("invalid_field", field, reason)`），DB 步驟走 `setting_changes.run_db`，新增遇到 `DataExistError` 丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。必須在 bot loop 呼叫。
+  - `starServer/dashboard/channel_notifies.py`：handler 只剩解析 body、`await asyncio.wrap_future(bot.submit(save(...)))`（經 `access.on_guild_async` 取得 guild）、把 A-01 的錯誤轉成既有的 `DashboardError`；自訂文字長度在取 guild 之前檢查，bot 不可用時訊息過長仍回 400。
+  - `setting_changes` 的阻塞工作走套件自己的兩個各 3 worker 的 executor：`run_db`（DB 寫入）與 `run_subscribe`（外部訂閱），不用事件迴圈的預設 executor。執行並釋放 session 的 helper 是 `starlib/threads.py`，`ai_chat.off_loop` 用同一份。
   - `starDiscord/ai_chat/tools/notify_channels.py`：`propose_channel_notify(notify_type: <種類鍵 Literal>, channel_id: str | None, role_id: str | None, message: str | None, delete: bool)`。tool 說明列出 `CHANNEL_SPECS` 的中文名稱與鍵。提案當下就跑一次 `fields_problem`，不通過把原因回給模型、不加入；讀目前值當 original，建立 `NotifyChannelChange`（`key=spec.key`、`permission="manage_channels"`），`apply` 呼叫 `save`／`remove`。
     - 目前有設定就是修改、沒有就是新增。修改時 `None` 保留原值，空字串清除身分組或自訂文字；`channel_id` 不能清除。
     - 回原因、不加入提案：新增缺頻道、ID 不是數字、種類不支援該欄位、刪除不存在的設定、新值與現值相同。
-    - 提案的舊值、新值寫成 `<#ID> / <@&ID> / 自訂文字`；自訂文字壓成單行、顯示前 300 字，寫入的是全文。
+    - 提案的舊值、新值寫成 `<#ID> / <@&ID> / 自訂文字`；自訂文字經 `ai_chat/preview.py` 壓成單行、顯示前 300 字，寫入的是全文。
     - 頻道與身分組的 ID 取自對話裡的 mention，tool 說明要求成員沒提及時反問。
 
 **依賴**：A-07（提案框架）
 
-**風險 / 實作注意**：後台改走 `bot.submit` 後，DB 寫入從 `run_db` 的 executor 移到 `asyncio.to_thread`，共用同一個連線池。
+**風險 / 實作注意**：後台改走 `bot.submit` 後，寫入佔用的是 `setting_changes` 的 executor，不算在後台的 `run_db` 與其用量統計裡，兩者共用同一個連線池。
 - 提案上的自訂文字截短，是為了讓整則提案放得進 embed 說明的 4096 字上限。
 
 **進度**：實作完成（2026-12-10）
@@ -604,13 +605,14 @@ graph LR
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/community.py`：`async create(guild, account, specs, values) -> PushResult | None`、`async update(guild, spec, account_id, values, original) -> PushResult | None`、`async remove(guild, spec, account_id, original)`、同步 `current(guild_id, spec, account_id) -> dict[str, str | None] | None`，另有平台名稱對照 `PLATFORMS`。`create`、`update` 先跑 `fields_problem`，失敗丟 `SettingError("invalid_field", field, reason)`；訊息只在每個種類都有訊息欄位時寫入；`NotifyCommunityExistsError` 轉 `SettingExists(current={種類鍵: 目前值}, existing=[已存在的種類鍵])`，rowcount 0 丟 `SettingConflict`。YouTube 寫入後跑 `ensure_youtube_push` 並回傳 `PushResult`。DB 與訂閱步驟放 thread，三個寫入函式必須在 bot loop 呼叫。
+  - `starDiscord/setting_changes/community.py`：`async create(guild, account, specs, values) -> PushResult | None`、`async update(guild, spec, account_id, values, original) -> PushResult | None`、`async remove(guild, spec, account_id, original)`、同步 `current(guild_id, spec, account_id) -> dict[str, str | None] | None`，另有平台名稱對照 `PLATFORMS`。`create`、`update` 先跑 `fields_problem`，失敗丟 `SettingError("invalid_field", field, reason)`；訊息只在每個種類都有訊息欄位時寫入；`NotifyCommunityExistsError` 轉 `SettingExists(current={種類鍵: 目前值}, existing=[已存在的種類鍵])`，rowcount 0 丟 `SettingConflict`。YouTube 寫入後跑 `ensure_youtube_push` 並回傳 `PushResult`。DB 步驟走 `run_db`、訂閱走 `run_subscribe`，三個寫入函式必須在 bot loop 呼叫。
   - `community_notifies.py`：handler 經 `access.on_guild_async` 呼叫上述服務並轉錯誤；寫入前仍先跑 `validate_fields`，訊息過長在 bot 未 ready 時照樣回 400，欄位錯誤也先於 `resolve_failed`。`resolve` 端點與 `_resolved` 快取不動。
-  - `starDiscord/ai_chat/tools/community.py`：`propose_community_notify(platform, account: str, types: list[<種類鍵>], action: Literal["add", "update", "delete"], channel_id: str | None, role_id: str | None, message: str | None)`。沒有 Manage Channels 時直接回權限不足、不查平台。`resolve_account` 放 thread；`not_found`／`unsupported_format` 回「找不到該帳號」，`platform_unavailable` 回「目前無法向平台查詢」。新增是一個項目 `community:add:<account_id>`，勾選的種類有任何一種已存在就回已存在的種類、不加入；修改、刪除是每個（種類, 帳號）一個項目 `<種類鍵>:<account_id>`，沒設定的種類回給模型、其餘照常加入。修改時 None 表示保留現值，空字串表示清除身分組或自訂文字。提案上的自訂文字超過 100 字截斷。
+  - `starDiscord/ai_chat/tools/community.py`：`propose_community_notify(platform, account: str, types: list[<種類鍵>], action: Literal["add", "update", "delete"], channel_id: str | None, role_id: str | None, message: str | None)`。沒有 Manage Channels 時直接回權限不足、不查平台。`resolve_account` 放 thread；`not_found`／`unsupported_format` 回「找不到該帳號」，`platform_unavailable` 回「目前無法向平台查詢」。新增是一個項目 `community:add:<account_id>`，勾選的種類有任何一種已存在就回已存在的種類、不加入；修改、刪除是每個（種類, 帳號）一個項目 `<種類鍵>:<account_id>`，沒設定的種類回給模型、其餘照常加入。修改時 None 表示保留現值，空字串表示清除身分組或自訂文字。選的種類沒有自訂文字欄位卻帶了非空 `message` 時回「Twitter 推播不支援自訂文字」、不加入提案。提案上的自訂文字經 `ai_chat/preview.py` 壓成單行、超過 100 字截斷。
 
 **依賴**：A-07（提案框架）
 
 **風險 / 實作注意**：`resolve_account` 可能阻塞數十秒，只能在 thread 跑；這段期間 typing 指示會持續。
+- YouTube 訂閱最長約 70 秒，同時超過 3 個時後面的排隊，後台請求跟著等；DB 寫入不受影響。
 - 頻道與身分組的 ID 只來自訊息裡的 mention；成員只打字沒用 mention 時 bot 反問（A-11、A-13 同）。
 
 **進度**：實作完成（2026-12-10）
@@ -635,7 +637,7 @@ graph LR
 
 **實作設計**
 - 後端：
-  - `starDiscord/setting_changes/dynamic_voice.py`：`async save(guild, values, original | None)`、`async remove(guild, original)`、同步 `current(guild_id)`；`values`、`original`、`current` 同形狀 `{"channel_id": str, "template": str | None}`。`save` 正規化 `values.template`，`original.template` 以原始值比對。新增遇到已存在丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。`save`、`remove` 在 bot loop 呼叫，DB 寫入走 `asyncio.to_thread`。
+  - `starDiscord/setting_changes/dynamic_voice.py`：`async save(guild, values, original | None)`、`async remove(guild, original)`、同步 `current(guild_id)`；`values`、`original`、`current` 同形狀 `{"channel_id": str, "template": str | None}`。`save` 正規化 `values.template`，`original.template` 以原始值比對。新增遇到已存在丟 `SettingExists(current)`，rowcount 0 丟 `SettingConflict(current)`。`save`、`remove` 在 bot loop 呼叫，DB 寫入走 `setting_changes.run_db`。
   - 檢查函式 `check_template(template)`、`check_lobby(guild, channel_id)` 由 `save`、後台與 tool 共用，丟 `code="invalid_request"` 的 `SettingError`：樣板過長 `("template", "超過 100 個字元的上限")`；頻道不存在 `("channel_id", "頻道不存在")`；不是語音頻道 `("channel_id", "不是語音頻道")`；是現有的動態房間 `("channel_id", "這是目前存在的動態語音房間，不能當大廳")`。
   - `starServer/dashboard/dynamic_voice.py`：handler 經 `access.on_guild_async` 呼叫服務並轉錯誤；樣板長度在取 guild 之前檢查。
   - `starDiscord/ai_chat/tools/dynamic_voice.py`：`propose_dynamic_voice(channel_id: str | None, template: str | None, delete: bool)`，None 沿用目前值，`template=""` 清除樣板。一個提案項目 `DynamicVoiceChange`（`key="dynamic_voice"`、`permission="manage_channels"`）。沒有大廳卻要刪除、沒有大廳又沒給頻道、與目前相同、`channel_id` 不是數字時回說明文字、不加入。`notes` 由 `lobby_permission_issues` 組成「缺少 <權限>：<後果>」。
@@ -644,7 +646,7 @@ graph LR
 
 **風險 / 實作注意**：
 - 後台大廳的 PUT、DELETE 經 bot loop 寫入，bot 未 ready 或不在伺服器時回 503／404、不寫入。這是使用者的決定。
-- DB 寫入在 `asyncio.to_thread`，與後台的 `run_db` executor 共用同一個連線池。
+- DB 寫入在 `setting_changes` 的 executor，與後台的 `run_db` executor 共用同一個連線池。
 - 服務模組自己 `from starlib import sqldb`，測試要替換的是服務模組的 `sqldb`。
 
 **進度**：實作完成（2026-12-10）
