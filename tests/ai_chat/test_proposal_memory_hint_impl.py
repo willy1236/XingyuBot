@@ -40,7 +40,7 @@ def test_memory_hint_edit_keeps_proposal_on_the_same_reply(scene, persona_file, 
     call = scene.trigger.reply.await_args
     assert call.kwargs["embed"] is not None and call.kwargs["view"] is not None
     sent.edit.assert_awaited_once()
-    # 只改 content：py-cord 沒收到 embed／view 時保留原本的
-    assert set(sent.edit.await_args.kwargs) == {"content"}
+    # 不帶 embed／view：py-cord 沒收到時保留原本的
+    assert set(sent.edit.await_args.kwargs) == {"content", "allowed_mentions"}
     assert notices.TEXTS["memory_hint"] in sent.edit.await_args.kwargs["content"]
     assert [r["status"] for r in proposal_rows(scene.guild.id)] == ["pending"]

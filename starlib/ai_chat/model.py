@@ -21,6 +21,8 @@ from starlib.database import APIType, sqldb
 MODEL_NAME = "gemini-3.5-flash-lite"
 #: 實測回應要 18～55 秒以上，偶爾 503；只能用在不擋回覆的背景抽取。只支援 tool output（NativeOutput 會在 JSON 後多吐 ```）
 MEMORY_MODEL_NAME = "gemma-4-31b-it"
+#: 主回覆單次請求的逾時秒數；記憶抽取比這慢得多，由 pipeline 的 `EXTRACT_TIMEOUT_SECONDS` 限制
+CHAT_TIMEOUT_SECONDS = 30
 CREDENTIAL_SEQ = 6
 
 _SAFETY_CATEGORIES = (
@@ -35,7 +37,7 @@ _models: dict[str, GoogleModel] = {}
 
 def chat_model() -> GoogleModel:
     """第一次呼叫才讀 key 建立，之後回同一個物件；import 時不查 DB。會讀 DB，第一次要在 thread 或 bot 啟動前呼叫。"""
-    return _cached(MODEL_NAME)
+    return _cached(MODEL_NAME, GoogleModelSettings(timeout=CHAT_TIMEOUT_SECONDS))
 
 
 def memory_model() -> GoogleModel:
@@ -43,14 +45,14 @@ def memory_model() -> GoogleModel:
     return _cached(MEMORY_MODEL_NAME)
 
 
-def _cached(name: str) -> GoogleModel:
+def _cached(name: str, settings: GoogleModelSettings | None = None) -> GoogleModel:
     model = _models.get(name)
     if model is None:
         try:
             key = sqldb.get_access_token(APIType.Google, CREDENTIAL_SEQ).access_token
         finally:
             sqldb.release_session()
-        model = _models[name] = GoogleModel(name, provider=GoogleProvider(api_key=key))
+        model = _models[name] = GoogleModel(name, provider=GoogleProvider(api_key=key), settings=settings)
     return model
 
 

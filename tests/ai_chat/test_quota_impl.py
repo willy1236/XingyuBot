@@ -102,3 +102,35 @@ def test_usage_queries_sorted_by_tokens(db):
 
     assert [u.id for u in quota.usage_by_guild(day)] == [big, small]
     assert [(u.id, u.tokens) for u in quota.usage_by_member(day, big)] == [(u2, 50), (u1, 30)]
+
+
+def test_late_record_from_yesterday_keeps_todays_counts(db, monkeypatch):
+    """跨日時較早開始、較晚寫完的 `record` 不能把記憶體換回前一天。"""
+    quota.set_config(daily_token_limit=1000, per_minute_limit=6, proactive_cooldown_seconds=1, daily_call_limit=100)
+    guild_id = next_guild_id()
+    yesterday = nowtz()
+    today = yesterday + timedelta(days=1)
+    monkeypatch.setattr(quota, "nowtz", lambda: today)
+    quota.record(guild_id, next_id(), 1000, count_call=True)
+
+    times = iter([yesterday])
+    monkeypatch.setattr(quota, "nowtz", lambda: next(times, today))
+    quota.record(guild_id, next_id(), 5, count_call=True)
+
+    monkeypatch.setattr(quota, "nowtz", lambda: today)
+    assert quota.check_guild(guild_id) == "limited"
+    assert quota.key_usage().calls == 1
+
+
+def test_invalid_runtime_config_row_falls_back_to_defaults(db, caplog):
+    db.session.execute(
+        text(
+            "INSERT INTO ai_chat.ai_runtime_config (id, daily_token_limit, per_minute_limit, "
+            "proactive_cooldown_seconds, daily_call_limit, updated_at) VALUES (1, 0, 6, 600, 490, now())"
+        )
+    )
+
+    quota.load()
+
+    assert quota.get_config() == quota.DEFAULT_CONFIG
+    assert "ai_runtime_config" in caplog.text

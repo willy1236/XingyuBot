@@ -10,6 +10,7 @@ from functools import partial
 from typing import Any
 
 import discord
+from pydantic_ai.usage import RunUsage, UsageLimits
 
 from starDiscord.bot import DiscordBot
 from starlib.ai_chat import access, log, memory, notices, quota, scheduled
@@ -25,6 +26,8 @@ MESSAGE_LIMIT = 2000
 ELLIPSIS = "…"
 #: 記憶抽取的逾時秒數；抽取模型（Gemma 4）實測要 18～55 秒以上。執行時讀取，測試會 monkeypatch
 EXTRACT_TIMEOUT_SECONDS = 120.0
+#: 一次觸發最多送幾次模型請求（tool 輪次加最後的文字）；超過時 run 失敗
+REQUEST_LIMIT = 5
 
 _MENTION = re.compile(r"<(@[!&]?|#)\d+>")
 #: 管線開出的背景 task；持有參考避免被 GC，結束時自己移除
@@ -44,7 +47,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
 
     mentioned = any(u.id == bot.user.id for u in message.mentions)
     # 未開放的伺服器不為了判斷「是不是回覆 bot」去 fetch 訊息；兩種情況結果都是 False
-    if not mentioned and (message.reference is None or not access.guild_enabled(guild.id)):
+    if (not mentioned and message.reference is None) or not access.guild_enabled(guild.id):
         return False
     parent = await context.parent_of(message) if message.reference is not None else None
     replied_bot = parent is not None and parent.author.id == bot.user.id
@@ -52,14 +55,16 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         return False
 
     base_channel_id = channel.parent_id if isinstance(channel, discord.Thread) else channel.id
-    if not access.guild_enabled(guild.id) or not access.channel_enabled(base_channel_id):
+    if not access.channel_enabled(base_channel_id):
         return False
     if await off_loop(scheduled.is_scheduled_channel, guild.id, base_channel_id):
         return True
     if access.user_blocked(author.id):
         return True
     perms = channel.permissions_for(guild.me)
-    if not (perms.send_messages_in_threads if isinstance(channel, discord.Thread) else perms.send_messages):
+    can_send = perms.send_messages_in_threads if isinstance(channel, discord.Thread) else perms.send_messages
+    # 讀對話紀錄與 reply 都需要 Read Message History
+    if not (can_send and perms.read_message_history):
         return True
 
     def exchange(outcome, reply: discord.Message | None = None, reply_content: str | None = None) -> log.Exchange:
@@ -77,8 +82,8 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         )
 
     if quota.check(guild.id, author.id) == "limited":
-        await message.add_reaction("⏳")
         await off_loop(log.record_exchange, exchange("limited"))
+        await _react(message, "⏳")
         return True
 
     # 抽取比主回覆慢得多，回覆不等它；第一次記下時才在抽取完成後編輯回覆補上提示
@@ -93,20 +98,35 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
         else None
     )
 
+    prompt = ""
+    usage = RunUsage()
+    deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
     async with channel.typing():
-        prompt = await context.build(message)
-        model = await off_loop(chat_model)
-        deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
         try:
-            run_result = await reply_agent.run(prompt, deps=deps, model=model, model_settings=model_settings())
+            prompt = await context.build(message, parent)
+            model = await off_loop(chat_model)
+            run_result = await reply_agent.run(
+                prompt,
+                deps=deps,
+                model=model,
+                model_settings=model_settings(),
+                usage=usage,
+                usage_limits=UsageLimits(request_limit=REQUEST_LIMIT),
+            )
         except Exception as exc:
             run_result = exc
+
+    # 用量在送出回覆之前記：請求已經送到 Google，之後哪一步失敗都要算
+    replied = not isinstance(run_result, BaseException)
+    await off_loop(_record_usage, guild.id, author.id, deps.model_requests, usage.total_tokens, replied=replied)
 
     if isinstance(run_result, BaseException):
         kind = classify_failure(run_result)
         _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=run_result)
-        await message.add_reaction("❌")
         if kind == "safety":
+            # 被擋下的內容不送去抽取記憶
+            if extraction is not None:
+                extraction.cancel()
             event = safety.BlockedEvent(
                 guild_id=guild.id,
                 channel_id=channel.id,
@@ -118,23 +138,54 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> bool:
             )
             await safety.report_blocked(bot, event)
         await off_loop(log.record_exchange, exchange("safety_blocked" if kind == "safety" else "error"))
+        await _react(message, "❌")
         return True
 
     notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention"})
     content = compose(run_result.output, notice_texts)
-    if deps.proposal:
-        items = list(deps.proposal)
-        view = ProposalView(user_id=author.id, guild=guild, items=items)
-        send = partial(send_reply, message, content, embed=proposal_embed(items), view=view)
-        reply = await view.post(send, channel.id)
-    else:
-        reply = await send_reply(message, content)
+    items = list(deps.proposal)
+    try:
+        if items:
+            view = ProposalView(user_id=author.id, guild=guild, items=items)
+            send = partial(send_reply, message, content, embed=proposal_embed(items), view=view)
+            reply = await view.post(send, channel.id)
+        else:
+            reply = await send_reply(message, content)
+    except discord.HTTPException:
+        _log.warning("AI reply send failed", extra={"message_id": message.id}, exc_info=True)
+        await off_loop(log.record_exchange, exchange("error"))
+        await _react(message, "❌")
+        return True
     if extraction is not None:
         _spawn(_add_memory_hint(extraction, author.id, reply, content))
 
-    await off_loop(quota.record, guild.id, author.id, run_result.usage.total_tokens, count_call=True)
     await off_loop(log.record_exchange, exchange("replied", reply, content))
     return True
+
+
+def _record_usage(guild_id: int, user_id: int, requests: int, tokens: int, *, replied: bool) -> None:
+    """整把 key 的呼叫次數算每一次模型請求，成員與伺服器的呼叫次數只算有回覆的觸發。
+
+    寫入失敗只記 log：用量是統計與上限，不該讓回覆或對話紀錄消失。
+    """
+    try:
+        if replied:
+            quota.record(guild_id, user_id, tokens, count_call=True)
+            requests -= 1  # `count_call=True` 已含一次整把 key 的呼叫
+        elif tokens:
+            quota.record(guild_id, user_id, tokens, count_call=False)
+        if requests > 0:
+            quota.record_key_calls(requests)
+    except Exception:
+        _log.exception("quota record failed", extra={"guild_id": guild_id, "user_id": user_id})
+
+
+async def _react(message: discord.Message, emoji: str) -> None:
+    """觸發訊息可能已刪除，bot 也可能沒有 Add Reactions 權限；加不上只記 log。"""
+    try:
+        await message.add_reaction(emoji)
+    except discord.HTTPException:
+        _log.warning("reaction failed", extra={"message_id": message.id}, exc_info=True)
 
 
 def _spawn[R](coro: Coroutine[Any, Any, R]) -> asyncio.Task[R]:
@@ -177,7 +228,7 @@ async def _add_memory_hint(extraction: asyncio.Task[bool], user_id: int, reply: 
     if not await off_loop(notices.take_notices, user_id, {"memory_hint"}):
         return
     try:
-        await reply.edit(content=edited)
+        await edit_reply(reply, edited)
     except discord.HTTPException:
         _log.warning("memory hint edit failed", extra={"message_id": reply.id}, exc_info=True)
 
@@ -198,10 +249,15 @@ async def send_reply(
     embed: discord.Embed | None = None,
     view: discord.ui.View | None = None,
 ) -> discord.Message:
-    """AI 送出的訊息一律經這裡：回在觸發訊息上、不 ping 任何人。提案的 embed 與按鈕跟回覆放在同一則訊息。"""
+    """AI 送出的訊息一律經這裡或 `edit_reply`：回在觸發訊息上、不 ping 任何人。提案的 embed 與按鈕跟回覆放在同一則訊息。"""
     extra: dict[str, Any] = {}
     if embed is not None:
         extra["embed"] = embed
     if view is not None:
         extra["view"] = view
     return await message.reply(content, mention_author=False, allowed_mentions=discord.AllowedMentions.none(), **extra)
+
+
+async def edit_reply(reply: discord.Message, content: str) -> None:
+    """改寫已送出回覆的文字。`edit` 沒帶 `allowed_mentions` 時 Discord 會重新解析整段 mention。"""
+    await reply.edit(content=content, allowed_mentions=discord.AllowedMentions.none())
