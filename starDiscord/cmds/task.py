@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from starlib import sclient, sqldb, twitch_enforcement, utils, website_stats
 from starlib.ai_chat import log as ai_log
+from starlib.ai_chat import safety_events as ai_safety_events
 from starlib.database import (
     APIType,
     NotifyChannelType,
@@ -63,6 +64,17 @@ async def purge_ai_message_log():
     else:
         if deleted:
             log.info("已清除 %s 筆過期的 AI 對話紀錄", deleted)
+
+
+async def purge_ai_safety_event():
+    """刪除超過保留期限的 AI 可疑事件。"""
+    try:
+        deleted = await asyncio.to_thread(ai_safety_events.purge_expired)
+    except Exception:
+        log.exception("purge_ai_safety_event failed")
+    else:
+        if deleted:
+            log.info("已清除 %s 筆過期的 AI 可疑事件", deleted)
 
 
 class task(Cog_Extension):
@@ -228,6 +240,18 @@ class task(Cog_Extension):
                 name="AI 對話紀錄到期清除",
                 hour=4,
                 minute=20,
+                second=0,
+                jitter=300,
+                misfire_grace_time=3600,
+                max_instances=1,
+            )
+            scheduler.add_job(
+                purge_ai_safety_event,
+                "cron",
+                id="purge_ai_safety_event",
+                name="AI 可疑事件到期清除",
+                hour=4,
+                minute=25,
                 second=0,
                 jitter=300,
                 misfire_grace_time=3600,

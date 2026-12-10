@@ -43,7 +43,7 @@
 | 6 | A-06 | 實作完成 | 用量超過每伺服器每日上限或每人 rate limit 時出現 ⏳，bot 擁有者能看用量、調上限 | A-02、A-03 | C | |
 | 7 | A-07 | 未完成 | 有 Manage Server 的成員能用對話修改人格微調（提案、確認、套用） | A-01、A-05 | C | 定義提案框架，A-11～A-14、A-16 依賴 |
 | 8 | A-08 | 未完成 | bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則 | A-04 | C | |
-| 9 | A-09 | 未完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
+| 9 | A-09 | 後端完成 | bot 擁有者能在 ops console 瀏覽對話紀錄、刪除 bot 的回覆 | A-03、A-04 | C | |
 | 10 | A-10 | 未完成 | 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看 | A-03 | C | |
 | 11 | A-11 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知 | A-07 | D | |
 | 12 | A-12 | 未完成 | 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播 | A-07 | D | |
@@ -462,10 +462,10 @@ graph LR
 
 **驗收條件**
 - [ ] 「對話紀錄」頁依時間新到舊列出 30 天內的紀錄：時間、伺服器、頻道、觸發者、觸發內容、bot 回覆、結果；可依伺服器 ID、使用者 ID 篩選，分頁。
-- [ ] 超過 30 天的紀錄查不到。
+- [x] 超過 30 天的紀錄查不到。
 - [ ] 按下刪除某則 bot 回覆：Discord 上的訊息消失，該筆標示「已刪除」；訊息早已被刪也視為成功。
 - [ ] bot 沒有權限刪除或 Discord 錯誤：顯示失敗原因，紀錄不變。
-- [ ] 非 bot owner 得到 403 `not_bot_owner`。
+- [x] 非 bot owner 得到 403 `not_bot_owner`。
 
 **實作設計**
 - 後端：
@@ -476,8 +476,15 @@ graph LR
 **依賴**：A-03（AI 分頁）、A-04（紀錄表）
 
 **風險 / 實作注意**：`ops.py` 的 docstring 說明 ops 端點不能用 `no_permission`／`discord_required`，錯誤碼要避開這兩個。
+- 回應欄位（ID 一律字串）：`GET /logs` → `{"entries": [...], "has_next"}`，每頁 `log.PAGE_SIZE`（50）筆；每筆 `{id, at, guild_id, guild_name, channel_id, channel_name, user_id, user_name, kind, trigger_content, reply_content, reply_message_id, outcome, reply_deleted_at}`，`user_id` 是觸發者，`user_name` 取 `global_name`、沒有時用 `name`。名稱經 bot 快取讀取，查不到或 bot 未 ready 時為 null，列表照回。這是使用者的決定。
+- `DELETE /logs/{id}/reply` 成功回 200 與該筆紀錄；紀錄不存在或超過 30 天 404 `log_not_found`；沒有 bot 回覆（⏳、❌ 的紀錄）409 `no_reply`；已標示刪除時不呼叫 Discord，直接回 200（冪等，保留第一次的 `reply_deleted_at`）；bot 未 ready 503 `bot_unavailable`。這是使用者的決定。
+- 不回 `bot_not_in_guild`：前端 `dashboardFetch` 收到會整頁導回伺服器列表。刪除不經 `on_guild`，先 `bot.get_channel`、不在快取（如已封存的討論串）時 `bot.fetch_channel`；頻道 `NotFound` 算成功，bot 已離開該伺服器時 `fetch_channel` 得到 `Forbidden`，回 403 `bot_forbidden`。
+- ID 格式沿用 `ops_discord._parse_id`（400 `invalid_id`）；篩選的 ID 超過 2^63-1 直接回空清單、紀錄 ID 超過時回 404，不查 DB；`offset` 為負數 400 `invalid_request`。
 
-**進度**：未完成
+**進度**：後端完成（2026-12-10）
+- commit：acd37abd（後端），加上這次的卡片回寫；前端由前端 worker 在 domalyze_frontend 進行
+- 已驗：驗收條件 1、3、4 的後端部分（端點測試，假 bot）；A-04「查詢函式本身也只回 30 天內」的查詢部分（`list_page`、`get` 只取 30 天內）
+- 未驗：前端頁面與確認對話框（條件 1、3、4 的畫面）；真 Discord 上刪除 bot 回覆（含已封存討論串裡的訊息）的手動驗證；pyright（環境未安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-10 被 safety 擋下的對話會記成可疑事件、通知回報頻道，並可在 ops console 查看
 
@@ -488,25 +495,36 @@ graph LR
 - 不包含：prompt injection 偵測、成員檢舉（規格非目標）。
 
 **驗收條件**
-- [ ] 對話被 Gemini safety 擋下：ops console 的可疑事件出現一筆，含時間、伺服器、頻道、成員、當下送給模型的對話內容與擋下原因；`ERROR_REPORT` 回報頻道同時收到一則通知，附事件摘要與訊息連結。
+- [x] 對話被 Gemini safety 擋下：ops console 的可疑事件出現一筆，含時間、伺服器、頻道、成員、當下送給模型的對話內容與擋下原因；`ERROR_REPORT` 回報頻道同時收到一則通知，附事件摘要與訊息連結。
 - [ ] 主動插話被擋下時同樣記錄與通知，但頻道裡不出現任何 reaction 或訊息（由 A-16 完成後驗證）。
-- [ ] 超過 30 天的可疑事件在 ops console 查不到，每日排程會刪除。
-- [ ] 回報頻道不存在時只記 log，事件照樣寫入。
+- [x] 超過 30 天的可疑事件在 ops console 查不到，每日排程會刪除。
+- [x] 回報頻道不存在時只記 log，事件照樣寫入。
 
 **實作設計**
-- 資料：`ai_safety_event`：`id` PK、`at`、`guild_id`、`channel_id`、`user_id` nullable、`kind`、`trigger_message_id`、`context` text、`detail` text。索引 `ix_ai_safety_event_at`。
+- 資料：`ai_safety_event`：`id` PK、`at`（寫入時間）、`guild_id`、`channel_id`、`user_id` nullable（主動插話為 null）、`kind`、`trigger_message_id`、`context` text（送給模型的完整對話）、`detail` text（模型例外的 `str(exc)` 全文）。索引 `ix_ai_safety_event_at`。
 - 後端：
-  - `starlib/ai_chat/safety_events.py`：`record(event)`、`list_page`、`get`、`purge_expired`（照 `twitch_enforcement.py`）。
-  - `starDiscord/ai_chat/safety.py`：實作 `report_blocked`：`asyncio.to_thread(record)` 後用 `bot._report_channel(error_report_id, "AI 可疑事件")`（`error_report_id` 即 `starlib.instance.error_report`，`bot.py` 的 import 別名）送 embed。
-  - `task.py`：`purge_ai_safety_event` job，每天 04:25。
-  - `starServer/dashboard/ops_ai_events.py`：`GET /events?offset=`、`GET /events/{id}`。
+  - `starlib/ai_chat/safety_events.py`：`BlockedEvent`（frozen dataclass，`starDiscord/ai_chat/safety.py` re-export；放在 starlib 是因為 `record` 要用它的型別，而 starlib 不 import starDiscord）、`record(event) -> int`（`at = nowtz()`，回傳事件 ID）、`PAGE_SIZE = 50`、`list_page(session, offset=0)`（30 天內、`at desc, id desc`、多讀一筆）、`get(event_id)`（不存在或過期回 None）、`RETENTION_DAYS = 30`、`purge_expired() -> int`，寫法照 `twitch_enforcement.py`。
+  - `starlib/ai_chat/model.py`：`failure_reason(detail: str) -> str | None` 從 `str(exc)` 取出擋下原因（`block_reason` 優先，其次 `finish_reason`；先讀 `, body:
+` 之後的 ModelResponse JSON，讀不到再比對 message 的 `Finish/Block reason: '…'`），`classify_failure` 的 `_reasons` 共用同一套解析。
+  - `starDiscord/ai_chat/safety.py`：`report_blocked` 先 `off_loop(safety_events.record, event)`，再用 `bot._report_channel(error_report, "AI 可疑事件")` 送 `notice_embed(bot, event, event_id)`。寫入與送出各自失敗都只記 log（`exc_info`，由 Sentry 的 LoggingIntegration 送出），不往外丟：pipeline 之後還要寫對話紀錄；寫入失敗時通知照送，事件 ID 欄標「寫入失敗」。
+  - 通知 embed（`notice_embed` 一個函式組完）：觸發訊息連結、伺服器名稱與 ID、頻道 `<#id>` 與 ID、成員 `<@id>` 與 ID（主動插話時寫「主動插話」）、擋下原因（解析不到寫「未知」）、事件 ID、`context` 最後 500 字（程式碼區塊，三個反引號換成 `ˋˋˋ`）。這是使用者的決定：可疑內容會出現在 `ERROR_REPORT` 頻道。
+  - `task.py`：`purge_ai_safety_event` job，每天 04:25，`misfire_grace_time=3600`、`max_instances=1`，照 `purge_ai_message_log`。
+  - `starServer/dashboard/ops_ai_events.py`（prefix `/dashboard/ops/ai`，router 層 `Depends(require_bot_owner)`）：`GET /events?offset=`、`GET /events/{id}`。名稱在 bot loop 讀快取（`get_guild`、`get_channel`、`get_user`），查不到或 bot 未 ready 為 null，不回 503。
+- 回應欄位（ID 一律字串）：
+  - `GET /events` → `{"entries": [{"id", "at", "kind", "guild_id", "guild_name", "channel_id", "channel_name", "user_id"（主動插話 null）, "user_name"（`global_name` 或 `name`）, "trigger_message_id", "message_url"（`https://discord.com/channels/{g}/{c}/{m}`）, "reason"（`failure_reason`，解析不到 null）}], "has_next"}`；不含 `context`、`detail`。
+  - `GET /events/{id}` → 同一筆的欄位再加 `"context"`、`"detail"`。
+  - 錯誤：403 `not_bot_owner`；400 `invalid_id`（`_parse_id`）；404 `event_not_found`（不存在、超過 30 天、超過 signed bigint）；`offset` 不是非負整數時經 `errors.py` 轉成 400 `invalid_request`。
 - 前端：`app/dashboard/ops/ai/events/page.tsx`、`components/dashboard/ops/ops-ai-events.tsx`（列表＋展開完整對話）、`lib/dashboard-ops-ai-events.ts`＋`.test.ts`。
 
 **依賴**：A-03（AI 分頁）
 
-**風險 / 實作注意**：safety 的辨識依 A-02 的 `classify_failure`；A-02 實測結果若顯示 safety 有多種表現形式，這裡的 `detail` 都要能記下。
+**風險 / 實作注意**：
+- safety 的辨識依 A-02 的 `classify_failure`。`detail` 存 `str(exc)` 全文，含 provider 回應的 `finish_reason`、`block_reason`、`block_reason_message`、`safety_ratings`，所有表現形式都記得下；代價是每筆數 KB，30 天後清除。這是使用者的決定。
+- `at` 是寫入時間，不是觸發訊息時間（`BlockedEvent` 沒有觸發時間），與 `ai_message_log.at` 差模型呼叫的時間；兩表對照用 `trigger_message_id`。這是使用者的決定。
+- 部署：新表由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
-**進度**：未完成
+**進度**：後端完成（2026-12-10）
+- 未驗：前端；真 Gemini safety 擋下的端到端與 `ERROR_REPORT` 實際通知畫面；主動插話（待 A-16）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-11 有 Manage Channels 的成員能用對話新增、修改、刪除頻道通知
 

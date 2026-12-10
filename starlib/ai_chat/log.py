@@ -1,4 +1,4 @@
-"""對話紀錄：寫入與 30 天到期清除。同步函式，由呼叫端放在 thread 上執行。"""
+"""對話紀錄：寫入、查詢與 30 天到期清除。同步函式，由呼叫端放在 thread 上執行。"""
 
 from __future__ import annotations
 
@@ -6,14 +6,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import delete
-from sqlmodel import col
+from sqlalchemy import delete, update
+from sqlmodel import Session, col, select
 
 from starlib.database import AIMessageLog, sqldb
 from starlib.utils import nowtz
 
 #: 紀錄保留的天數，查詢與清除都以此為界
 RETENTION_DAYS = 30
+#: ops console 每頁的筆數
+PAGE_SIZE = 50
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,46 @@ def record_exchange(ex: Exchange) -> None:
                 reply_content=ex.reply_content,
                 outcome=ex.outcome,
             )
+        )
+        sqldb.commit()
+    except BaseException:
+        sqldb.session.rollback()
+        raise
+
+
+def list_page(
+    session: Session, guild_id: int | None = None, user_id: int | None = None, offset: int = 0
+) -> list[AIMessageLog]:
+    """30 天內的紀錄，新的在前；`user_id` 篩觸發者。多讀一筆以判斷有沒有下一頁。"""
+    stmt = select(AIMessageLog).where(col(AIMessageLog.at) >= _cutoff())
+    if guild_id is not None:
+        stmt = stmt.where(AIMessageLog.guild_id == guild_id)
+    if user_id is not None:
+        stmt = stmt.where(AIMessageLog.trigger_author_id == user_id)
+    stmt = (
+        stmt.order_by(col(AIMessageLog.at).desc(), col(AIMessageLog.id).desc())
+        .offset(max(offset, 0))
+        .limit(PAGE_SIZE + 1)
+        .execution_options(populate_existing=True)
+    )
+    return list(session.exec(stmt).all())
+
+
+def get(log_id: int) -> AIMessageLog | None:
+    """單筆紀錄；不存在或已超過保留期限回 None。"""
+    row = sqldb.session.get(AIMessageLog, log_id, populate_existing=True)
+    if row is None or row.at < _cutoff():
+        return None
+    return row
+
+
+def mark_reply_deleted(log_id: int) -> None:
+    """標示 bot 回覆已刪除；已標示過的保留第一次的時間。"""
+    try:
+        sqldb.session.execute(
+            update(AIMessageLog)
+            .where(col(AIMessageLog.id) == log_id, col(AIMessageLog.reply_deleted_at).is_(None))
+            .values(reply_deleted_at=nowtz())
         )
         sqldb.commit()
     except BaseException:
