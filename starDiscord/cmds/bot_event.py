@@ -278,18 +278,16 @@ class event(Cog_Extension):
         await self._meatball_guard(message, is_owner)
 
         # AI 對話；歸 AI 處理的訊息不出介紹 embed
+        ai_failed = False
         try:
             handled_by_ai = await handle_message(self.bot, message)
         except Exception:
             log.exception("AI chat failed", extra={"message_id": message.id})
-            # 不出介紹 embed；但成員沒得到任何回應，提及照常回報
+            ai_failed = True
             handled_by_ai = True
-        else:
-            # AI 處理過的提及不回報
-            report_mention = report_mention and not handled_by_ai
 
-        # 被提及回報
-        if report_mention:
+        # 被提及回報；AI 處理過的不回報，AI 丟例外時成員沒得到回應，照常回報
+        if report_mention and (ai_failed or not handled_by_ai):
             await self.bot.mentioned(message)
 
         # 介紹
