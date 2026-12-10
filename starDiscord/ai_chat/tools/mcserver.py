@@ -143,7 +143,7 @@ _server_locks: dict[str, asyncio.Lock] = {}
 
 
 def _server_lock(server_id: str) -> asyncio.Lock:
-    """同一台伺服器的套用一次一個：兩則提案同時確認時，後者等前者做完再重讀。只管 bot 自己的提案。"""
+    """同一台伺服器的啟停與更新一次一個：兩則提案同時確認時，後者等前者做完再重讀。只管 bot 自己的提案。"""
     return _server_locks.setdefault(server_id, asyncio.Lock())
 
 
@@ -172,19 +172,18 @@ def _conflict(state: ServerState | None) -> SettingConflict:
 
 @dataclass(frozen=True, kw_only=True)
 class _McsmItem(ChangeItem):
-    """MCSM 上的變更：同一台伺服器一次套用一項，MCSM 例外一律轉成提案框架的錯誤。子類別只實作 `_apply`。"""
+    """MCSM 上的變更：MCSM 例外一律轉成提案框架的錯誤。子類別只實作 `_apply`。"""
 
     server_id: str
     permission: Permission = "mcserver_operator"
 
     async def apply(self, guild: discord.Guild) -> str | None:
-        async with _server_lock(self.server_id):
-            try:
-                return await self._apply()
-            except McServerMissing:
-                raise SettingConflict(None) from None
-            except McServerError as exc:
-                raise SettingError("invalid_request", None, exc.message) from None
+        try:
+            return await self._apply()
+        except McServerMissing:
+            raise SettingConflict(None) from None
+        except McServerError as exc:
+            raise SettingError("invalid_request", None, exc.message) from None
 
     @abstractmethod
     async def _apply(self) -> str | None: ...
@@ -196,6 +195,11 @@ class McServerChange(_McsmItem):
     #: 提案當下預期套用時的狀態：同一台前一個動作的結束狀態，或提案時的狀態
     expected: McsmInstanceStatus
     slow: ClassVar[bool] = True
+
+    async def apply(self, guild: discord.Guild) -> str | None:
+        # 同一台的啟停與更新一次一項；設定項目不拿這把 lock，衝突由逐欄比對 original 判斷，不必等最多 800 秒的更新
+        async with _server_lock(self.server_id):
+            return await super().apply(guild)
 
     async def _apply(self) -> str | None:
         state = await run_mcsm(mcserver.get, self.server_id)
