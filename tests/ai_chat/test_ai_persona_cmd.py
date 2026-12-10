@@ -12,6 +12,9 @@ from starlib.ai_chat import persona
 from starlib.fileDatabase import Jsondb
 from tests.ai_chat.fakes import make_bot, make_guild, make_member
 
+# conftest 預設把 persona.get_supplement 換成 no-op；這裡要測真的補充說明讀寫
+pytestmark = pytest.mark.usefixtures("real_persona")
+
 
 @pytest.fixture
 def cog():
