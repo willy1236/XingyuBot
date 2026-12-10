@@ -9,6 +9,8 @@ from starDiscord.setting_changes import notify_channels
 from starlib import sclient
 from starlib.database import NotifyChannelType as T
 from starlib.exceptions import DataExistError
+from starServer.dashboard import channel_notifies
+from starServer.dashboard.errors import DashboardError
 from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session
 from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import (
@@ -233,3 +235,12 @@ class TestEndpoints:
     def test_requires_origin(self, client):
         res = client.put(self.url("channel:1"), json={"values": {"channel_id": str(OK_CHANNEL)}})
         assert res.status_code == 400
+
+    def test_long_message_is_400_when_bot_drops_after_access_check(self, client, monkeypatch):
+        async def unavailable(*a):
+            raise DashboardError(503, "bot_unavailable")
+
+        monkeypatch.setattr(channel_notifies, "on_guild_async", unavailable)
+        res = self.put(client, "channel:7", {"channel_id": str(OK_CHANNEL), "message": "x" * 2001})
+        assert res.status_code == 400
+        assert res.json()["field"] == "message"
