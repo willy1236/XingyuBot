@@ -108,7 +108,7 @@ graph LR
 
 **進度**：進行中（2026-12-10）
 - commit：0ffad796 起
-- 續做：新增 `starDiscord/setting_changes/__init__.py`、`errors.py`（`SettingError`、`SettingConflict`、`SettingExists`）
+- 續做：merge 工作分支 `discord-ai-chat` 最新 tip，跑 `tests/setting_changes` 與 `tests/dashboard tests/notifies tests/dynamic_voice` 收尾
 
 ### A-02 開放 AI 的伺服器裡，成員 @bot 或回覆 bot 就能跟星羽對話
 
