@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from abc import abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from time import monotonic
@@ -22,7 +23,7 @@ from starDiscord.setting_changes.errors import SettingConflict, SettingError
 from starlib import mcserver
 from starlib.database import McsmInstanceStatus
 from starlib.instance import mcserver_guilds
-from starlib.mcserver import EventSetting, McServerError, McServerMissing, ServerState
+from starlib.mcserver import Action, EventSetting, Found, McServerError, McServerMissing, ServerState
 
 from ..deps import ChatDeps
 from ..proposal import ChangeItem, Permission, has_permission, permission_denied, propose
@@ -36,11 +37,10 @@ ACTION_DEADLINE_SECONDS = 200
 #: 更新送出後等更新流程結束的期限，從送出指令起算
 UPDATE_DEADLINE_SECONDS = 800
 POLL_INTERVAL_SECONDS = 10
-#: 更新送出後觀察是否進入 Busy 的期限與間隔：MCSM 的更新請求立刻回成功，前置檢查失敗不會回報
+#: 更新送出、請求回來之後觀察是否進入 Busy 的期限與間隔：MCSM 的更新請求立刻回成功，前置檢查失敗不會回報。
+#: 從請求回來起算：送出時在限流與排隊上花掉的時間不能吃掉觀察窗
 UPDATE_START_SECONDS = 15
 UPDATE_START_INTERVAL = 1
-
-type Action = Literal["start", "stop", "update"]
 
 _ACTION_NAMES: dict[Action, str] = {"start": "啟動", "stop": "停止", "update": "更新"}
 #: 動作完成後的狀態
@@ -71,11 +71,6 @@ _SETTING_LABELS: dict[EventSetting, str] = {
     "autoRestart": "自動重啟",
     "autoRestartMaxTimes": "自動重啟次數上限",
 }
-_SETTING_FIELDS: dict[EventSetting, str] = {
-    "autoStart": "auto_start",
-    "autoRestart": "auto_restart",
-    "autoRestartMaxTimes": "auto_restart_max_times",
-}
 
 
 def serves_mcserver(guild_id: int) -> bool:
@@ -103,11 +98,7 @@ def _show_setting(setting: EventSetting, value: bool | int) -> str:
     return f"{value} 次"
 
 
-def _setting_value(state: ServerState, setting: EventSetting) -> bool | int:
-    return getattr(state, _SETTING_FIELDS[setting])
-
-
-async def _find(server: str | None) -> tuple[list[ServerState], list[str]]:
+async def _find(server: str | None) -> tuple[Found, list[str]]:
     """符合的伺服器；沒有符合時一併回傳可查的名稱。"""
     async with asyncio.timeout(FIND_DEADLINE_SECONDS):
         states = await run_mcsm(mcserver.find, server)
@@ -121,13 +112,16 @@ def _no_match(server: str | None, names: list[str]) -> str:
     return f"沒有名稱符合「{server}」的伺服器，可以查的伺服器：{'、'.join(names)}"
 
 
-async def query_mcserver_status(ctx: RunContext[ChatDeps], server: str | None) -> list[ServerState] | str:
+async def query_mcserver_status(
+    ctx: RunContext[ChatDeps], server: str | None
+) -> list[ServerState] | dict[str, list[ServerState] | list[str]] | str:
     """查詢這裡登記的 Minecraft 伺服器目前的狀態、在線人數、版本與自動啟動／重啟設定。每次被問都要重新查，不要沿用之前的結果。
     只能查登記的伺服器，不能查任意 IP 或位址。
 
     回傳每台伺服器一筆：status 是 -1 忙碌中、0 離線、1 停止中、2 啟動中、3 運行；status 是 3 但 reachable 為 false
     表示程序在跑、Minecraft 還在啟動，要說還在啟動中。players／max_players 是在線人數與上限。
     auto_restart_max_times 是自動重啟次數上限，-1 為不限、0 為不自動重啟。
+    有幾台這次沒查到時，回傳 servers（查到的）與 unavailable（沒查到的名稱），要照實說哪幾台沒查到。
 
     Args:
         server: 伺服器名稱，照成員說的填；成員沒指定就給 None，回傳全部伺服器。
@@ -138,14 +132,18 @@ async def query_mcserver_status(ctx: RunContext[ChatDeps], server: str | None) -
         return UNAVAILABLE
     except McServerError as exc:
         return _error_text(exc, server)
-    return states or _no_match(server, names)
+    if not states:
+        return _no_match(server, names)
+    if states.unavailable:
+        return {"servers": list(states), "unavailable": states.unavailable}
+    return list(states)
 
 
 _server_locks: dict[str, asyncio.Lock] = {}
 
 
 def _server_lock(server_id: str) -> asyncio.Lock:
-    """同一台伺服器的套用一次一個：兩則提案同時確認時，後者等前者做完再重讀。只管 bot 自己的提案。"""
+    """同一台伺服器的啟停與更新一次一個：兩則提案同時確認時，後者等前者做完再重讀。只管 bot 自己的提案。"""
     return _server_locks.setdefault(server_id, asyncio.Lock())
 
 
@@ -173,22 +171,35 @@ def _conflict(state: ServerState | None) -> SettingConflict:
 
 
 @dataclass(frozen=True, kw_only=True)
-class McServerChange(ChangeItem):
+class _McsmItem(ChangeItem):
+    """MCSM 上的變更：MCSM 例外一律轉成提案框架的錯誤。子類別只實作 `_apply`。"""
+
     server_id: str
+    permission: Permission = "mcserver_operator"
+
+    async def apply(self, guild: discord.Guild) -> str | None:
+        try:
+            return await self._apply()
+        except McServerMissing:
+            raise SettingConflict(None) from None
+        except McServerError as exc:
+            raise SettingError("invalid_request", None, exc.message) from None
+
+    @abstractmethod
+    async def _apply(self) -> str | None: ...
+
+
+@dataclass(frozen=True, kw_only=True)
+class McServerChange(_McsmItem):
     action: Action
     #: 提案當下預期套用時的狀態：同一台前一個動作的結束狀態，或提案時的狀態
     expected: McsmInstanceStatus
-    permission: Permission = "mcserver_operator"
     slow: ClassVar[bool] = True
 
     async def apply(self, guild: discord.Guild) -> str | None:
+        # 同一台的啟停與更新一次一項；設定項目不拿這把 lock，衝突由逐欄比對 original 判斷，不必等最多 800 秒的更新
         async with _server_lock(self.server_id):
-            try:
-                return await self._apply()
-            except McServerMissing:
-                raise SettingConflict(None) from None
-            except McServerError as exc:
-                raise SettingError("invalid_request", None, exc.message) from None
+            return await super().apply(guild)
 
     async def _apply(self) -> str | None:
         state = await run_mcsm(mcserver.get, self.server_id)
@@ -200,15 +211,14 @@ class McServerChange(ChangeItem):
         sent_at = monotonic()
         try:
             await run_mcsm(mcserver.send, self.server_id, self.action)
-        except McServerMissing:
-            raise
         except McServerError:
+            # 包含 McServerMissing：節點回應慢時清單也可能暫時缺這台
             again = await run_mcsm(mcserver.get, self.server_id)
             if again is None or again.status not in _ALREADY_SENT[self.action]:
                 raise
 
         if self.action == "update":
-            return await self._wait_update(sent_at)
+            return await self._wait_update(sent_at, monotonic())
         target = _END_STATUS[self.action]
         reached = await wait_for(
             self.server_id, lambda s: s.status == target, sent_at + ACTION_DEADLINE_SECONDS, POLL_INTERVAL_SECONDS
@@ -217,16 +227,18 @@ class McServerChange(ChangeItem):
             raise SettingError("invalid_request", None, ACTION_UNCONFIRMED)
         return None
 
-    async def _wait_update(self, sent_at: float) -> str:
+    async def _wait_update(self, sent_at: float, returned_at: float) -> str:
         def busy(s: ServerState) -> bool:
             return s.status == McsmInstanceStatus.Busy
 
-        started = await wait_for(self.server_id, busy, sent_at + UPDATE_START_SECONDS, UPDATE_START_INTERVAL)
+        started = await wait_for(self.server_id, busy, returned_at + UPDATE_START_SECONDS, UPDATE_START_INTERVAL)
         if started is None:
             state = await run_mcsm(mcserver.get, self.server_id)
             if state is not None and state.status == McsmInstanceStatus.Stopped:
                 raise SettingError("invalid_request", None, UPDATE_NOT_STARTED)
-            raise _conflict(state)
+            if state is None or not busy(state):
+                raise _conflict(state)
+            # 觀察窗裡沒查到、重讀時已在更新：當作已經開始
         finished = await wait_for(
             self.server_id, lambda s: not busy(s), sent_at + UPDATE_DEADLINE_SECONDS, POLL_INTERVAL_SECONDS
         )
@@ -313,37 +325,33 @@ async def propose_mcserver_action(
 
 
 @dataclass(frozen=True, kw_only=True)
-class McSettingChange(ChangeItem):
-    server_id: str
+class McSettingChange(_McsmItem):
     setting: EventSetting
     value: bool | int
     original: bool | int
-    permission: Permission = "mcserver_operator"
-
-    async def apply(self, guild: discord.Guild) -> str | None:
-        async with _server_lock(self.server_id):
-            try:
-                return await self._apply()
-            except McServerMissing:
-                raise SettingConflict(None) from None
-            except McServerError as exc:
-                raise SettingError("invalid_request", None, exc.message) from None
 
     async def _apply(self) -> None:
         state = await run_mcsm(mcserver.get, self.server_id)
         if state is None:
             raise SettingConflict(None)
-        if (current := _setting_value(state, self.setting)) != self.original:
+        if (current := state.event_setting(self.setting)) != self.original:
             raise SettingConflict({self.setting: current})
         await run_mcsm(mcserver.set_event_setting, self.server_id, self.setting, self.value)
         state = await run_mcsm(mcserver.get, self.server_id)
         if state is None:
             raise SettingConflict(None)
-        if _setting_value(state, self.setting) != self.value:
+        if state.event_setting(self.setting) != self.value:
             raise SettingError("invalid_request", None, NOT_EFFECTIVE)
 
     def render_current(self, current: dict[str, Any] | None) -> str:
         return "伺服器已不存在" if current is None else _show_setting(self.setting, current[self.setting])
+
+
+def _proposed_restart(proposal: list[ChangeItem], state: ServerState) -> bool:
+    """這台的自動重啟：同一則提案稍早提出過的值優先，否則是目前的值。"""
+    key = f"mcserver:{state.server_id}:autoRestart"
+    proposed = [i.value for i in proposal if isinstance(i, McSettingChange) and i.key == key]
+    return bool(proposed[-1]) if proposed else state.auto_restart
 
 
 async def propose_mcserver_settings(
@@ -380,13 +388,13 @@ async def propose_mcserver_settings(
     if isinstance(state, str):
         return state
 
-    changes = {k: v for k, v in values.items() if _setting_value(state, k) != v}
+    changes = {k: v for k, v in values.items() if state.event_setting(k) != v}
     if not changes:
         return "指定的值與目前的設定相同，不需要修改"
-    restart_on = bool(values.get("autoRestart", state.auto_restart))
+    restart_on = bool(values.get("autoRestart", _proposed_restart(deps.proposal, state)))
     replies = []
     for setting, value in changes.items():
-        original = _setting_value(state, setting)
+        original = state.event_setting(setting)
         idle = setting == "autoRestartMaxTimes" and not restart_on
         item = McSettingChange(
             key=f"mcserver:{state.server_id}:{setting}",
