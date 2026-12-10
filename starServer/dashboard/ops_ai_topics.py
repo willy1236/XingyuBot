@@ -1,7 +1,7 @@
 """bot owner 營運入口的 AI 話題分析頁。
 
 GET /dashboard/ops/ai/topics?offset=&guild_id=&category=&version=   保留期內的話題，新的在前，每頁 `topics.PAGE_SIZE` 筆
-GET /dashboard/ops/ai/topics/stats?guild_id=&version=&exclude_mixed=  統計；比較版本時帶 exclude_mixed=true
+GET /dashboard/ops/ai/topics/stats?guild_id=&version=&compare=  統計；兩版並排比較時帶 compare=true
 GET /dashboard/ops/ai/topics/{id}      單一話題加上原始對話（`/logs` 的格式，只含 30 天內）與已過期的則數
 GET /dashboard/ops/ai/versions         設定版本清單，全域版本底下列各完整版本
 GET /dashboard/ops/ai/versions/{version}   版本內容；全域版本不含各伺服器的部分
@@ -53,7 +53,7 @@ async def _names(rows: list[AITopic]) -> _Names:
     return await asyncio.wrap_future(bot.submit(collect()))
 
 
-def _entry_json(row: AITopic, names: _Names, bases: dict[str, str]) -> dict[str, Any]:
+def _entry_json(row: AITopic, names: _Names) -> dict[str, Any]:
     guilds, channels = names
     return {
         "id": str(row.id),
@@ -72,7 +72,6 @@ def _entry_json(row: AITopic, names: _Names, bases: dict[str, str]) -> dict[str,
         "category": row.category,
         "summary": row.summary,
         "config_version": row.config_version,
-        "base_version": bases.get(row.config_version) if row.config_version is not None else None,
         "mixed_version": row.mixed_version,
         "analyzer_version": row.analyzer_version,
         "analyzed_at": None if row.analyzed_at is None else row.analyzed_at.isoformat(),
@@ -80,10 +79,8 @@ def _entry_json(row: AITopic, names: _Names, bases: dict[str, str]) -> dict[str,
 
 
 async def _entries_json(rows: list[AITopic]) -> list[dict[str, Any]]:
-    versions = {r.config_version for r in rows if r.config_version is not None}
-    bases = await run_db(lambda: config_version.base_versions(sqldb.session, versions))
     names = await _names(rows)
-    return [_entry_json(r, names, bases) for r in rows]
+    return [_entry_json(r, names) for r in rows]
 
 
 def _guild_id(raw: str | None) -> int | None:
@@ -111,9 +108,9 @@ async def list_topics(
 
 # 要宣告在 /topics/{topic_id} 之前，否則 stats 會被當成 ID
 @router.get("/topics/stats")
-async def topic_stats(guild_id: str | None = None, version: str | None = None, exclude_mixed: bool = False):
+async def topic_stats(guild_id: str | None = None, version: str | None = None, compare: bool = False):
     gid = _guild_id(guild_id)
-    return asdict(await run_db(lambda: topics.stats(gid, version, exclude_mixed=exclude_mixed)))
+    return asdict(await run_db(lambda: topics.stats(gid, version, compare=compare)))
 
 
 @router.get("/topics/{topic_id}")

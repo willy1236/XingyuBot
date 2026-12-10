@@ -244,7 +244,7 @@ def _next_job() -> _Job | None:
                 if r.outcome != "limited" and not r.analysis_excluded and r.trigger_author_id not in disabled
             ]
             if not usable or topic.started_at < now - timedelta(days=log.RETENTION_DAYS):
-                topic.status, topic.exchange_count, topic.analyzed_at = "skipped", 0, now
+                topic.status, topic.exchange_count = "skipped", 0
                 sqldb.commit()
                 continue
             calls = [c for r in usable for c in r.tool_calls or []]
@@ -369,7 +369,7 @@ def _record_failure(topic_id: int, exc: Exception) -> None:
         return
     attempts = topic.attempts + 1
     if kind in ("safety", "context_too_long") or attempts > len(RETRY_DELAYS):
-        _update_topic(topic_id, status="failed", attempts=attempts, analyzed_at=nowtz(), next_attempt_at=None)
+        _update_topic(topic_id, status="failed", attempts=attempts, next_attempt_at=None)
     else:
         _update_topic(topic_id, attempts=attempts, next_attempt_at=nowtz() + RETRY_DELAYS[attempts - 1])
 
@@ -426,7 +426,7 @@ def list_page(
 @dataclass(frozen=True)
 class Stats:
     #: 分析完成的話題數；下面的比例都以它為分母
-    analyzed: int
+    total: int
     categories: dict[str, int]
     unresolved: int
     corrected: int
@@ -436,17 +436,17 @@ class Stats:
     analyzer_versions: list[str]
 
 
-def stats(guild_id: int | None = None, version: str | None = None, *, exclude_mixed: bool = False) -> Stats:
-    """篩選範圍內的統計；比較兩個版本時用 `exclude_mixed` 拿掉中途換版本的話題。"""
+def stats(guild_id: int | None = None, version: str | None = None, *, compare: bool = False) -> Stats:
+    """篩選範圍內的統計；`compare` 用於兩版並排比較，不計中途換版本的話題。"""
     filters = _filters(guild_id, version)
-    if exclude_mixed:
+    if compare:
         filters.append(col(AITopic.mixed_version).is_(False))
     stmt = select(AITopic).where(*filters).execution_options(populate_existing=True)
     rows = sqldb.session.exec(stmt).all()
     done = [r for r in rows if r.status == "done"]
     categories = Counter(r.category for r in done)
     return Stats(
-        analyzed=len(done),
+        total=len(done),
         categories={c: categories[c] for c in CATEGORIES},
         unresolved=sum(r.resolved == "no" for r in done),
         corrected=sum(bool(r.corrected) for r in done),
