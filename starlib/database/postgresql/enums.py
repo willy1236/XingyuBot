@@ -143,13 +143,6 @@ class CredentialType(IntEnum):
     LineBot = 5
 
 
-class PrivilegeLevel(IntEnum):
-    User = 0
-    Level1 = 1
-    Level2 = 2
-    Level3 = 3
-
-
 class YoutubeVideoStatue(IntEnum):
     Null = 0
     Live = 1

@@ -20,7 +20,6 @@ import pytest
 from sqlalchemy import text
 
 from starlib import sqldb as real_sqldb
-from starlib.database import PrivilegeLevel
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
     call_rendered_text,
@@ -31,10 +30,11 @@ from tests.ai_chat.fakes import (
     make_interaction,
     make_member,
     make_message,
+    make_owner,
     next_id,
 )
 
-MC_PERMISSION_NAME = "Manage Channels 或 Level2"
+MC_PERMISSION_NAME = "Manage Channels 或 bot 擁有者"
 
 
 @cache
@@ -92,7 +92,7 @@ def run(coro):
 
 
 @pytest.fixture
-def scene(privileges):
+def scene():
     bot = make_bot()
     guild = make_guild(bot)
     channel = make_channel(guild)
@@ -101,9 +101,7 @@ def scene(privileges):
     members = {speaker.id: speaker}
     guild.get_member = lambda uid: members.get(uid)
     trigger = make_message(channel, speaker, "改設定", mentions=[bot.user])
-    yield SimpleNamespace(
-        bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger, privileges=privileges
-    )
+    yield SimpleNamespace(bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger)
     delete_rows_if_table(real_sqldb.engine, "ai_chat.ai_proposal", "guild_id = :g", {"g": guild.id})
 
 
@@ -150,7 +148,9 @@ class Harness:
         from starDiscord.ai_chat.proposal import ProposalView
 
         async def go():
-            view = ProposalView(user_id=self.scene.speaker.id, guild=self.scene.guild, items=list(self.items))
+            view = ProposalView(
+                bot=self.scene.bot, user_id=self.scene.speaker.id, guild=self.scene.guild, items=list(self.items)
+            )
             view.message = self.message
             [button] = [c for c in view.children if isinstance(c, discord.ui.Button) and c.label == "確認"]
             it = make_interaction(self.scene.speaker, self.message)
@@ -211,32 +211,32 @@ class TestMcserverOperatorPermission:
         assert MC_PERMISSION_NAME in permission_denied("mcserver_operator")
 
     @pytest.mark.parametrize(
-        ("manage_channels", "level", "expected"),
+        ("manage_channels", "owner", "expected"),
         [
-            (True, PrivilegeLevel.User, True),
-            (False, PrivilegeLevel.Level2, True),
-            (False, PrivilegeLevel.Level3, True),
-            (False, PrivilegeLevel.Level1, False),
-            (False, PrivilegeLevel.User, False),
+            (True, False, True),
+            (False, True, True),
+            (True, True, True),
+            (False, False, False),
         ],
     )
-    def test_has_permission(self, scene, manage_channels, level, expected):
+    def test_has_permission(self, scene, manage_channels, owner, expected):
         from starDiscord.ai_chat.proposal import has_permission
 
         scene.speaker.guild_permissions = discord.Permissions(manage_channels=manage_channels)
-        scene.privileges.levels[scene.speaker.id] = level
+        if owner:
+            make_owner(scene.bot, scene.speaker)
 
-        assert run(has_permission(scene.speaker, "mcserver_operator")) is expected
+        assert run(has_permission(scene.bot, scene.speaker, "mcserver_operator")) is expected
 
     def test_other_permissions_still_guild_level(self, scene):
         from starDiscord.ai_chat.proposal import has_permission
 
         scene.speaker.guild_permissions = discord.Permissions(manage_channels=True)
-        scene.privileges.levels[scene.speaker.id] = PrivilegeLevel.Level3
+        make_owner(scene.bot, scene.speaker)
 
-        assert run(has_permission(scene.speaker, "manage_guild")) is False
-        assert run(has_permission(scene.speaker, "manage_channels")) is True
-        assert run(has_permission(None, "mcserver_operator")) is False
+        assert run(has_permission(scene.bot, scene.speaker, "manage_guild")) is False
+        assert run(has_permission(scene.bot, scene.speaker, "manage_channels")) is True
+        assert run(has_permission(scene.bot, None, "mcserver_operator")) is False
 
     def test_propose_checks_mcserver_operator(self, scene):
         from starDiscord.ai_chat.proposal import propose
@@ -249,7 +249,7 @@ class TestMcserverOperatorPermission:
         assert MC_PERMISSION_NAME in reply
         assert ctx.deps.proposal == []
 
-        scene.privileges.levels[scene.speaker.id] = PrivilegeLevel.Level2
+        make_owner(scene.bot, scene.speaker)
         run(propose(ctx, slow()))
         assert len(ctx.deps.proposal) == 1
 

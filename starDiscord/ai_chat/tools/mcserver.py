@@ -297,7 +297,7 @@ async def propose_mcserver_action(
     """
     deps = ctx.deps
     # 沒權限就不查 MCSM；`propose` 仍會再檢查一次
-    if not await has_permission(deps.speaker, "mcserver_operator"):
+    if not await has_permission(deps.bot, deps.speaker, "mcserver_operator"):
         return permission_denied("mcserver_operator")
     state = await _resolve_one(server)
     if isinstance(state, str):
@@ -371,7 +371,7 @@ async def propose_mcserver_settings(
         auto_restart_max_times: 從上次手動啟動以來最多自動重啟幾次，-1 為不限，否則 1～100。
     """
     deps = ctx.deps
-    if not await has_permission(deps.speaker, "mcserver_operator"):
+    if not await has_permission(deps.bot, deps.speaker, "mcserver_operator"):
         return permission_denied("mcserver_operator")
     given: dict[EventSetting, bool | int | None] = {
         "autoStart": auto_start,
