@@ -132,9 +132,10 @@ def test_community_tool_drops_only_the_platform_without_credentials(start):
 
 
 def test_community_tool_is_withheld_when_no_platform_is_configured(start):
+    # 各平台查帳號用的 client：Twitch（tw_api）、YouTube（google_api、yt_push）、Twitter（cli_api，用 Rettiwt 憑證）
     start(
         Missing(APIType.Twitch),
-        Missing(APIType.Twitter),
+        Missing(APIType.Rettiwt),
         Missing(APIType.Google, 1),
         Missing(APIType.Google, 4),
     )
