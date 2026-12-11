@@ -28,6 +28,7 @@ from starlib.settings import get_settings
 from starlib.utils import convert_tz, nowtz
 
 from .cache import CacheStore
+from .credential_map import REQUIRED_FIELDS
 from .enums import *
 from .models import *
 from .rpg import *
@@ -2754,32 +2755,26 @@ class TokensRepository(BaseRepository):
         result = self.session.exec(stmt).one_or_none()
         return result
 
-    def get_identifier_secret(self, source: APIType, source_seq: int = 1):
+    def _read_credential(self, model, reader: str, source: APIType, source_seq: int):
+        """憑證不存在或必要欄位是空字串，都拋 `FeatureNotConfiguredError`。"""
         stmt = (
-            select(IdentifierSecret)
-            .join(Credential, IdentifierSecret.credential_id == Credential.id)
+            select(model)
+            .join(Credential, model.credential_id == Credential.id)
             .where(Credential.source == source, Credential.source_seq == source_seq)
         )
-        result = self.session.exec(stmt).one()
+        result = self.session.exec(stmt).one_or_none()
+        if result is None or not all(getattr(result, field) for field in REQUIRED_FIELDS[reader]):
+            raise FeatureNotConfiguredError(source, source_seq)
         return result
+
+    def get_identifier_secret(self, source: APIType, source_seq: int = 1):
+        return self._read_credential(IdentifierSecret, "get_identifier_secret", source, source_seq)
 
     def get_access_token(self, source: APIType, source_seq: int = 1):
-        stmt = (
-            select(AccessToken)
-            .join(Credential, AccessToken.credential_id == Credential.id)
-            .where(Credential.source == source, Credential.source_seq == source_seq)
-        )
-        result = self.session.exec(stmt).one()
-        return result
+        return self._read_credential(AccessToken, "get_access_token", source, source_seq)
 
     def get_oauth_client(self, source: APIType, source_seq: int = 1):
-        stmt = (
-            select(OAuthClient)
-            .join(Credential, OAuthClient.credential_id == Credential.id)
-            .where(Credential.source == source, Credential.source_seq == source_seq)
-        )
-        result = self.session.exec(stmt).one()
-        return result
+        return self._read_credential(OAuthClient, "get_oauth_client", source, source_seq)
 
     def get_oauth_token(self, user_id: str, credential_id: int):
         stmt = select(OAuthToken).where(OAuthToken.client_credential_id == credential_id, OAuthToken.user_id == user_id)
@@ -2796,13 +2791,7 @@ class TokensRepository(BaseRepository):
         return result
 
     def get_websub_config(self, source: APIType, source_seq: int = 1):
-        stmt = (
-            select(WebSubConfig)
-            .join(Credential, WebSubConfig.credential_id == Credential.id)
-            .where(Credential.source == source, Credential.source_seq == source_seq)
-        )
-        result = self.session.exec(stmt).one()
-        return result
+        return self._read_credential(WebSubConfig, "get_websub_config", source, source_seq)
 
 
 class CacheRepository(BaseRepository):

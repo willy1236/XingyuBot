@@ -85,6 +85,8 @@ class _State:
         self.factories: dict[str, Callable[[], Any]] = {}
         # 建立物件時會取用其他代理（例如建 client 要讀 sqldb），需可重入
         self.lock = threading.RLock()
+        #: 初始化時查過的結果，之後不重查
+        self.configured: frozenset[tuple[int, int]] | None = None
 
     def resolve(self, name: str) -> Any:
         entry = self.entry
@@ -161,6 +163,9 @@ class Runtime:
     def db(self) -> SQLRepository:
         return _state.resolve(_DB_COMPONENT)
 
+    def is_configured(self, api_type: APIType, seq: int = 1) -> bool:
+        return is_configured(api_type, seq)
+
     def __getattr__(self, name: str) -> Any:
         if name not in _state.factories:
             raise AttributeError(name)
@@ -172,8 +177,16 @@ def is_initialized() -> bool:
 
 
 def is_configured(api_type: APIType, seq: int = 1) -> bool:
-    """初始化後查詢某組憑證是否齊全。初始化前呼叫拋 `NotInitializedError`。"""
-    raise NotImplementedError
+    """初始化後查詢某組憑證是否齊全，只看初始化時的結果。初始化前拋 `NotInitializedError`；沒登記在對照表的拋 `ValueError`。"""
+    from .database.postgresql.credential_map import CREDENTIAL_MAP
+
+    configured = _state.configured
+    if configured is None:
+        raise NotInitializedError("憑證設定")
+    key = (int(api_type), seq)
+    if not any((int(c.api_type), c.seq) == key for c in CREDENTIAL_MAP):
+        raise ValueError(f"{api_type.name} seq {seq} 沒有登記在憑證對照表")
+    return key in configured
 
 
 def init(
@@ -197,11 +210,14 @@ def init(
         if prepare_db is not None:
             prepare_db(db)
         _check_required_credentials(entry, db)
+        _state.configured = _load_configured(entry, db)
         instance.load_database_lists(db)
         db.release_session()
     except StartupError as exc:
+        _state.configured = None
         abort(str(exc), exc.__cause__)
     except Exception as exc:
+        _state.configured = None
         abort(f"啟動失敗：{type(exc).__name__}: {exc}", exc)
 
     _state.objects[_DB_COMPONENT] = db
@@ -286,9 +302,8 @@ def _connect_database(url: str | URL, entry: Entry) -> SQLRepository:
 
 
 def _check_required_credentials(entry: Entry, db: SQLRepository) -> None:
-    from sqlalchemy.exc import NoResultFound
-
     from .database import APIType
+    from .exceptions import FeatureNotConfiguredError
     from .settings import get_settings
 
     if entry is Entry.DISCORD:
@@ -297,17 +312,39 @@ def _check_required_credentials(entry: Entry, db: SQLRepository) -> None:
             raise StartupError(f"BOT_CODE 必須是數字，目前是 {bot_code!r}")
         try:
             token = db.get_access_token(APIType.Discord, int(bot_code)).access_token
-        except NoResultFound:
+        except FeatureNotConfiguredError:
             token = None
         if not token:
             raise StartupError(f"缺少 Discord bot token（資料庫憑證 Discord seq {bot_code}）")
     elif entry is Entry.TWITCH:
         try:
             client = db.get_oauth_client(APIType.Twitch, 2)
-        except NoResultFound:
+        except FeatureNotConfiguredError:
             client = None
         if not client or not client.client_id or not client.client_secret:
             raise StartupError("缺少 Twitch bot 應用程式的 client ID 或 client secret（資料庫憑證 Twitch seq 2）")
+
+
+def _load_configured(entry: Entry, db: SQLRepository) -> frozenset[tuple[int, int]]:
+    """逐項讀對照表的憑證；DISCORD、TWITCH 把缺少的寫成一行 warning，不送 Sentry。"""
+    from .database.postgresql.credential_map import CREDENTIAL_MAP
+    from .exceptions import FeatureNotConfiguredError
+
+    configured: set[tuple[int, int]] = set()
+    missing = []
+    for credential in CREDENTIAL_MAP:
+        try:
+            for reader in credential.readers:
+                getattr(db, reader)(credential.api_type, credential.seq)
+        except FeatureNotConfiguredError:
+            missing.append(credential)
+        else:
+            configured.add((int(credential.api_type), credential.seq))
+    if entry is Entry.TWITCH:
+        missing = [c for c in missing if c.twitch_bot]
+    if missing and entry in (Entry.DISCORD, Entry.TWITCH):
+        log.warning("缺少憑證，以下功能已關閉：%s", "；".join(f"{c.name}（{c.features}）" for c in missing))
+    return frozenset(configured)
 
 
 def _reset() -> None:
@@ -317,4 +354,5 @@ def _reset() -> None:
         if db is not None:
             db.shutdown()
         _state.objects.clear()
+        _state.configured = None
         _state.entry = None
