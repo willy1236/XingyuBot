@@ -2,6 +2,7 @@
 import asyncio
 import datetime
 import logging
+import sys
 from collections.abc import Coroutine
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from starlib import BotEmbed, runtime, sqldb
 from starlib.database import APIType, NotifyChannelType, NotifyCommunityType
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.instance import (
     debug_guilds,
     debug_mode,
@@ -73,6 +75,13 @@ class DiscordBot(discord.Bot):
             super().run(token)
         except discord.LoginFailure as exc:
             runtime.abort("Discord 登入被拒：bot token 無效", exc)
+
+    async def on_error(self, event_method: str, *args, **kwargs):
+        # 事件監聽取用到未設定的外部服務：靜默略過，不回報
+        if isinstance(sys.exc_info()[1], FeatureNotConfiguredError):
+            log.debug("事件 %s 略過：功能未設定", event_method)
+            return
+        await super().on_error(event_method, *args, **kwargs)
 
     async def close(self):
         # 先停排程再關 session，避免關機途中觸發的定時任務打到已關閉的 HTTP session

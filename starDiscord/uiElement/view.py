@@ -17,6 +17,7 @@ from apscheduler.triggers.date import DateTrigger
 from discord.utils import format_dt
 from sqlalchemy.orm.exc import StaleDataError
 
+from starDiscord.uiElement.base_view import BaseView
 from starlib import BotEmbed, Jsondb, sqldb
 from starlib.database import (
     Giveaway,
@@ -28,6 +29,7 @@ from starlib.database import (
     Poll,
     PollRole,
 )
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.instance import mcsm_api, vip_admin_channel
 from starlib.polls import PollResults
 from starlib.tickets import DEFAULT_BUTTON_LABEL
@@ -46,7 +48,7 @@ if TYPE_CHECKING:
     from ..ticket_lobby import TicketOpenError
 
 
-class DeletePetView(discord.ui.View):
+class DeletePetView(BaseView):
     def __init__(self):
         super().__init__(timeout=30)
 
@@ -58,7 +60,7 @@ class DeletePetView(discord.ui.View):
         await interaction.response.edit_message(content="寵物已放生", view=self)
 
 
-class DeleteAddRoleView(discord.ui.View):
+class DeleteAddRoleView(BaseView):
     def __init__(self, role: discord.Role, creater: discord.Member):
         super().__init__(timeout=30)
         self.role = role
@@ -271,7 +273,7 @@ class PollSendError(Exception):
         self.code = code
 
 
-class PollView(discord.ui.View):
+class PollView(BaseView):
     if TYPE_CHECKING:
         poll: Poll
         sqldb: SQLRepository
@@ -678,7 +680,7 @@ class ReactionRoleButton(discord.ui.Button):
             await interaction.response.send_message(f"已給予 {role.name} 身分組！", ephemeral=True)
 
 
-class ReactionRoleView(discord.ui.View):
+class ReactionRoleView(BaseView):
     def __init__(self, message_id, roles: list[ReactionRoleOption]):
         super().__init__(timeout=None)
         self.message_id = message_id
@@ -687,7 +689,9 @@ class ReactionRoleView(discord.ui.View):
             self.add_item(ReactionRoleButton(r))
 
     async def on_error(self, error: Exception, item: discord.ui.Item, interaction: discord.Interaction):
-        if isinstance(error, discord.Forbidden):
+        if isinstance(error, FeatureNotConfiguredError):
+            await super().on_error(error, item, interaction)
+        elif isinstance(error, discord.Forbidden):
             await interaction.response.send_message(
                 "錯誤：我沒有權限給予或移除身分組，可能為我的身分組位階較低或缺少必要權限", ephemeral=True
             )
@@ -749,7 +753,7 @@ class TRPGPlotButton(discord.ui.Button):
             await view.next_plot(self.option.lead_to_plot)
 
 
-class TRPGPlotView(discord.ui.View):
+class TRPGPlotView(BaseView):
     def __init__(self, plot: TRPGStoryPlot, sqldb: SQLRepository):
         super().__init__(timeout=None)
         self.plot = plot
@@ -857,7 +861,7 @@ def _format_dt_seconds(dt: datetime) -> str:
     return f"{format_dt(dt, 'd')} {format_dt(dt, 'T')}"
 
 
-class GiveawayView(discord.ui.View):
+class GiveawayView(BaseView):
     """抽獎訊息的按鈕與開獎邏輯
 
     開獎只會發生一次：end_giveaway() 以 giveaway.is_on 判斷，按鈕結束與排程到期誰先觸發都只開獎一次。
@@ -1121,7 +1125,7 @@ class McServerSelect(discord.ui.Select):
         await interaction.response.edit_message(embed=embed, view=view)
 
 
-class McServerPanel(discord.ui.View):
+class McServerPanel(BaseView):
     def __init__(self):
         super().__init__(timeout=600)
         self.server_id: str | None = None
@@ -1285,7 +1289,7 @@ class McServerPanel(discord.ui.View):
             await interaction.followup.send("伺服器未找到", ephemeral=True)
 
 
-class TicketChannelView(discord.ui.View):
+class TicketChannelView(BaseView):
     """私人頻道置頂操作訊息的按鈕：開啟中是鎖定；鎖定後換成重開與刪除。custom_id 帶頻道 ID，重啟後由 bot_event 重新載入。
 
     按鈕權限照規格的對照表（`starlib.tickets.allowed_ticket_actions`），沒有權限只有本人看得到提示。
@@ -1404,7 +1408,7 @@ class TicketActionButton(discord.ui.Button):
         await interaction.followup.send(text, ephemeral=True)
 
 
-class TicketDeleteConfirmView(discord.ui.View):
+class TicketDeleteConfirmView(BaseView):
     """刪除私人頻道的二次確認（只有按刪除的人看得到）。"""
 
     def __init__(self, channel_id: int):
@@ -1428,7 +1432,7 @@ class TicketDeleteConfirmView(discord.ui.View):
         await delete_ticket(interaction.guild, self.channel_id, reason, member=member)
 
 
-class TicketLobbyView(discord.ui.View):
+class TicketLobbyView(BaseView):
     def __init__(self, channel_id: int, label: str | None = None, emoji: str | None = None):
         super().__init__(timeout=None)
         self.add_item(self.CreateTicketButton(channel_id, label, emoji))
@@ -1500,7 +1504,7 @@ class VIPApplicationForm(discord.ui.Modal):
         await interaction.response.send_message("申請提交完成", ephemeral=True)
 
 
-class VIPView(discord.ui.View):
+class VIPView(BaseView):
     def __init__(self):
         super().__init__()
 
@@ -1525,7 +1529,7 @@ class VIPView(discord.ui.View):
         await interaction.response.send_modal(VIPApplicationForm())
 
 
-class VIPAuditView(discord.ui.View):
+class VIPAuditView(BaseView):
     def __init__(
         self,
         form: HappycampApplicationForm,
@@ -1620,7 +1624,7 @@ class VIPAuditView(discord.ui.View):
             await interaction.response.send_message("已填入審核意見", ephemeral=True)
 
 
-class OwnerOnlyView(discord.ui.View):
+class OwnerOnlyView(BaseView):
     """只允許發起者操作的 View，逾時後停用所有元件"""
 
     def __init__(self, owner_id: int, timeout: float = 60):
