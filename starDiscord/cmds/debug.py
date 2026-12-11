@@ -5,9 +5,8 @@ import discord
 from discord.ext import commands
 from mcstatus import JavaServer
 
-from starDiscord.checks import has_privilege_level
 from starlib import BotEmbed, sqldb
-from starlib.database import NotifyCommunityType, PrivilegeLevel
+from starlib.database import NotifyCommunityType
 from starlib.exceptions import *
 from starlib.instance import *
 from starlib.utils import get_arp_list
@@ -190,7 +189,6 @@ class debug(Cog_Extension):
         # await ctx.respond((Permission.send_messages and Permission.embed_links))
 
     @commands.is_owner()
-    @has_privilege_level(PrivilegeLevel.Level3)
     @commands.slash_command(description="ver.2.0測試", guild_ids=debug_guilds)
     async def embedtest(self, ctx: discord.ApplicationContext):
         embed = BotEmbed.sts()

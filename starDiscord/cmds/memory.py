@@ -61,13 +61,13 @@ class Memory(Cog_Extension):
     @memory_cmd.command(description="查看 AI 記得的關於你的事", name_localizations=ChoiceList.name("memory_view"))
     async def view(self, ctx: discord.ApplicationContext):
         rows = await off_loop(ai_memory.list_for, ctx.author.id)
-        retention = notices.TEXTS["log_retention"]
+        retention = [notices.TEXTS["log_retention"], notices.TEXTS["analysis_retention"]]
         if not rows:
-            await ctx.respond(f"{NO_MEMORY}\n-# {retention}", ephemeral=True)
+            await ctx.respond("".join([NO_MEMORY, *(f"\n-# {r}" for r in retention)]), ephemeral=True)
             return
         embeds = [discord.Embed(description=page) for page in _pages([self._line(r) for r in rows])]
         embeds[0].title = "我記得的事"
-        embeds[-1].set_footer(text=retention)
+        embeds[-1].set_footer(text="\n".join(retention))
         # 一則訊息的所有 embed 合計上限 6000 字，所以一則只放一個
         await ctx.respond(embed=embeds[0], ephemeral=True)
         for embed in embeds[1:]:
@@ -98,11 +98,13 @@ class Memory(Cog_Extension):
             await ctx.followup.send("已取消刪除", ephemeral=True)
 
     @memory_cmd.command(
-        description="不再記新的事，也不使用已記得的事", name_localizations=ChoiceList.name("memory_off")
+        description="不再記新的事、不使用已記得的事，對話也不納入分析", name_localizations=ChoiceList.name("memory_off")
     )
     async def off(self, ctx: discord.ApplicationContext):
         await off_loop(ai_memory.set_disabled, ctx.author.id, True)
-        await ctx.respond("已關閉記憶。已記得的內容保留但不會使用，仍可查看與刪除。", ephemeral=True)
+        await ctx.respond(
+            "已關閉記憶。已記得的內容保留但不會使用，仍可查看與刪除；之後的對話也不納入分析。", ephemeral=True
+        )
 
     @memory_cmd.command(description="恢復記憶功能", name_localizations=ChoiceList.name("memory_on"))
     async def on(self, ctx: discord.ApplicationContext):

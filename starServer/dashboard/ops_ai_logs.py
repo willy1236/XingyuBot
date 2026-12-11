@@ -18,7 +18,7 @@ import discord
 from fastapi import APIRouter, Depends, Query
 
 from starlib import sclient, sqldb
-from starlib.ai_chat import log
+from starlib.ai_chat import config_version, log
 from starlib.database import AIMessageLog
 
 from .db import run_db
@@ -56,7 +56,7 @@ async def _names(rows: list[AIMessageLog]) -> Names:
     return await asyncio.wrap_future(bot.submit(collect()))
 
 
-def _entry_json(row: AIMessageLog, names: Names) -> dict[str, Any]:
+def _entry_json(row: AIMessageLog, names: Names, bases: dict[str, str]) -> dict[str, Any]:
     guilds, channels, users = names
     return {
         "id": str(row.id),
@@ -73,11 +73,27 @@ def _entry_json(row: AIMessageLog, names: Names) -> dict[str, Any]:
         "reply_message_id": None if row.reply_message_id is None else str(row.reply_message_id),
         "outcome": row.outcome,
         "reply_deleted_at": None if row.reply_deleted_at is None else row.reply_deleted_at.isoformat(),
+        "failure_kind": row.failure_kind,
+        "sent_requests": row.sent_requests,
+        "input_tokens": row.input_tokens,
+        "output_tokens": row.output_tokens,
+        "duration_ms": row.duration_ms,
+        "config_version": row.config_version,
+        "base_version": bases.get(row.config_version) if row.config_version is not None else None,
+        "tool_calls": row.tool_calls,
     }
 
 
+async def entries_json(rows: list[AIMessageLog]) -> list[dict[str, Any]]:
+    """`/logs` 的紀錄格式；其他頁面要列對話紀錄時共用。"""
+    versions = {r.config_version for r in rows if r.config_version is not None}
+    bases = await run_db(lambda: config_version.base_versions(sqldb.session, versions))
+    names = await _names(rows)
+    return [_entry_json(r, names, bases) for r in rows]
+
+
 async def _entry_response(row: AIMessageLog) -> dict[str, Any]:
-    return _entry_json(row, await _names([row]))
+    return (await entries_json([row]))[0]
 
 
 @router.get("/logs")
@@ -88,8 +104,7 @@ async def list_logs(guild_id: str | None = None, user_id: str | None = None, off
         return {"entries": [], "has_next": False}
     rows = await run_db(lambda: log.list_page(sqldb.session, guild_id=gid, user_id=uid, offset=offset))
     page = rows[: log.PAGE_SIZE]
-    names = await _names(page)
-    return {"entries": [_entry_json(r, names) for r in page], "has_next": len(rows) > log.PAGE_SIZE}
+    return {"entries": await entries_json(page), "has_next": len(rows) > log.PAGE_SIZE}
 
 
 async def _delete_message(channel_id: int, message_id: int) -> None:

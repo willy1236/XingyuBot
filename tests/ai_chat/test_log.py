@@ -16,12 +16,14 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_message, next_guild_id, next_id, patch_seam
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG_RETENTION = "對話紀錄保留 30 天，供管理用途"
+ANALYSIS_RETENTION = "對話內容會整理成分析摘要，保留 180 天"
 MEMORY_HINT = "我記住了，可以用 `/memory` 管理"
 OUTCOMES = ["replied", "limited", "error", "safety_blocked"]
 
@@ -317,13 +319,13 @@ class TestPipeline:
             msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
             written_logs.append(msg.id)
 
-            assert handle(bot, msg) is True
+            assert handle(bot, msg) is Handling.RESPONDED
 
             msg.reply.assert_awaited_once()
             call = msg.reply.await_args
             texts.append(call.args[0] if call.args else call.kwargs["content"])
 
-        assert texts[0] == f"{model.reply}\n-# {LOG_RETENTION}"
+        assert texts[0] == f"{model.reply}\n-# {LOG_RETENTION}\n-# {ANALYSIS_RETENTION}"
         assert texts[1] == model.reply
 
     def test_reply_is_logged_with_sent_content(self, bot, model, enable_ai, real_notices, written_logs):
@@ -341,7 +343,7 @@ class TestPipeline:
         assert len(rows) == 1, rows
         assert rows[0]["outcome"] == "replied"
         assert rows[0]["trigger_content"] == msg.content
-        assert rows[0]["reply_content"] == f"{model.reply}\n-# {LOG_RETENTION}"
+        assert rows[0]["reply_content"] == f"{model.reply}\n-# {LOG_RETENTION}\n-# {ANALYSIS_RETENTION}"
         assert rows[0]["reply_message_id"] is not None
 
     def test_limited_trigger_is_logged(self, bot, model, enable_ai, written_logs, monkeypatch):

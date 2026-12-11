@@ -101,10 +101,27 @@ def set_supplement_if(guild_id: int, original: str | None, value: str | None) ->
         raise
 
 
-def system_prompt(guild_id: int) -> str:
+class SystemPrompt(str):
+    """組好的 system prompt，帶著組它用的補充說明，讓設定版本記到同一次讀到的內容。"""
+
+    supplement: str | None
+
+    def __new__(cls, text: str, supplement: str | None) -> SystemPrompt:
+        prompt = super().__new__(cls, text)
+        prompt.supplement = supplement
+        return prompt
+
+
+def shared_persona() -> str:
+    """`persona.md` 全文，行程內只讀一次。"""
+    return _persona()
+
+
+def system_prompt(guild_id: int) -> SystemPrompt:
     """`persona.md` 全文；該伺服器有補充說明時在後面接「本伺服器的補充說明」段落。"""
-    base = _persona()
-    supplement = get_supplement(guild_id)
-    if not supplement:
-        return base
-    return f"{base.rstrip()}\n\n{SUPPLEMENT_HEADING}\n\n{SUPPLEMENT_PREAMBLE}\n\n{supplement}\n"
+    base = shared_persona()
+    supplement = get_supplement(guild_id) or None
+    text = base
+    if supplement:
+        text = f"{base.rstrip()}\n\n{SUPPLEMENT_HEADING}\n\n{SUPPLEMENT_PREAMBLE}\n\n{supplement}\n"
+    return SystemPrompt(text, supplement)

@@ -11,7 +11,6 @@ from .client import (
     LinkedPassport,
     ResolvedAccount,
 )
-from .privilege import privilege_of
 from .resolver import (
     BotIdentity,
     IdentityResolver,
@@ -39,6 +38,5 @@ __all__ = [
     "TwitchMember",
     "fetch_linked_passports",
     "lookup_twitch_member",
-    "privilege_of",
     "resolve_identity",
 ]

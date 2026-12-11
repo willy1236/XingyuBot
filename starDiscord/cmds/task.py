@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from starlib import sclient, sqldb, twitch_enforcement, utils, website_stats
 from starlib.ai_chat import log as ai_log
 from starlib.ai_chat import safety_events as ai_safety_events
+from starlib.ai_chat import topics as ai_topics
 from starlib.database import (
     APIType,
     NotifyChannelType,
@@ -75,6 +76,42 @@ async def purge_ai_safety_event():
     else:
         if deleted:
             log.info("已清除 %s 筆過期的 AI 可疑事件", deleted)
+
+
+def _member_names(guild_id: int, user_id: int) -> list[str]:
+    """話題分析要遮掉的名稱；成員已離開伺服器時用快取裡的帳號資料。"""
+    bot = sclient.bot
+    assert bot is not None
+    guild = bot.get_guild(guild_id)
+    member = guild.get_member(user_id) if guild is not None else None
+    if member is not None:
+        names = [member.display_name, member.global_name, member.name]
+    else:
+        user = bot.get_user(user_id)
+        names = [] if user is None else [user.global_name, user.name]
+    return [n for n in names if n]
+
+
+async def analyze_ai_topics():
+    """收攏 AI 對話話題並分析一個。"""
+    # 快取沒好時成員名稱查不到，送出的內容會整批沒遮到名稱
+    if sclient.bot is None or not sclient.bot.is_ready():
+        return
+    try:
+        await ai_topics.run_once(_member_names)
+    except Exception:
+        log.exception("analyze_ai_topics failed")
+
+
+async def purge_ai_topic():
+    """刪除超過保留期限的 AI 話題分析。"""
+    try:
+        deleted = await asyncio.to_thread(ai_topics.purge_expired)
+    except Exception:
+        log.exception("purge_ai_topic failed")
+    else:
+        if deleted:
+            log.info("已清除 %s 筆過期的 AI 話題分析", deleted)
 
 
 class task(Cog_Extension):
@@ -252,6 +289,28 @@ class task(Cog_Extension):
                 name="AI 可疑事件到期清除",
                 hour=4,
                 minute=25,
+                second=0,
+                jitter=300,
+                misfire_grace_time=3600,
+                max_instances=1,
+            )
+            scheduler.add_job(
+                analyze_ai_topics,
+                "interval",
+                id="analyze_ai_topics",
+                name="AI 話題分析",
+                minutes=3,
+                max_instances=1,
+                coalesce=True,
+                misfire_grace_time=90,
+            )
+            scheduler.add_job(
+                purge_ai_topic,
+                "cron",
+                id="purge_ai_topic",
+                name="AI 話題分析到期清除",
+                hour=4,
+                minute=30,
                 second=0,
                 jitter=300,
                 misfire_grace_time=3600,

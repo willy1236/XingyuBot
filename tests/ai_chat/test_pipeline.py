@@ -12,6 +12,7 @@ import discord
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib.database import NotifyChannelType
 from tests.ai_chat.fakes import (
     call_text,
@@ -70,7 +71,7 @@ class TestMentionReply:
         guild, channel, member = scene
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
 
         text = assert_replied_without_ping(msg, channel)
         assert text == model.reply
@@ -90,7 +91,7 @@ class TestMentionReply:
         guild, channel, member = scene
         msg = make_message(channel, member, bot.user.mention, mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
 
         text = assert_replied_without_ping(msg, channel)
         assert text == model.reply
@@ -113,7 +114,7 @@ class TestMentionReply:
         thread = make_thread(channel)
         msg = make_message(thread, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
 
         assert_replied_without_ping(msg, thread)
 
@@ -133,7 +134,7 @@ class TestReplyChain:
             channel, member, "第三句：哪家好吃", reply_to=bot_reply, mentions=[bot.user] if ping else []
         )
 
-        assert handle(bot, trigger) is True
+        assert handle(bot, trigger) is Handling.RESPONDED
 
         assert_replied_without_ping(trigger, channel)
         seen = model.seen_text()
@@ -146,7 +147,7 @@ class TestReplyChain:
         notification = make_message(channel, bot.user, "@通知 開台囉", embeds=[embed])
         trigger = make_message(channel, member, "這是誰啊", reply_to=notification)
 
-        assert handle(bot, trigger) is True
+        assert handle(bot, trigger) is Handling.RESPONDED
 
         assert_replied_without_ping(trigger, channel)
 
@@ -156,7 +157,7 @@ class TestReplyChain:
         theirs = make_message(channel, other, "我是小華")
         trigger = make_message(channel, member, "嗨小華", reply_to=theirs)
 
-        assert handle(bot, trigger) is False
+        assert handle(bot, trigger) is Handling.NOT_MINE
         assert_no_response(trigger, channel, model)
 
 
@@ -168,7 +169,7 @@ class TestNotTriggered:
         guild, channel, member = scene
         msg = make_message(channel, member, "大家好")
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_no_response(msg, channel, model)
 
     def test_given_other_bot_mentions_bot_then_false_and_silent(self, bot, scene, model):
@@ -176,14 +177,14 @@ class TestNotTriggered:
         other_bot = make_member(guild, name="別的 bot", bot=True)
         msg = make_message(channel, other_bot, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_no_response(msg, channel, model)
 
     def test_given_webhook_mentions_bot_then_false_and_silent(self, bot, scene, model):
         guild, channel, member = scene
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user], webhook_id=123)
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_no_response(msg, channel, model)
 
     def test_given_other_bot_replies_to_bot_then_false(self, bot, scene, model):
@@ -192,7 +193,7 @@ class TestNotTriggered:
         ours = make_message(channel, bot.user, "我是星羽")
         msg = make_message(channel, other_bot, "收到", reply_to=ours)
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_no_response(msg, channel, model)
 
     @pytest.mark.parametrize("kind", ["mention", "only_mention", "reply"])
@@ -207,7 +208,7 @@ class TestNotTriggered:
             content = bot.user.mention if kind == "only_mention" else f"{bot.user.mention} 你好"
             msg = make_message(channel, member, content, mentions=[bot.user])
 
-        assert handle(bot, msg) is False
+        assert handle(bot, msg) is Handling.NOT_MINE
         assert_no_response(msg, channel, model)
 
 
@@ -227,7 +228,7 @@ class TestScheduledChannel:
             content = bot.user.mention if kind == "only_mention" else f"{bot.user.mention} 你好"
             msg = make_message(channel, member, content, mentions=[bot.user])
 
-        assert handle(bot, msg) is True, "定時通知頻道的觸發歸 AI 處理（不出介紹 embed），但不回應"
+        assert handle(bot, msg) is Handling.SILENT, "定時通知頻道的觸發歸 AI（不出介紹 embed），但不回應"
         assert_no_response(msg, channel, model)
 
     def test_given_thread_under_scheduled_channel_then_silent(self, bot, scene, model, notify_channel_rows):
@@ -237,7 +238,7 @@ class TestScheduledChannel:
         thread = make_thread(channel)
         msg = make_message(thread, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.SILENT
         assert_no_response(msg, thread, model)
 
     def test_given_non_scheduled_notify_channel_then_reply(self, bot, scene, model, notify_channel_rows):
@@ -246,7 +247,7 @@ class TestScheduledChannel:
         notify_channel_rows(guild.id, NotifyChannelType.AllAnnouncements, channel.id)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
         assert_replied_without_ping(msg, channel)
 
 
@@ -256,7 +257,7 @@ class TestCannotSend:
         channel = make_channel(guild, name="readonly", send_messages=False)
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.SILENT
         assert_no_response(msg, channel, model)
 
 
@@ -309,7 +310,7 @@ class TestModelFailure:
         model.error = error
         msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
 
         msg.add_reaction.assert_awaited_once_with("❌")
         assert sent_calls(msg.reply, channel.send) == []
@@ -327,7 +328,7 @@ class TestModelFailure:
         force_classification(monkeypatch, "safety")
         msg = make_message(channel, member, f"{bot.user.mention} 危險的話", mentions=[bot.user])
 
-        assert handle(bot, msg) is True
+        assert handle(bot, msg) is Handling.RESPONDED
 
         msg.add_reaction.assert_awaited_once_with("❌")
         assert sent_calls(msg.reply, channel.send) == []
@@ -395,7 +396,7 @@ class TestSeams:
         handle(bot, msg)
 
         text = assert_replied_without_ping(msg, channel)
-        assert asked == [(member.id, {"log_retention"})]
+        assert asked == [(member.id, {"log_retention", "analysis_retention"})]
         assert text.endswith("-# 對話紀錄會保存 30 天")
         assert len(text) <= 2000
         assert "…" in text

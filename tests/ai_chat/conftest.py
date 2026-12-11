@@ -212,28 +212,3 @@ def mcserver_guild():
     yield _add
     for guild_id in added:
         mcserver_guilds.remove(guild_id)
-
-
-@pytest.fixture
-def privileges(monkeypatch):
-    """權限等級的替身：`levels` 填 `{user_id: PrivilegeLevel}`，`unavailable` 裡的成員身分服務連不上。
-
-    替換 `starDiscord.checks` 的 `resolve_identity` 與 `privilege_of`，`has_privilege`、面板的 check
-    與 `is_mcserver_operator` 都經過真的判斷邏輯。"""
-    from starDiscord import checks
-    from starlib.database import PrivilegeLevel
-    from starlib.identity import IdentityUnavailable
-
-    levels: dict[int, PrivilegeLevel] = {}
-    unavailable: set[int] = set()
-
-    async def fake_resolve(discord_id, *args, **kwargs):
-        if discord_id in unavailable:
-            raise IdentityUnavailable
-        return levels.get(discord_id)
-
-    monkeypatch.setattr(checks, "resolve_identity", fake_resolve)
-    monkeypatch.setattr(checks, "privilege_of", lambda identity: PrivilegeLevel.User if identity is None else identity)
-    from types import SimpleNamespace
-
-    return SimpleNamespace(levels=levels, unavailable=unavailable)
