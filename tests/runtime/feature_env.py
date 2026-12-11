@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -76,6 +77,7 @@ def template_db():
         for source, seq, kind in _EXTRA:
             db.add_credential(source, seq, kind, _make_row(source, kind))
         yield db
+        _dropper.shutdown(wait=True)
 
 
 def _clone(template: h.ChildDB) -> h.ChildDB:
@@ -88,8 +90,16 @@ def _clone(template: h.ChildDB) -> h.ChildDB:
     return h.ChildDB(parent.set(database=name))
 
 
+#: 刪資料庫要等 Postgres 結束該資料庫的所有連線，單次可達數秒；丟到背景，session 結束前等它們做完
+_dropper = ThreadPoolExecutor(max_workers=4)
+
+
 def _drop(db: h.ChildDB) -> None:
     db.engine.dispose()
+    _dropper.submit(_drop_now, db)
+
+
+def _drop_now(db: h.ChildDB) -> None:
     admin = create_engine(db.url.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool)
     with admin.connect() as conn:
         conn.execute(text(f'DROP DATABASE IF EXISTS "{db.name}" WITH (FORCE)'))
