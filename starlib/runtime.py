@@ -123,6 +123,13 @@ class _Proxy:
     def __delattr__(self, attr: str) -> None:
         delattr(_state.resolve(self._name), attr)
 
+    # `SQLRepository` 支援 `sqldb[key]`，型別宣告為它的代理也要能用
+    def __getitem__(self, key: Any) -> Any:
+        return _state.resolve(self._name)[key]
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        _state.resolve(self._name)[key] = value
+
     def __repr__(self) -> str:
         return f"<lazy {self._name}>"
 
@@ -135,7 +142,7 @@ def database_proxy() -> SQLRepository:
 def lazy[T](name: str, factory: Callable[[], T]) -> T:
     """回傳代理：初始化後第一次取用屬性時呼叫 `factory`，之後一直沿用同一個物件。
 
-    只轉送屬性的讀取、設定、刪除；`len`、呼叫、`with` 這類特殊方法與 `isinstance` 不會轉送。
+    轉送屬性的讀取、設定、刪除與 `[]` 的讀取、設定；其他特殊方法（`len`、呼叫、`with`、迭代）與 `isinstance` 不轉送。
     """
     _state.factories[name] = factory
     return _Proxy(name)  # pyright: ignore[reportReturnType]

@@ -7,7 +7,6 @@ from bootstrap import setup_runtime
 
 setup_runtime("main")
 
-import discord
 
 from starlib.settings import get_settings
 
@@ -33,8 +32,6 @@ def run_discord_bot(rt: runtime.Runtime):
 
     try:
         bot.run()
-    except discord.errors.LoginFailure:
-        log.error(">> Bot: Login failed <<")
     except Exception as e:
         log.exception(">> Bot: Unexpected error <<", exc_info=e)
     finally:

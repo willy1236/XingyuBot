@@ -34,11 +34,11 @@
 
 | # | 卡號 | 進度 | 標題 | 依賴 | 並行組 | 備註 |
 |---|---|---|---|---|---|---|
-| 1 | T-01 | 未完成 | [地基] import 不再連線；資料庫與必須憑證有問題時，進入點以 exit 1 結束並說明原因 | 無 | — | 骨架切片，T-02～T-05 依賴 |
-| 2 | T-02 | 未完成 | 自架者缺少某個外部服務憑證時，Discord bot 照常上線，只有需要它的指令回覆「此功能未設定」 | T-01 | — | T-03、T-04 依賴它的對照表與錯誤型別 |
-| 3 | T-03 | 未完成 | 缺憑證時，排程任務與 AI 對話工具自動停用，不產生錯誤報告 | T-02 | A | |
-| 4 | T-04 | 未完成 | 缺憑證時，web 對應的 webhook 與後台功能回 503，其他 web 功能照常 | T-02 | A | |
-| 5 | T-05 | 未完成 | 開發者新增程式時，import 做 I/O 或增加全域取用會被測試擋下 | T-03、T-04 | — | |
+| 1 | T-01 | 完成（待人工驗：e2e、正式機） | [地基] import 不再連線；資料庫與必須憑證有問題時，進入點以 exit 1 結束並說明原因 | 無 | — | 骨架切片，T-02～T-05 依賴 |
+| 2 | T-02 | 完成（待人工驗：e2e、正式機） | 自架者缺少某個外部服務憑證時，Discord bot 照常上線，只有需要它的指令回覆「此功能未設定」 | T-01 | — | T-03、T-04 依賴它的對照表與錯誤型別 |
+| 3 | T-03 | 完成 | 缺憑證時，排程任務與 AI 對話工具自動停用，不產生錯誤報告 | T-02 | A | |
+| 4 | T-04 | 完成 | 缺憑證時，web 對應的 webhook 與後台功能回 503，其他 web 功能照常 | T-02 | A | |
+| 5 | T-05 | 完成 | 開發者新增程式時，import 做 I/O 或增加全域取用會被測試擋下 | T-03、T-04 | — | |
 
 ```mermaid
 flowchart LR
@@ -73,19 +73,19 @@ T-02～T-05 都建立在這張卡的初始化入口上。
 - 不包含：缺非必須憑證時只關功能（T-02）；import 不做 I/O 的全面自動檢查（T-05）。
 
 **驗收條件**
-- [ ] 資料庫連不上時，分別啟動 Discord bot、Twitch bot、`scripts/migrate_identity.py`：都在 25 到 45 秒之間以 exit code 1 結束，log 與 Sentry 都寫明是資料庫連線失敗。
-- [ ] 環境與 env 檔都沒有資料庫設定時啟動 Discord bot：以 exit code 1 結束，log 寫明缺少哪些資料庫設定。
-- [ ] 測試資料庫刪掉 Discord bot token 後啟動 Discord bot：exit code 1，log 與 Sentry 寫明缺 Discord bot token。
-- [ ] 測試資料庫的 Discord bot token 改成無效值後啟動：exit code 1，log 與 Sentry 寫明 Discord 登入被拒。
-- [ ] 測試資料庫刪掉 Twitch bot 應用程式的 client secret 後啟動 Twitch bot：exit code 1，log 與 Sentry 寫明缺少的設定。
-- [ ] Twitch bot 應用程式的 client secret 改成無效值後啟動 Twitch bot：exit code 1，log 與 Sentry 寫明 Twitch 應用程式驗證被拒。
-- [ ] Twitch bot 使用者的 OAuth token 缺少時，Twitch bot 照現在的方式進入重新授權流程，不會 exit 1。
-- [ ] 在初始化前取用 `sqldb` 的任一屬性：拋出「尚未初始化」錯誤，訊息寫明是資料庫。
-- [ ] 環境沒有設定資料庫時，`import starlib`、`import starDiscord`、`import starServer.bot_website`、`import main`、`import twitch_main` 都成功，不產生連線。
+- [x] 資料庫連不上時，分別啟動 Discord bot、Twitch bot、`scripts/migrate_identity.py`：都在 25 到 45 秒之間以 exit code 1 結束，log 與 Sentry 都寫明是資料庫連線失敗。
+- [x] 環境與 env 檔都沒有資料庫設定時啟動 Discord bot：以 exit code 1 結束，log 寫明缺少哪些資料庫設定。
+- [x] 測試資料庫刪掉 Discord bot token 後啟動 Discord bot：exit code 1，log 與 Sentry 寫明缺 Discord bot token。
+- [x] 測試資料庫的 Discord bot token 改成無效值後啟動：exit code 1，log 與 Sentry 寫明 Discord 登入被拒。
+- [x] 測試資料庫刪掉 Twitch bot 應用程式的 client secret 後啟動 Twitch bot：exit code 1，log 與 Sentry 寫明缺少的設定。
+- [x] Twitch bot 應用程式的 client secret 改成無效值後啟動 Twitch bot：exit code 1，log 與 Sentry 寫明 Twitch 應用程式驗證被拒。
+- [x] Twitch bot 使用者的 OAuth token 缺少時，Twitch bot 照現在的方式進入重新授權流程，不會 exit 1。
+- [x] 在初始化前取用 `sqldb` 的任一屬性：拋出「尚未初始化」錯誤，訊息寫明是資料庫。
+- [x] 環境沒有設定資料庫時，`import starlib`、`import starDiscord`、`import starServer.bot_website`、`import main`、`import twitch_main` 都成功，不產生連線。
 - [ ] `tests/conftest.py` 不再需要在 import 之前轉向資料庫，整套測試照常通過，包括 `monkeypatch.setattr(sqldb, ...)` 的寫法。
 - [ ] 資料庫正常時，執行 `scripts/migrate_identity.py`、`scripts/backfill_ticket_lobby.py` 與 `e2e/runner.py`，結果與修改前相同。
 - [ ] 憑證齊全時，Discord bot、Twitch bot、web 的所有現有功能與修改前相同，包括「共用雲端資料夾」「Minecraft 伺服器」指令只出現在清單裡的伺服器、戶籍相關的成員加入處理。
-- [ ] `docs/deploy-twitch-split.md` 寫有兩個 unit 的 `After=postgresql.service`、`RestartSec=10`、`StartLimitIntervalSec=120`、`StartLimitBurst=5` 建議與效果。
+- [x] `docs/deploy-twitch-split.md` 寫有兩個 unit 的 `After=postgresql.service`、`RestartSec=10`、`StartLimitIntervalSec=120`、`StartLimitBurst=5` 建議與效果。
 
 **實作設計**
 - 資料：無異動。
@@ -156,7 +156,7 @@ T-02～T-05 都建立在這張卡的初始化入口上。
 - 資料庫重試的實際時間依連線 timeout 而定，實測確認落在 25 到 45 秒之間。
 - 測試第一次取用 `tw_api` 時會建構 `TwitchAPI`；改成不連網後，建構時就不會打外部服務。其他 provider 若發現建構時連網，同樣改成第一次請求時才連。
 
-**進度**：未完成
+**進度**：完成（待人工驗：e2e、正式機）
 
 ### T-02 自架者缺少某個外部服務憑證時，Discord bot 照常上線，只有需要它的指令回覆「此功能未設定」
 
@@ -178,14 +178,14 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 - 不包含：排程任務與 AI 工具實際停用（T-03）；web 回 503（T-04）；Twitch bot 使用者 token（`get_bot_oauth_token`），它維持現行的重新授權流程。
 
 **驗收條件**
-- [ ] 測試資料庫刪掉 Riot 憑證後啟動 Discord bot：bot 正常上線；執行 `/lol` 的 Riot 相關指令（包括使用模組層級 `riot_api` 的與當場建立 `RiotAPI()` 的），只有執行者看得到「此功能未設定」，不送 owner 錯誤頻道、不送 Sentry；Steam 相關指令照常運作。
-- [ ] 同一情境的啟動 log 有一行 warning，列出缺少的憑證，以及因此關閉的指令類別、排程與 AI 工具；不送 Sentry。
-- [ ] 分別刪掉 Osu、Steam、Apex、ZeroTier、NetBird 憑證，執行對應指令：都回覆「此功能未設定」。
-- [ ] 憑證資料列存在但必要欄位是空值：視同未設定，行為同上。
-- [ ] 缺 MCSManager 憑證時，按下 Minecraft 面板的按鈕：只有操作者看得到「此功能未設定」，不送 Sentry。
-- [ ] 缺某個憑證時，觸發會取用該 client 的事件監聽：靜默略過，不送 Sentry。
+- [x] 測試資料庫刪掉 Riot 憑證後啟動 Discord bot：bot 正常上線；執行 `/lol` 的 Riot 相關指令（包括使用模組層級 `riot_api` 的與當場建立 `RiotAPI()` 的），只有執行者看得到「此功能未設定」，不送 owner 錯誤頻道、不送 Sentry；Steam 相關指令照常運作。
+- [x] 同一情境的啟動 log 有一行 warning，列出缺少的憑證，以及因此關閉的指令類別、排程與 AI 工具；不送 Sentry。
+- [x] 分別刪掉 Osu、Steam、Apex、ZeroTier、NetBird 憑證，執行對應指令：都回覆「此功能未設定」。
+- [x] 憑證資料列存在但必要欄位是空值：視同未設定，行為同上。
+- [x] 缺 MCSManager 憑證時，按下 Minecraft 面板的按鈕：只有操作者看得到「此功能未設定」，不送 Sentry。
+- [x] 缺某個憑證時，觸發會取用該 client 的事件監聽：靜默略過，不送 Sentry。
 - [ ] 正式機憑證齊全時，啟動 log 沒有關閉清單。
-- [ ] README 有一張表，列出每種憑證對應的功能，以及各進入點的必須元件。
+- [x] README 有一張表，列出每種憑證對應的功能，以及各進入點的必須元件。
 
 **實作設計**
 - 後端：
@@ -212,7 +212,7 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 - 指令在呼叫 provider 之前已經 `ctx.defer()` 的，`ctx.respond` 仍是正確的回覆方式；已經寫入 DB 等副作用的，確認錯誤不會留下半套資料。
 - 四個讀取方法改拋 `FeatureNotConfiguredError` 後，原本對這四個方法 except `NoResultFound` 的呼叫端要改接新錯誤，逐一核對。`get_bot_oauth_token` 的呼叫端不在此列。
 
-**進度**：未完成
+**進度**：完成
 
 ### T-03 缺憑證時，排程任務與 AI 對話工具自動停用，不產生錯誤報告
 
@@ -228,10 +228,10 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 - 不包含：事件監聽與背景 thread（T-02）；web（T-04）。
 
 **驗收條件**
-- [ ] 測試資料庫刪掉 CWA 憑證後啟動：地震、天氣、天氣警特報排程不執行，也不產生錯誤報告；其他排程照常。
-- [ ] 測試資料庫刪掉 MCSManager 憑證後啟動，在有開放 Minecraft 功能的伺服器跟 AI 對話：模型的工具清單裡沒有 Minecraft 工具，prompt 也不附 Minecraft 說明。
-- [ ] 測試資料庫刪掉 Twitch 相關憑證後跟 AI 對話：社群通知工具可選的平台裡沒有 Twitch，其他平台照常。
-- [ ] 憑證齊全時，排程與 AI 工具的行為與修改前相同。
+- [x] 測試資料庫刪掉 CWA 憑證後啟動：地震、天氣、天氣警特報排程不執行，也不產生錯誤報告；其他排程照常。
+- [x] 測試資料庫刪掉 MCSManager 憑證後啟動，在有開放 Minecraft 功能的伺服器跟 AI 對話：模型的工具清單裡沒有 Minecraft 工具，prompt 也不附 Minecraft 說明。
+- [x] 測試資料庫刪掉 Twitch 相關憑證後跟 AI 對話：社群通知工具可選的平台裡沒有 Twitch，其他平台照常。
+- [x] 憑證齊全時，排程與 AI 工具的行為與修改前相同。
 
 **實作設計**
 - 後端：
@@ -245,7 +245,7 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 - `task.py` 用了 `from starlib.instance import *`，job 需要的 client 要從函式本體讀出來逐一核對。
 - `debug_mode` 時排程本來就不登記，行為不變。
 
-**進度**：未完成
+**進度**：完成
 
 ### T-04 缺憑證時，web 對應的 webhook 與後台功能回 503，其他 web 功能照常
 
@@ -258,13 +258,13 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
   - 後台 Discord 登入缺 Discord OAuth 時的 503。
 
 **驗收條件**
-- [ ] 測試資料庫刪掉 LINE 憑證後啟動：`/callback/linebot` 回 503，其他 web 功能照常。
-- [ ] 測試資料庫刪掉 Google seq 5 憑證後啟動：`/callback/linebot` 回 503。
-- [ ] 測試資料庫刪掉 WebSub 設定後啟動：`/youtube_push` 的 GET 驗證與 POST 都回 503，其他 web 功能照常。
-- [ ] 測試資料庫刪掉 DocAccount 後啟動：需要 DocAccount 的文件端點回 503。
-- [ ] 測試資料庫刪掉後台用的 Discord OAuth 後啟動：後台的 Discord 登入（`/to/dashboard-login`、`/oauth/discord`）回 503，回應格式與後台既有的 503（如 `bot_unavailable`）相同，錯誤代碼是 `feature_not_configured`；其他登入方式照常。
-- [ ] 上述所有因缺憑證回的 503，回應格式都相同，錯誤代碼都是 `feature_not_configured`。
-- [ ] 憑證齊全時，web 行為與修改前相同。
+- [x] 測試資料庫刪掉 LINE 憑證後啟動：`/callback/linebot` 回 503，其他 web 功能照常。
+- [x] 測試資料庫刪掉 Google seq 5 憑證後啟動：`/callback/linebot` 回 503。
+- [x] 測試資料庫刪掉 WebSub 設定後啟動：`/youtube_push` 的 GET 驗證與 POST 都回 503，其他 web 功能照常。
+- [x] 測試資料庫刪掉 DocAccount 後啟動：需要 DocAccount 的文件端點回 503。
+- [x] 測試資料庫刪掉後台用的 Discord OAuth 後啟動：後台的 Discord 登入（`/to/dashboard-login`、`/oauth/discord`）回 503，回應格式與後台既有的 503（如 `bot_unavailable`）相同，錯誤代碼是 `feature_not_configured`；其他登入方式照常。
+- [x] 上述所有因缺憑證回的 503，回應格式都相同，錯誤代碼都是 `feature_not_configured`。
+- [x] 憑證齊全時，web 行為與修改前相同。
 
 **實作設計**
 - 後端：
@@ -283,7 +283,7 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 **風險 / 實作注意**
 - 確認 `bot_website.py` 的 app 有呼叫 `dashboard.install`（因此掛上 `install_error_handlers`）；若沒有，就在 `bot_website.py` 的 app 補同一個 handler，不另寫第二種。
 
-**進度**：未完成
+**進度**：完成
 
 ### T-05 開發者新增程式時，import 做 I/O 或增加全域取用會被測試擋下
 
@@ -297,12 +297,12 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 - 不包含：把既有全域取用改成參數傳入（規格書非目標，逐步進行）。
 
 **驗收條件**
-- [ ] 環境與 env 檔都沒有資料庫設定時，逐一 import `starlib`、`starDiscord`、`starServer` 底下的所有模組，以及 `main`、`twitch_main`：全部成功，沒有資料庫或網路連線，也沒有任何代理建立真正的物件。
-- [ ] 在任一模組加上模組層級的資料庫查詢：上述測試失敗。
-- [ ] 新增一處 `sqldb` 取用，讓總次數超過基準：測試失敗。
-- [ ] 把一段含 `sqldb` 取用的函式搬到另一個檔案（新檔多一行 import），總次數不變：測試通過。
-- [ ] 調高基準檔的數字，未提交時執行測試：測試失敗。
-- [ ] 實際總次數低於基準：測試失敗，提示把基準下修。
+- [x] 環境與 env 檔都沒有資料庫設定時，逐一 import `starlib`、`starDiscord`、`starServer` 底下的所有模組，以及 `main`、`twitch_main`：全部成功，沒有資料庫或網路連線，也沒有任何代理建立真正的物件。
+- [x] 在任一模組加上模組層級的資料庫查詢：上述測試失敗。
+- [x] 新增一處 `sqldb` 取用，讓總次數超過基準：測試失敗。
+- [x] 把一段含 `sqldb` 取用的函式搬到另一個檔案（新檔多一行 import），總次數不變：測試通過。
+- [x] 調高基準檔的數字，未提交時執行測試：測試失敗。
+- [x] 實際總次數低於基準：測試失敗，提示把基準下修。
 
 **實作設計**
 - 後端（測試）：
@@ -329,7 +329,7 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 - 「調高基準」只在提交前擋得到；已經提交的調高，下一次測試就和 HEAD 一致而通過。實際的把關點是 agent 依 repo 慣例在提交前跑測試。
 - 測試在本機跟著現有測試執行，沒有 CI；限制見規格書〈已知限制與風險〉。
 
-**進度**：未完成
+**進度**：完成
 
 ## 開工前待決
 
