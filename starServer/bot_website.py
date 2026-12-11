@@ -28,6 +28,7 @@ from linebot.v3.webhooks import MessageEvent, TextMessageContent
 from sentry_bootstrap import capture_exception_safe
 from starlib import BaseThread, runtime, sclient, sqldb, utils
 from starlib.database import APIType, NotifyCommunityType
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.instance import google_api
 from starlib.oauth import DiscordOAuth
 from starlib.providers.social.push_models import YoutubePushEntry
@@ -35,6 +36,7 @@ from starlib.starAgent_line import line_agent
 from starServer import dashboard
 from starServer.dashboard import config as dashboard_config
 from starServer.dashboard.auth import handle_dashboard_oauth
+from starServer.dashboard.db import get_runtime
 from starServer.dashboard.invite import invite_redirect as dashboard_invite_redirect
 from starServer.dashboard.twitch_login import (
     TWITCH_OAUTH_COOKIE,
@@ -64,6 +66,8 @@ configuration = runtime.lazy(
 parser = runtime.lazy("line_parser", lambda: WebhookParser(sqldb.get_identifier_secret(APIType.Line).client_secret))
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+# Runtime 是無狀態的檢視；預設值讓不經 WebsiteThread 啟動的 app（測試、直接跑 uvicorn）也能取得
+app.state.runtime = runtime.Runtime()
 log = logging.getLogger(__name__)
 
 
@@ -87,6 +91,22 @@ async def sentry_exception_middleware(request: Request, call_next):
 dashboard.install(app)
 
 security = HTTPBasic()
+
+
+def require_configured(*credentials: tuple[APIType, int]) -> Callable[..., None]:
+    """用在憑證不在請求處理中同步讀取的端點（讀取發生在背景任務，或端點本身不讀）：未設定就回 503。
+    請求處理中同步讀憑證的端點不用這個，讀取方法拋出的 `FeatureNotConfiguredError` 會交給同一個 handler。"""
+
+    def check(rt: runtime.Runtime = Depends(get_runtime)) -> None:
+        for api_type, seq in credentials:
+            if not rt.is_configured(api_type, seq):
+                raise FeatureNotConfiguredError(api_type, seq)
+
+    return check
+
+
+requires_websub = Depends(require_configured((APIType.Google, 4)))
+requires_linebot = Depends(require_configured((APIType.Line, 1), (APIType.Google, 5)))
 
 
 def get_current_username(credentials: HTTPBasicCredentials = Depends(security)):
@@ -180,7 +200,7 @@ async def prase_yt_push(content: str):
                 log.warning("Bot not found.")
 
 
-@app.get("/youtube_push")
+@app.get("/youtube_push", dependencies=[requires_websub])
 def youtube_push_get(request: Request):
     params = dict(request.query_params)
     if "hub.challenge" in params:
@@ -204,7 +224,7 @@ def verify_websub_signature(body: bytes, signature: str | None) -> bool:
     return hmac.compare_digest(expected, digest)
 
 
-@app.post("/youtube_push")
+@app.post("/youtube_push", dependencies=[requires_websub])
 async def youtube_push_post(request: Request, background_task: BackgroundTasks):
     body = await request.body()
     if not verify_websub_signature(body, request.headers.get("X-Hub-Signature")):
@@ -274,7 +294,7 @@ def _oauth_twitch_fallback() -> Response:
     return HTMLResponse(f'請到星羽後台啟用：<a href="{login_url}">{login_url}</a>', 200)
 
 
-@app.post("/callback/linebot")
+@app.post("/callback/linebot", dependencies=[requires_linebot])
 async def callback_linebot(request: Request, background_tasks: BackgroundTasks):
     signature = request.headers.get("X-Line-Signature")
 

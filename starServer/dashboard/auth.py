@@ -159,8 +159,10 @@ async def _handle_login(request: Request, cookie: OAuthCookie) -> Response:
     if params.get("error") or not code:
         return RedirectResponse(url=f"{cookie.origin}/")
 
+    # 缺憑證的 FeatureNotConfiguredError 要交給 503 handler，不能被下面的 except 轉成 400 並送 Sentry
+    oauth = await new_discord_oauth(LOGIN_SCOPES)
     try:
-        async with await new_discord_oauth(LOGIN_SCOPES) as auth:
+        async with oauth as auth:
             await auth.exchange_code(code)
             user = await auth.get_me()
     except Exception as exc:
