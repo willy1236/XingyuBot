@@ -236,6 +236,13 @@ def test_startup_logs_one_warning_listing_what_was_disabled_and_the_bot_still_co
         db.delete_credential(APIType.Riot, 1, AccessToken)
         db.delete_credential(APIType.CWA, 1, AccessToken)
         db.delete_credential(APIType.MCSMANAGER, 1, AccessToken)
+        # seed 沒有 Steam；補上，才能驗「有設定的憑證不在關閉清單」
+        db.add_credential(
+            APIType.Steam,
+            1,
+            CredentialType.Bearer_Token,
+            lambda cid: AccessToken(credential_id=cid, access_token="steam-token", expires_at=None),
+        )
         run = h.launch("main", h.child_env(db, **sentry.env()), fake="discord-login")
 
         online = next((line for line in run.output.splitlines() if line.startswith("MARKER discord-login ")), None)
