@@ -12,23 +12,22 @@ import discord
 from starlib.settings import get_settings
 
 settings = get_settings()
-bot_code = settings.BOT_CODE
 api_website = settings.API_WEBSITE
 
 log = logging.getLogger(__name__)
 log.setLevel(logging.DEBUG)
 
 from starDiscord import DiscordBot
-from starlib import sclient
+from starlib import runtime, sclient
 from starlib.messaging import get_bus
 
 # ruff: enable[E402]
 
 
-def run_discord_bot():
+def run_discord_bot(rt: runtime.Runtime):
     sclient.sqldb.init_cache()
     log.debug("Discord Bot start running...")
-    bot = DiscordBot(bot_code)
+    bot = DiscordBot(settings.BOT_CODE, rt)
     sclient.bot = bot
     bot.load_all_extensions()
 
@@ -45,12 +44,12 @@ def run_discord_bot():
         get_bus().close()  # 正常情況 DiscordBot.close() 已關過（冪等）；這裡兜底啟動失敗等沒走到 close 的路徑
 
 
-def run_website():
+def run_website(rt: runtime.Runtime):
     from starServer.bot_website import WebsiteThread
 
     log.debug("website start running...")
     try:
-        server = WebsiteThread()
+        server = WebsiteThread(rt)
         sclient.website_thread = server
         server.start()
         log.info(">> website: online <<")
@@ -61,21 +60,21 @@ def run_website():
 
 def cleanup_on_exit() -> None:
     """在程式結束時釋放全域資源。"""
-    db = getattr(sclient, "sqldb", None)
-    if db is None:
+    if not runtime.is_initialized():
         return
 
     try:
-        db.shutdown()
+        sclient.sqldb.shutdown()
     except Exception:
         log.exception(">> shutdown cleanup failed <<")
 
 
 def main():
+    rt = runtime.init(runtime.Entry.DISCORD)
     if api_website:
-        run_website()
+        run_website(rt)
 
-    run_discord_bot()
+    run_discord_bot(rt)
 
 
 if __name__ == "__main__":

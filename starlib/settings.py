@@ -8,16 +8,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class AppSettings(BaseSettings):
     APP_ENV: str = "development"
-    BOT_CODE: str
+    # BOT_CODE 與 DB_* 缺值時由 starlib.runtime.init() 回報；import 時只讀設定，不能因此失敗
+    BOT_CODE: str | None = None
 
     LOG_LEVEL: str | int = "INFO"
     API_WEBSITE: bool = False
 
-    DB_HOST: str
-    DB_PORT: int
-    DB_USER: str
-    DB_PASSWORD: str
-    DB_NAME: str
+    DB_HOST: str | None = None
+    DB_PORT: int | None = None
+    DB_USER: str | None = None
+    DB_PASSWORD: str | None = None
+    DB_NAME: str | None = None
 
     ZEROTIER_NETWORK_ID: str
     NETBIRD_API_URL: str = "https://api.netbird.io"

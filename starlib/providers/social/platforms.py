@@ -36,11 +36,10 @@ class TwitchAPI(APICaller):
     base_url = "https://api.twitch.tv/helix"
     _TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 
-    def __init__(self):
-        super().__init__()
-        self.headers = self.__get_headers()
-
     def _request(self, method: str, endpoint: str, base_url: str | None = None, **kwargs):
+        # 第一次送出請求才取 token：建構時不得連網
+        if endpoint != self._TOKEN_URL and "Authorization" not in self.headers:
+            self.headers = self.__get_headers()
         # app access token 會過期（或被 Twitch 撤銷），遇 401 換新 token 後重試一次
         try:
             return super()._request(method, endpoint, base_url, **kwargs)

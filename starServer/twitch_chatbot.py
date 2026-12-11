@@ -14,11 +14,13 @@ from twitchAPI.type import (
     InvalidTokenException,
     MissingScopeException,
     TwitchAPIException,
+    TwitchAuthorizationException,
 )
 
 from sentry_bootstrap import capture_exception_safe, capture_message_safe
 from starlib import BaseThread
 from starlib.database import APIType, OAuthToken, sqldb
+from starlib.runtime import StartupError
 from starServer.twitch_bot import (
     blocked_terms,
     channels,
@@ -102,7 +104,10 @@ async def run():
     #     jtoken['refresh'] = refresh_token
 
     # set up twitch api instance and add user authentication with some scopes
-    twitch = state.twitch = await Twitch(APP_ID, APP_SECRET)
+    try:
+        twitch = state.twitch = await Twitch(APP_ID, APP_SECRET)
+    except TwitchAuthorizationException as exc:
+        raise StartupError("Twitch 應用程式驗證被拒：client ID 或 client secret 無效") from exc
     try:
         app_token = sqldb.get_bot_oauth_token(APIType.Twitch, 2)
         await twitch.set_user_authentication(app_token.access_token, USER_SCOPE, app_token.refresh_token)
@@ -230,7 +235,7 @@ class TwitchBotThread(BaseThread):
             self._watch_chat()
         except Exception as exc:
             capture_exception_safe(exc, tags={"service": "twitch", "source": "thread_run"})
-            log.error("TwitchBotThread crashed", exc_info=exc)
+            log.error(str(exc) if isinstance(exc, StartupError) else "TwitchBotThread crashed", exc_info=exc)
             self.abnormal = True
             return
         if not self.abnormal:

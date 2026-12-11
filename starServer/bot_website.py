@@ -4,6 +4,7 @@ import hmac
 import html
 import logging
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 
 import feedparser
@@ -25,7 +26,7 @@ from linebot.v3.messaging import ApiClient, Configuration, MessagingApi, ReplyMe
 from linebot.v3.webhooks import MessageEvent, TextMessageContent
 
 from sentry_bootstrap import capture_exception_safe
-from starlib import BaseThread, sclient, sqldb, utils
+from starlib import BaseThread, runtime, sclient, sqldb, utils
 from starlib.database import APIType, NotifyCommunityType
 from starlib.instance import google_api
 from starlib.oauth import DiscordOAuth
@@ -41,12 +42,26 @@ from starServer.dashboard.twitch_login import (
     handle_dashboard_twitch_oauth,
 )
 
-discord_oauth_client = sqldb.get_oauth_client(APIType.Discord, 4)
-docs_account = sqldb.get_identifier_secret(APIType.DocAccount)
-websub_config = sqldb.get_websub_config(APIType.Google, 4)
 
-configuration = Configuration(access_token=sqldb.get_access_token(APIType.Line).access_token)
-parser = WebhookParser(sqldb.get_identifier_secret(APIType.Line).client_secret)
+def _lazy_row[T](name: str, load: Callable[[], T]) -> T:
+    """整個 process 沿用的資料列：讀出後脫離 session，之後別的 thread 讀屬性才不會因 expire 或 session 已釋放而失敗。"""
+
+    def factory() -> T:
+        row = load()
+        sqldb.session.expunge(row)
+        return row
+
+    return runtime.lazy(name, factory)
+
+
+discord_oauth_client = _lazy_row("discord_oauth_client", lambda: sqldb.get_oauth_client(APIType.Discord, 4))
+docs_account = _lazy_row("docs_account", lambda: sqldb.get_identifier_secret(APIType.DocAccount))
+websub_config = _lazy_row("websub_config", lambda: sqldb.get_websub_config(APIType.Google, 4))
+
+configuration = runtime.lazy(
+    "line_configuration", lambda: Configuration(access_token=sqldb.get_access_token(APIType.Line).access_token)
+)
+parser = runtime.lazy("line_parser", lambda: WebhookParser(sqldb.get_identifier_secret(APIType.Line).client_secret))
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 log = logging.getLogger(__name__)
@@ -347,8 +362,9 @@ async def to_discordbot(request: Request, origin: str | None = None):
 
 
 class WebsiteThread(BaseThread):
-    def __init__(self):
+    def __init__(self, rt: runtime.Runtime):
         super().__init__(name="WebsiteThread")
+        app.state.runtime = rt
         self.server = None
         self.loop = None
 
@@ -389,5 +405,5 @@ class WebsiteThread(BaseThread):
 
 
 if __name__ == "__main__":
-    web = WebsiteThread()
+    web = WebsiteThread(runtime.init(runtime.Entry.DISCORD))
     web.start()

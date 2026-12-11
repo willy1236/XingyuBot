@@ -16,6 +16,7 @@ from bootstrap import setup_runtime
 setup_runtime("twitch")
 
 from sentry_bootstrap import capture_exception_safe, flush_safe
+from starlib import runtime
 from starlib.database import sqldb
 from starlib.messaging import get_bus
 from starlib.utils import nowtz
@@ -113,6 +114,8 @@ def _abnormal_exit(thread) -> None:
 
 
 def main() -> None:
+    # 要在安裝 signal handler 之前：資料庫重試期間收到 SIGTERM 才會直接結束
+    state.runtime = runtime.init(runtime.Entry.TWITCH)
     state.started_at = nowtz()
     _install_signal_handlers()
     try:

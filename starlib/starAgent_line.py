@@ -5,8 +5,9 @@ from pydantic_ai import Agent, RunContext
 from pydantic_ai.models.google import GoogleModel, GoogleModelSettings
 from pydantic_ai.providers.google import GoogleProvider
 
-from starlib import sqldb
+from starlib import runtime, sqldb
 from starlib.database import APIType
+from starlib.database.postgresql.client import SQLRepository
 
 log = logging.getLogger(__name__)
 
@@ -18,13 +19,9 @@ safety_settings = [
     {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_ONLY_HIGH"},
 ]
 
-provider = GoogleProvider(api_key=sqldb.get_access_token(APIType.Google, 5).access_token)
 model_settings = GoogleModelSettings(gemini_safety_settings=safety_settings)
-model = GoogleModel(model_name="gemini-3.6-flash", provider=provider)
-line_agent = Agent(model)
 
 
-@line_agent.system_prompt
 async def system_prompt(ctx: RunContext) -> str:
     text = """
     任務：
@@ -47,6 +44,16 @@ async def system_prompt(ctx: RunContext) -> str:
     return text
 
 
+def create_line_agent(db: SQLRepository) -> Agent:
+    provider = GoogleProvider(api_key=db.get_access_token(APIType.Google, 5).access_token)
+    agent = Agent(GoogleModel(model_name="gemini-3.6-flash", provider=provider))
+    agent.system_prompt(system_prompt)
+    return agent
+
+
+line_agent = runtime.lazy("line_agent", lambda: create_line_agent(sqldb))
+
+
 async def main():
     history = []
     while True:
@@ -60,4 +67,5 @@ async def main():
 if __name__ == "__main__":
     import asyncio
 
+    runtime.init(runtime.Entry.DISCORD)
     asyncio.run(main())

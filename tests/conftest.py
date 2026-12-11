@@ -1,16 +1,10 @@
-# 必須在任何 starlib import 之前：把 DB_NAME 轉到這次 pytest 專用的暫時資料庫
-from tests.helpers import temp_db
+from starlib import sqldb
+from tests.helpers import seed, temp_db
 
-temp_db.redirect()
+temp_db.init_runtime(seed.prepare)
+temp_db.assert_test_database(sqldb.engine.url.database)
 
-from starlib import sqldb  # noqa: E402  轉向後才能 import
-
-temp_db.assert_test_database(sqldb.engine.url.database if sqldb else None)
-
-from tests.helpers import seed  # noqa: E402
-
-seed.prepare(sqldb)
-
+# 以下 fixture 模組在 import 時可能取用 sqldb，要在初始化之後
 from tests.helpers.dashboard_auth import dashboard_env, site, spy, twitch_mods  # noqa: E402, F401  (fixture)
 from tests.helpers.dashboard_guilds import discord as discord_env  # noqa: E402, F401  (fixture)
 from tests.helpers.identity import repo  # noqa: E402, F401  (fixture)

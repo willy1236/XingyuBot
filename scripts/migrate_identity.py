@@ -369,4 +369,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from starlib import runtime
+
+    runtime.init(runtime.Entry.SCRIPT)
     sys.exit(main())

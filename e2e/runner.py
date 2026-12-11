@@ -1,6 +1,6 @@
 """E2E 的流程：暫時資料庫 → 假依賴與 Web API → 前端 → 情境 → 清理。
 
-`run()` 開頭先把 `DB_NAME` 轉到暫時資料庫並啟動 coverage，之後才 import starlib／starServer。
+`run()` 先啟動 coverage，再以暫時資料庫初始化 runtime。
 結束代碼：0 全部通過，1 有情境失敗，2 環境或服務啟動失敗。
 """
 
@@ -85,6 +85,7 @@ def _run_scenario(scenario, ctx: Ctx) -> Result:
 
 
 def run(args: Args) -> int:
+    from starlib import runtime
     from tests.helpers import temp_db
 
     try:
@@ -96,7 +97,6 @@ def run(args: Args) -> int:
         return 2
 
     _prepare_env(args)
-    temp_db.redirect()
     cov = _start_coverage(args)
     services = []
     patches = None
@@ -104,12 +104,11 @@ def run(args: Args) -> int:
     sqldb = None
     exit_code = 2
     try:
-        from starlib import sclient, sqldb  # noqa: F811  轉向之後才能 import
-
-        temp_db.assert_test_database(sqldb.engine.url.database)
+        from starlib import sclient, sqldb  # noqa: F811
         from tests.helpers import seed
 
-        seed.prepare(sqldb)
+        temp_db.init_runtime(seed.prepare)
+        temp_db.assert_test_database(sqldb.engine.url.database)
 
         from e2e import data, fakes
         from e2e.services import ApiServer, Frontend
@@ -163,7 +162,7 @@ def run(args: Args) -> int:
             patches.undo()
         cov.stop()
         cov.save()
-        temp_db.drop(*([sqldb.engine] if sqldb is not None else []))
+        temp_db.drop(*([sqldb.engine] if runtime.is_initialized() else []))
         print(f"E2E：覆蓋資料 {args.cov_out}")
     return exit_code
 

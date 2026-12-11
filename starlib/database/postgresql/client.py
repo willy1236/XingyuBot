@@ -15,6 +15,7 @@ import discord
 from google.oauth2.credentials import Credentials
 from sqlalchemy import Engine, String, and_, cast, desc, event, exists, func, not_, or_, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 # from sqlalchemy.orm import Session as ALSession
@@ -3684,22 +3685,10 @@ class SQLRepository(
         self.cache.voice_time_counter.load(self.get_voice_time_counter_guilds())
 
 
-def create_sqldb() -> SQLRepository:
+def create_sqldb(url: str | URL) -> SQLRepository:
+    """連資料庫、建 schema 與資料表。失敗時拋出例外，重試由呼叫端決定。"""
+    engine = create_engine(url, echo=False, pool_pre_ping=True, connect_args={"connect_timeout": 3})
     try:
-        from sqlalchemy.engine import URL
-
-        settings = get_settings()
-
-        connection_url = URL.create(
-            drivername="postgresql+psycopg",
-            username=settings.DB_USER,
-            password=settings.DB_PASSWORD,
-            host=settings.DB_HOST,
-            port=settings.DB_PORT,
-            database=settings.DB_NAME,
-        )
-        engine = create_engine(connection_url, echo=False, pool_pre_ping=True)
-
         schemas = {table.schema for table in SQLModel.metadata.tables.values() if table.schema}
         with engine.connect() as conn:
             for schema in schemas:
@@ -3707,21 +3696,18 @@ def create_sqldb() -> SQLRepository:
             conn.commit()
 
         SQLModel.metadata.create_all(engine)
-        session_factory = scoped_session(
-            sessionmaker(bind=engine, class_=Session, autoflush=True, expire_on_commit=True)
-        )
-        sqlrepository = SQLRepository(engine, session_factory)
+    except Exception:
+        engine.dispose()
+        raise
 
-        name = sqlrepository.engine.dialect.name
-        version = sqlrepository.engine.dialect.server_version_info
-        db_user = sqlrepository.engine.name
-        db_host = sqlrepository.engine.url.host
-        log.info(
-            "SQL connect: online",
-            extra={"dialect": name, "version": version, "db_user": db_user, "db_host": db_host},
-        )
-    except Exception as e:
-        sqlrepository = None
-        log.exception("SQL connect: offline", exc_info=e)
-
-    return sqlrepository  # pyright: ignore[reportReturnType]
+    session_factory = scoped_session(sessionmaker(bind=engine, class_=Session, autoflush=True, expire_on_commit=True))
+    log.info(
+        "SQL connect: online",
+        extra={
+            "dialect": engine.dialect.name,
+            "version": engine.dialect.server_version_info,
+            "db_user": engine.name,
+            "db_host": engine.url.host,
+        },
+    )
+    return SQLRepository(engine, session_factory)

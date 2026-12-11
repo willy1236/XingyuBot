@@ -12,6 +12,7 @@ from discord.ext import commands, pages
 from starlib import BotEmbed, ChoiceList, sclient
 from starlib.database import UserIPDetails
 from starlib.exceptions import APINetworkError
+from starlib.instance import riot_api
 from starlib.netbird_setup import create_setup, list_peers
 from starlib.providers import *
 from starlib.settings import get_settings
@@ -23,7 +24,6 @@ from ..extension import Cog_Extension
 log = logging.getLogger(__name__)
 
 game_option = ChoiceList.set("game_set_option")
-riot_api = RiotAPI()
 
 
 def get_riot_account_puuid(riot_id: str) -> str | None:

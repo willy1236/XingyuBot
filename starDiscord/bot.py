@@ -8,7 +8,7 @@ from pathlib import Path
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from starlib import BotEmbed, sqldb
+from starlib import BotEmbed, runtime, sqldb
 from starlib.database import APIType, NotifyChannelType, NotifyCommunityType
 from starlib.instance import (
     debug_guilds,
@@ -48,11 +48,12 @@ def _truncate(text: str, limit: int = 1000) -> str:
 class DiscordBot(discord.Bot):
     _COG_PATH = Path("./starDiscord/cmds")
 
-    def __init__(self, bot_code):
+    def __init__(self, bot_code, rt: runtime.Runtime):
         super().__init__(owner_id=419131103836635136, intents=discord.Intents.all(), help_command=None)
 
         self.debug_mode = debug_mode
         self.bot_code = bot_code
+        self.runtime = rt
         self.scheduler = AsyncIOScheduler()
         scheduler_status.install(self.scheduler)
         # 第一次 on_ready 的時間；gateway 重新 identify 時不覆寫
@@ -67,8 +68,11 @@ class DiscordBot(discord.Bot):
             self.started_at = nowtz()
 
     def run(self):
-        token = sqldb.get_access_token(APIType.Discord, int(self.bot_code)).access_token
-        super().run(token)
+        token = self.runtime.db.get_access_token(APIType.Discord, int(self.bot_code)).access_token
+        try:
+            super().run(token)
+        except discord.LoginFailure as exc:
+            runtime.abort("Discord 登入被拒：bot token 無效", exc)
 
     async def close(self):
         # 先停排程再關 session，避免關機途中觸發的定時任務打到已關閉的 HTTP session
