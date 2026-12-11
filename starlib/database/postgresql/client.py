@@ -3685,9 +3685,13 @@ class SQLRepository(
         self.cache.voice_time_counter.load(self.get_voice_time_counter_guilds())
 
 
+#: 每個位址的連線 timeout（秒）；重試的時間預算依它計算
+CONNECT_TIMEOUT = 3
+
+
 def create_sqldb(url: str | URL) -> SQLRepository:
     """連資料庫、建 schema 與資料表。失敗時拋出例外，重試由呼叫端決定。"""
-    engine = create_engine(url, echo=False, pool_pre_ping=True, connect_args={"connect_timeout": 3})
+    engine = create_engine(url, echo=False, pool_pre_ping=True, connect_args={"connect_timeout": CONNECT_TIMEOUT})
     try:
         schemas = {table.schema for table in SQLModel.metadata.tables.values() if table.schema}
         with engine.connect() as conn:

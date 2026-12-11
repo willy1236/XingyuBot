@@ -40,9 +40,10 @@ log = logging.getLogger(__name__)
 
 _DB_COMPONENT = "資料庫"
 _DB_SETTINGS = ("DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME")
-# 從啟動到放棄要落在 25 到 45 秒。單次嘗試最長是 connect_timeout 乘上主機名稱解析出的位址數（localhost 有兩個），
-# 再加上 process 啟動時間，所以重試視窗比下限小
-_DB_RETRY_WINDOW = 26
+# 重試以截止時間為準：下一次嘗試要在「已經過時間＋單次嘗試上限」仍不超過截止時間時才開始。
+# 從 process 啟動起算，最後一次嘗試的結束時間落在 (截止時間 - 嘗試上限 - 間隔) 到截止時間之間，
+# 加上結束前的 Sentry flush，整體約 30 到 40 秒，位於要求的 25 到 45 秒中段
+_DB_DEADLINE = 36
 _DB_RETRY_INTERVAL = 3
 
 
@@ -185,7 +186,7 @@ def init(
     from . import instance
 
     try:
-        db = _connect_database(database_url or _database_url_from_settings(entry))
+        db = _connect_database(database_url or _database_url_from_settings(entry), entry)
         if prepare_db is not None:
             prepare_db(db)
         _check_required_credentials(entry, db)
@@ -236,17 +237,42 @@ def _database_url_from_settings(entry: Entry) -> URL:
     )
 
 
-def _connect_database(url: str | URL) -> SQLRepository:
+def _startup_age(entry: Entry) -> float:
+    """init() 被呼叫時，process 已經啟動了多久。測試的 process 不是為了這次初始化而啟動，不算。"""
+    if entry is Entry.TEST:
+        return 0
+    import psutil
+
+    return max(0.0, time.time() - psutil.Process().create_time())
+
+
+def _attempt_limit(url: URL) -> float:
+    """單次連線嘗試的時間上限：psycopg 的 connect_timeout 對主機名稱解析出的每個位址各算一次。"""
+    import socket
+
+    from .database.postgresql.client import CONNECT_TIMEOUT
+
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(url.host, url.port, type=socket.SOCK_STREAM)}
+    except OSError, UnicodeError:
+        addresses = set()
+    return CONNECT_TIMEOUT * max(1, len(addresses))
+
+
+def _connect_database(url: str | URL, entry: Entry) -> SQLRepository:
+    from sqlalchemy.engine import make_url
     from sqlalchemy.exc import OperationalError
 
     from .database.postgresql.client import create_sqldb
 
-    started = time.monotonic()
+    url = make_url(url)
+    limit = _attempt_limit(url)
+    origin = time.monotonic() - _startup_age(entry)
     while True:
         try:
             return create_sqldb(url)
         except OperationalError as exc:
-            if time.monotonic() - started + _DB_RETRY_INTERVAL >= _DB_RETRY_WINDOW:
+            if time.monotonic() - origin + _DB_RETRY_INTERVAL + limit > _DB_DEADLINE:
                 raise StartupError(f"資料庫連線失敗：{str(exc.orig).strip().splitlines()[0]}") from exc
             log.warning("資料庫連線失敗，%d 秒後重試", _DB_RETRY_INTERVAL)
             time.sleep(_DB_RETRY_INTERVAL)
