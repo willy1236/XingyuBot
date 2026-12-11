@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     import tweepy
     from sqlalchemy.engine import URL
 
+    from .database import APIType
     from .database.postgresql.client import SQLRepository
     from .providers import *
     from .settings import AppSettings
@@ -32,6 +33,7 @@ __all__ = [
     "abort",
     "database_proxy",
     "init",
+    "is_configured",
     "is_initialized",
     "lazy",
 ]
@@ -167,6 +169,11 @@ class Runtime:
 
 def is_initialized() -> bool:
     return _state.entry is not None
+
+
+def is_configured(api_type: APIType, seq: int = 1) -> bool:
+    """初始化後查詢某組憑證是否齊全。初始化前呼叫拋 `NotInitializedError`。"""
+    raise NotImplementedError
 
 
 def init(

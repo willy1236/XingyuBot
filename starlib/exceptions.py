@@ -216,3 +216,12 @@ class Forbidden(RequestError):
         original_message: str | None = None,
     ):
         super().__init__(message, original, original_message)
+
+
+class FeatureNotConfiguredError(StarException):
+    """缺少外部服務的憑證，功能無法使用。`message` 直接回覆給使用者，不帶 `original_message`，所以不會回報給 owner。"""
+
+    def __init__(self, api_type, seq: int = 1):
+        super().__init__("此功能未設定")
+        self.api_type = api_type
+        self.seq = seq
