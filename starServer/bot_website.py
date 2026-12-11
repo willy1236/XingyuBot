@@ -106,6 +106,8 @@ def require_configured(*credentials: tuple[APIType, int]) -> Callable[..., None]
 
 
 requires_websub = Depends(require_configured((APIType.Google, 4)))
+# 推播內容由背景任務用 Google API 查影片，所以 POST 還要 seq 1；GET 的 hub 驗證只要 seq 4
+requires_websub_delivery = Depends(require_configured((APIType.Google, 4), (APIType.Google, 1)))
 requires_linebot = Depends(require_configured((APIType.Line, 1), (APIType.Google, 5)))
 
 
@@ -224,7 +226,7 @@ def verify_websub_signature(body: bytes, signature: str | None) -> bool:
     return hmac.compare_digest(expected, digest)
 
 
-@app.post("/youtube_push", dependencies=[requires_websub])
+@app.post("/youtube_push", dependencies=[requires_websub_delivery])
 async def youtube_push_post(request: Request, background_task: BackgroundTasks):
     body = await request.body()
     if not verify_websub_signature(body, request.headers.get("X-Hub-Signature")):

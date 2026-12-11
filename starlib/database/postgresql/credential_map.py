@@ -56,7 +56,11 @@ CREDENTIAL_MAP: tuple[CredentialEntry, ...] = (
         "Twitch 指令、Twitch 通知排程、社群通知 AI 工具的 Twitch 選項",
         twitch_bot=True,
     ),
-    _token(APIType.Google, "Google API", "YouTube 指令、YouTube 通知排程、社群通知 AI 工具的 YouTube 選項"),
+    _token(
+        APIType.Google,
+        "Google API",
+        "YouTube 指令、YouTube 通知排程、社群通知 AI 工具的 YouTube 選項、web 端點 /youtube_push 的推播處理",
+    ),
     CredentialEntry(
         APIType.Google,
         4,
