@@ -632,6 +632,8 @@ class AIMessageLog(AIChatSchema, table=True):
     __table_args__ = (
         Index("ix_ai_message_log_at", "at"),
         Index("ix_ai_message_log_guild_id_at", "guild_id", "at"),
+        # 話題收攏只掃還沒歸類的紀錄
+        Index("ix_ai_message_log_unassigned", "channel_id", "at", postgresql_where=text("topic_id IS NULL")),
         {**AIChatSchema.__table_args__},
     )
 
@@ -649,6 +651,69 @@ class AIMessageLog(AIChatSchema, table=True):
     reply_content: str | None = Field(default=None, sa_column=Column(Text))
     outcome: str = Field(nullable=False)
     reply_deleted_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+    #: `starlib.ai_chat.model.FailureKind`；成功或 ⏳ 為 None
+    failure_kind: str | None = Field(default=None, sa_column=Column(String))
+    #: 主模型的請求次數，含 503
+    sent_requests: int | None = Field(default=None, sa_column=Column(Integer))
+    input_tokens: int | None = Field(default=None, sa_column=Column(Integer))
+    output_tokens: int | None = Field(default=None, sa_column=Column(Integer))
+    duration_ms: int | None = Field(default=None, sa_column=Column(Integer))
+    config_version: str | None = Field(default=None, sa_column=Column(String(12)))
+    #: `starlib.ai_chat.tool_trace` 產生的 `[{name, args, result, ok}]`
+    tool_calls: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
+    #: 所屬話題；None 表示還沒收攏，0 表示不分析（部署前的紀錄與主動插話）
+    topic_id: int | None = Field(default=None, sa_column=Column(BigInteger))
+    #: 寫入時成員關閉了記憶，之後重新開啟也不進分析
+    analysis_excluded: bool | None = Field(default=None, sa_column=Column(Boolean))
+
+
+class AITopic(AIChatSchema, table=True):
+    """一段話題的分析結果；保留 180 天。分析欄位在 `status` 為 done 之前是 None。"""
+
+    __tablename__ = "ai_topic"
+    __table_args__ = (
+        Index("ix_ai_topic_ended_at", "ended_at"),
+        Index("ix_ai_topic_guild_id_ended_at", "guild_id", "ended_at"),
+        {**AIChatSchema.__table_args__},
+    )
+
+    id: int | None = Field(default=None, sa_column=Column(BigInteger, Identity(), primary_key=True))
+    guild_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    started_at: datetime = Field(sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    ended_at: datetime = Field(sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    #: 話題內全部紀錄數
+    row_count: int = Field(sa_column=Column(Integer, nullable=False))
+    #: 送進分析的則數
+    exchange_count: int | None = Field(default=None, sa_column=Column(Integer))
+    #: 話題中第一個非空的設定版本
+    config_version: str | None = Field(default=None, sa_column=Column(String(12)))
+    mixed_version: bool = Field(sa_column=Column(Boolean, nullable=False))
+    analyzer_version: str | None = Field(default=None, sa_column=Column(String))
+    #: pending、done、skipped、failed
+    status: str = Field(nullable=False)
+    attempts: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+    next_attempt_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+    #: yes、no、unclear
+    resolved: str | None = Field(default=None, sa_column=Column(String))
+    corrected: bool | None = Field(default=None, sa_column=Column(Boolean))
+    dissatisfied: bool | None = Field(default=None, sa_column=Column(Boolean))
+    #: none、tool、persona、knowledge、other
+    category: str | None = Field(default=None, sa_column=Column(String))
+    summary: str | None = Field(default=None, sa_column=Column(Text))
+    analyzed_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
+
+
+class AIConfigVersion(AIChatSchema, table=True):
+    """回覆用過的設定版本與內容快照；不清除。"""
+
+    __tablename__ = "ai_config_version"
+
+    version: str = Field(sa_column=Column(String(12), primary_key=True))
+    #: 不含伺服器補充說明與 Minecraft 與否的全域版本
+    base_version: str = Field(sa_column=Column(String(12), nullable=False))
+    first_seen_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+    snapshot: dict[str, Any] = Field(sa_column=Column(JSONB, nullable=False))
 
 
 class AIMemberNotice(AIChatSchema, table=True):

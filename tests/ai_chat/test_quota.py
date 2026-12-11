@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import text
 
+from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_message, next_guild_id, next_id
@@ -492,10 +493,10 @@ class TestPipeline:
         first, _ = mention_in_new_guild(bot, enable_ai, quota_rows, user_id)
         second, channel = mention_in_new_guild(bot, enable_ai, quota_rows, user_id)
 
-        assert handle(bot, first) is True
+        assert handle(bot, first) is Handling.RESPONDED
         first.reply.assert_awaited_once()
 
-        assert handle(bot, second) is True
+        assert handle(bot, second) is Handling.RESPONDED
 
         second.add_reaction.assert_awaited_once_with("⏳")
         second.reply.assert_not_awaited()
@@ -513,7 +514,7 @@ class TestPipeline:
         for _ in range(2):
             msg, channel = mention_in_new_guild(bot, enable_ai, quota_rows)
 
-            assert handle(bot, msg) is True
+            assert handle(bot, msg) is Handling.RESPONDED
 
             msg.add_reaction.assert_awaited_once_with("⏳")
             msg.reply.assert_not_awaited()

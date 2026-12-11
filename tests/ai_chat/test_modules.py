@@ -32,7 +32,7 @@ class TestModel:
         assert isinstance(first, GoogleModel)
         assert chat_model() is first
 
-    def test_safety_settings_block_medium_and_above(self):
+    def test_safety_settings_block_only_high(self):
         from starlib.ai_chat.model import model_settings
 
         settings = model_settings()
@@ -40,7 +40,7 @@ class TestModel:
         assert safety, f"model_settings() 沒有 google_safety_settings：{settings}"
         for entry in safety:
             threshold = entry["threshold"] if isinstance(entry, dict) else entry.threshold
-            assert str(getattr(threshold, "value", threshold)).endswith("BLOCK_MEDIUM_AND_ABOVE"), entry
+            assert str(getattr(threshold, "value", threshold)).endswith("BLOCK_ONLY_HIGH"), entry
 
 
 class TestPersona:

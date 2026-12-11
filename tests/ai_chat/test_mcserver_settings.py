@@ -23,7 +23,6 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
-from starlib.database import PrivilegeLevel
 from starlib.database.postgresql.enums import McsmInstanceStatus
 from tests.ai_chat.fakes import (
     call_rendered_text,
@@ -34,6 +33,7 @@ from tests.ai_chat.fakes import (
     make_interaction,
     make_member,
     make_message,
+    make_owner,
     next_id,
 )
 from tests.ai_chat.mcsm_fakes import API_KEY, FAKE_CLOCK, http_error, network_error
@@ -45,7 +45,7 @@ UNAVAILABLE = "目前連不到 MCSManager"
 NODE_OFFLINE = "MCSManager 節點目前離線"
 NOT_EFFECTIVE = "設定沒有生效"
 NOTE_RESTART_OFF = "自動重啟目前關閉，這個上限不會生效"
-MC_PERMISSION_NAME = "Manage Channels 或 Level2"
+MC_PERMISSION_NAME = "Manage Channels 或 bot 擁有者"
 ADDED = "已加入提案，等待發話者確認"
 
 
@@ -210,7 +210,7 @@ class TestServerStateSettings:
 
 
 @pytest.fixture
-def scene(mcsm, mcserver_guild, privileges):
+def scene(mcsm, mcserver_guild):
     bot = make_bot()
     guild = make_guild(bot)
     mcserver_guild(guild.id)
@@ -220,9 +220,7 @@ def scene(mcsm, mcserver_guild, privileges):
     members = {speaker.id: speaker}
     guild.get_member = lambda uid: members.get(uid)
     trigger = make_message(channel, speaker, "打開自動重啟", mentions=[bot.user])
-    return SimpleNamespace(
-        bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger, mcsm=mcsm, privileges=privileges
-    )
+    return SimpleNamespace(bot=bot, guild=guild, channel=channel, speaker=speaker, trigger=trigger, mcsm=mcsm)
 
 
 def make_ctx(scene):
@@ -272,7 +270,7 @@ def confirm(scene, items) -> str:
     message.edit = AsyncMock()
 
     async def go():
-        view = ProposalView(user_id=scene.speaker.id, guild=scene.guild, items=list(items))
+        view = ProposalView(bot=scene.bot, user_id=scene.speaker.id, guild=scene.guild, items=list(items))
         view.message = message
         [button] = [c for c in view.children if isinstance(c, discord.ui.Button) and c.label == "確認"]
         await button.callback(make_interaction(scene.speaker, message))
@@ -294,7 +292,7 @@ class TestPropose:
             types = {t.get("type") for t in props[name].get("anyOf", [props[name]])}
             assert types == {kind, "null"}, (name, props[name])
 
-    def test_only_in_mcserver_guilds(self, mcsm, privileges):
+    def test_only_in_mcserver_guilds(self, mcsm):
         """`prepare` 在其他伺服器回 None。"""
         bot = make_bot()
         guild = make_guild(bot)
@@ -446,9 +444,9 @@ class TestPropose:
         assert scene.mcsm.calls == []
         assert ctx.deps.proposal == []
 
-    def test_level2_allowed(self, scene):
+    def test_bot_owner_allowed(self, scene):
         scene.speaker.guild_permissions = discord.Permissions.none()
-        scene.privileges.levels[scene.speaker.id] = PrivilegeLevel.Level2
+        make_owner(scene.bot, scene.speaker)
         scene.mcsm.add("生存服")
         ctx = make_ctx(scene)
 
@@ -576,7 +574,7 @@ class TestApply:
             async def press(items, message):
                 message.id = next_id()
                 message.edit = AsyncMock()
-                view = ProposalView(user_id=scene.speaker.id, guild=scene.guild, items=list(items))
+                view = ProposalView(bot=scene.bot, user_id=scene.speaker.id, guild=scene.guild, items=list(items))
                 view.message = message
                 [button] = [c for c in view.children if isinstance(c, discord.ui.Button) and c.label == "確認"]
                 await button.callback(make_interaction(scene.speaker, message))
