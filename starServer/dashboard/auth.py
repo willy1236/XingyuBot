@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from sentry_bootstrap import capture_exception_safe
 from starlib import sclient, sqldb
 from starlib.database import APIType
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.oauth import DiscordOAuth
 
 from . import config
@@ -159,12 +160,12 @@ async def _handle_login(request: Request, cookie: OAuthCookie) -> Response:
     if params.get("error") or not code:
         return RedirectResponse(url=f"{cookie.origin}/")
 
-    # 缺憑證的 FeatureNotConfiguredError 要交給 503 handler，不能被下面的 except 轉成 400 並送 Sentry
-    oauth = await new_discord_oauth(LOGIN_SCOPES)
     try:
-        async with oauth as auth:
+        async with await new_discord_oauth(LOGIN_SCOPES) as auth:
             await auth.exchange_code(code)
             user = await auth.get_me()
+    except FeatureNotConfiguredError:
+        raise  # 交給 503 handler，不轉成 400 也不送 Sentry
     except Exception as exc:
         capture_exception_safe(exc, tags={"service": "website", "source": "dashboard_login"})
         log.exception("Dashboard login failed: %s", exc)
