@@ -183,7 +183,7 @@ scripts/run_twitch.bat   # Twitch bot
 | MCSManager | MCSMANAGER seq 1 | Minecraft 面板與伺服器指令、Minecraft AI 工具 |
 | MCSS | MCSS seq 1 | MCSS 伺服器管理 |
 | Twitch API | Twitch seq 1 | Twitch 指令、Twitch 通知排程、社群通知 AI 工具的 Twitch 選項 |
-| Google API | Google seq 1 | YouTube 指令、YouTube 通知排程、社群通知 AI 工具的 YouTube 選項 |
+| Google API | Google seq 1 | YouTube 指令、YouTube 通知排程、社群通知 AI 工具的 YouTube 選項、/youtube_push 推播處理 |
 | Google WebSub | Google seq 4 | YouTube 推播訂閱排程、web 端點 /youtube_push |
 | Google AI（LINE） | Google seq 5 | web 端點 /callback/linebot |
 | Google AI（對話） | Google seq 6 | Discord AI 對話 |
