@@ -167,6 +167,42 @@ scripts/run_twitch.bat   # Twitch bot
 
 可直接複製 [.env.example](.env.example) 建立本機設定檔。啟動腳本 [scripts/run_main.bat](scripts/run_main.bat) 會預設使用 `APP_ENV=production`。
 
+### 外部服務憑證
+
+憑證存在資料庫的 credentials 資料表。缺少的非必須憑證只會關閉對應功能：Discord bot 照常上線，使用者執行需要它的指令時只有自己看得到「此功能未設定」，啟動 log 會用一行 warning 列出被關閉的功能。憑證資料列存在但必要欄位是空字串，視同未設定。
+
+| 憑證 | 資料庫位置 | 開啟的功能 |
+|---|---|---|
+| CWA | CWA seq 1 | 天氣與地震指令、地震／天氣／天氣警特報／預報排程 |
+| Osu | Osu seq 1 | Osu 指令 |
+| Apex | ApexStatue seq 1 | Apex 指令、Apex 地圖輪替排程 |
+| Steam | Steam seq 1 | Steam 指令 |
+| Riot | Riot seq 1 | Riot 指令 |
+| ZeroTier | ZeroTier seq 1 | ZeroTier 指令 |
+| NetBird | NetBird seq 1 | NetBird 指令 |
+| MCSManager | MCSMANAGER seq 1 | Minecraft 面板與伺服器指令、Minecraft AI 工具 |
+| MCSS | MCSS seq 1 | MCSS 伺服器管理 |
+| Twitch API | Twitch seq 1 | Twitch 指令、Twitch 通知排程、社群通知 AI 工具的 Twitch 選項 |
+| Google API | Google seq 1 | YouTube 指令、YouTube 通知排程、社群通知 AI 工具的 YouTube 選項 |
+| Google WebSub | Google seq 4 | YouTube 推播訂閱排程、web 端點 /youtube_push |
+| Google AI（LINE） | Google seq 5 | web 端點 /callback/linebot |
+| Google AI（對話） | Google seq 6 | Discord AI 對話 |
+| Twitter API | Twitter seq 1 | Twitter API client |
+| Rettiwt | Rettiwt seq 1 | Twitter 指令與通知排程 |
+| LINE | Line seq 1 | web 端點 /callback/linebot |
+| DocAccount | DocAccount seq 1 | web 文件端點 |
+| Discord OAuth | Discord seq 4 | web 後台 Discord 登入 |
+| Twitch OAuth | Twitch seq 3 | web 後台 Twitch 登入與實況主授權 |
+
+各進入點的必須元件，缺少或無效時以 exit code 1 結束：
+
+| 進入點 | 必須元件 | 可取用的外部服務 |
+|---|---|---|
+| Discord bot（含 web） | 資料庫、Discord bot token | 全部 |
+| Twitch bot | 資料庫、Twitch bot 應用程式的 client ID 與 client secret（Twitch seq 2） | Twitch API |
+| 腳本 | 資料庫 | 無 |
+| 測試與 e2e | 資料庫 | 全部 |
+
 ## 使用素材 
 
 [[使用素材]](/docs/material.md)
