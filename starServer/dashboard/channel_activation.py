@@ -18,6 +18,7 @@ from fastapi.responses import RedirectResponse, Response
 from sentry_bootstrap import capture_exception_safe
 from starlib import sqldb
 from starlib.database import TwitchBotJoinChannel
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.messaging.rpc import RpcHandlerError
 from starlib.providers.social.models import TwitchUser
 from starlib.twitch_tokens import ENABLE_SCOPES, MODERATORS_URL, STREAM_INFO_SCOPES, bot_user_id_blocking
@@ -182,6 +183,8 @@ async def _handle_enable(request: Request, cookie: OAuthCookie) -> Response:
             if user.id != channel_id:
                 return RedirectResponse(url=_with_notice(channel_url, "wrong_account"))
             await run_db(lambda: auth.save_token_to_db(user.id))
+    except FeatureNotConfiguredError:
+        raise  # 交給共用的 503 handler，不轉成登入失敗也不送 Sentry
     except Exception as exc:
         capture_exception_safe(exc, tags={"service": "website", "source": "dashboard_twitch_enable"})
         log.exception("Dashboard Twitch enable failed for %s: %s", channel_id, exc)

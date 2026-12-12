@@ -18,6 +18,7 @@ from fastapi.responses import RedirectResponse, Response
 from sentry_bootstrap import capture_exception_safe
 from starlib import sqldb
 from starlib.database import APIType, TwitchBotJoinChannel
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.oauth import TwitchOAuth
 from starlib.providers.social.models import TwitchUser
 from starlib.utils import nowtz
@@ -149,6 +150,8 @@ async def _handle_login(request: Request, cookie: OAuthCookie) -> Response:
             await auth.exchange_code(code)
             user = await auth.get_me()
         session_id = await run_db(lambda: _create_login_session(user, request.cookies.get(SESSION_COOKIE)))
+    except FeatureNotConfiguredError:
+        raise  # 交給共用的 503 handler，不轉成登入失敗也不送 Sentry
     except Exception as exc:
         capture_exception_safe(exc, tags={"service": "website", "source": "dashboard_twitch_login"})
         log.exception("Dashboard Twitch login failed: %s", exc)

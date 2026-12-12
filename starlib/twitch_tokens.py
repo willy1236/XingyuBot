@@ -14,6 +14,7 @@ import httpx
 from sqlmodel import select
 
 from starlib.database import APIType, OAuthToken, sqldb
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.oauth.twitch_oauth import TwitchOAuth
 
 log = logging.getLogger(__name__)
@@ -98,6 +99,10 @@ def broadcaster_token_blocking(twitch_id: int) -> str | TokenInvalid:
     """`broadcaster_token` 的同步版：會讀寫 DB、續期時最多等 Twitch 5 秒，要在 worker thread 上呼叫。不 raise。"""
     try:
         return _broadcaster_token(twitch_id)
+    except FeatureNotConfiguredError:
+        # 沒設定實況主授權 client 是部署選擇，不是錯誤；每次查詢都會走到這裡，所以不記 ERROR
+        log.debug("Twitch 實況主授權 client 未設定", exc_info=True)
+        return TokenInvalid("unavailable")
     except Exception:
         log.exception("取得實況主 %s 的 token 失敗", twitch_id)
         return TokenInvalid("unavailable")
