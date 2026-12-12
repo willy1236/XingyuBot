@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,10 +13,10 @@ from sqlmodel import select
 
 from starDiscord.setting_changes import community
 from starlib import notify_settings, sclient
-from starlib.database import Community, CommunityCache, NotifyCommunity, PushRecord
+from starlib.database import APIType, Community, CommunityCache, NotifyCommunity, PushRecord
 from starlib.database import NotifyCommunityType as N
 from starlib.database import PlatformType as P
-from starlib.exceptions import APINetworkError, NotifyCommunityExistsError
+from starlib.exceptions import APINetworkError, FeatureNotConfiguredError, NotifyCommunityExistsError
 from starlib.notify_settings import AccountInfo, LookupFailure, ParsedInput, parse_input
 from starlib.utils import nowtz
 from starServer.dashboard import community_notifies
@@ -603,3 +604,19 @@ class TestPlatformEdges:
 
         with pytest.raises(json.JSONDecodeError):
             cli.get_user_details("foo", strict=True)
+
+
+def test_ensure_youtube_push_skips_subscription_without_websub_credential(monkeypatch):
+    """缺 Google seq 4：不訂閱、不拋錯，視同成功；通知靠 seq 1 輪詢運作，呼叫端寫入後不會再失敗。"""
+    subscribe = Mock()
+    monkeypatch.setattr(notify_settings, "subscribe_youtube_push", subscribe)
+    monkeypatch.setattr(notify_settings.sqldb, "get_push_record", lambda _: SimpleNamespace(is_expired=True))
+    monkeypatch.setattr(
+        notify_settings.sqldb, "get_websub_config", Mock(side_effect=FeatureNotConfiguredError(APIType.Google, 4))
+    )
+    monkeypatch.setattr(
+        notify_settings.runtime, "is_configured", lambda api_type, seq=1: (api_type, seq) != (APIType.Google, 4)
+    )
+
+    assert notify_settings.ensure_youtube_push("UC-no-websub") == "ok"
+    subscribe.assert_not_called()
