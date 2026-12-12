@@ -186,7 +186,9 @@ scripts/run_twitch.bat   # Twitch bot
 | Google API | Google seq 1 | YouTube 指令、YouTube 通知排程、社群通知 AI 工具的 YouTube 選項、/youtube_push 推播處理 |
 | Google WebSub | Google seq 4 | YouTube 推播訂閱排程、web 端點 /youtube_push |
 | Google AI（LINE） | Google seq 5 | web 端點 /callback/linebot |
-| Google AI（對話） | Google seq 6 | Discord AI 對話 |
+| Google AI（對話） | Google seq 6 | Discord AI 對話、AI 話題分析排程 |
+| Google Drive OAuth（個人） | Google seq 2 | Google Drive 指令與個人雲端硬碟後台 |
+| Google Drive OAuth（重新授權） | Google seq 3 | Google Drive 指令與個人雲端硬碟後台 |
 | Twitter API | Twitter seq 1 | Twitter API client |
 | Rettiwt | Rettiwt seq 1 | Twitter 指令與通知排程 |
 | LINE | Line seq 1 | web 端點 /callback/linebot |

@@ -69,7 +69,17 @@ CREDENTIAL_MAP: tuple[CredentialEntry, ...] = (
         "YouTube 推播訂閱排程、web 端點 /youtube_push",
     ),
     _token(APIType.Google, "Google AI（LINE）", "web 端點 /callback/linebot", seq=5),
-    _token(APIType.Google, "Google AI（對話）", "Discord AI 對話", seq=6),
+    _token(APIType.Google, "Google AI（對話）", "Discord AI 對話、AI 話題分析排程", seq=6),
+    CredentialEntry(
+        APIType.Google, 2, ("get_oauth_client",), "Google Drive OAuth（個人）", "Google Drive 指令與個人雲端硬碟後台"
+    ),
+    CredentialEntry(
+        APIType.Google,
+        3,
+        ("get_oauth_client",),
+        "Google Drive OAuth（重新授權）",
+        "Google Drive 指令與個人雲端硬碟後台",
+    ),
     _token(APIType.Twitter, "Twitter API", "Twitter API client"),
     _token(APIType.Rettiwt, "Rettiwt", "Twitter 指令與通知排程"),
     CredentialEntry(
