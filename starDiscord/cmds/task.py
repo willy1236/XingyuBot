@@ -320,7 +320,8 @@ class task(Cog_Extension):
                 misfire_grace_time=3600,
                 max_instances=1,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.Google, 6),
                 analyze_ai_topics,
                 "interval",
                 id="analyze_ai_topics",

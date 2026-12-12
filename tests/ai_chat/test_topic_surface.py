@@ -96,25 +96,27 @@ def test_memory_off_says_conversations_are_not_analyzed(bot, user):
 
 
 def add_job_call(job: str) -> tuple[str, dict]:
+    """`add_job(job, trigger, ...)`，或要憑證的 `_add_job(credential, job, trigger, ...)`。"""
     tree = ast.parse((ROOT / "starDiscord/cmds/task.py").read_text(encoding="utf-8"))
     calls = [
-        node
+        (node, 0 if node.func.attr == "add_job" else 1)
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "add_job"
-        and node.args
-        and isinstance(node.args[0], ast.Name)
-        and node.args[0].id == job
+        and node.func.attr in ("add_job", "_add_job")
+        and len(node.args) > (0 if node.func.attr == "add_job" else 1)
+        and isinstance(node.args[0 if node.func.attr == "add_job" else 1], ast.Name)
+        and node.args[0 if node.func.attr == "add_job" else 1].id == job
     ]
     assert len(calls) == 1, f"task.py 要以 add_job({job}, ...) 註冊一次"
+    call, at = calls[0]
     kwargs = {}
-    for kw in calls[0].keywords:
+    for kw in call.keywords:
         try:
             kwargs[kw.arg] = ast.literal_eval(kw.value)
         except ValueError:
             pass
-    return ast.literal_eval(calls[0].args[1]), kwargs
+    return ast.literal_eval(call.args[at + 1]), kwargs
 
 
 def test_analyze_job_every_3_minutes():
