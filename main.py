@@ -10,13 +10,9 @@ setup_runtime("main")
 
 from starlib.settings import get_settings
 
-settings = get_settings()
-api_website = settings.API_WEBSITE
-
 log = logging.getLogger(__name__)
 log.setLevel(logging.DEBUG)
 
-from starDiscord import DiscordBot
 from starlib import runtime, sclient
 from starlib.messaging import get_bus
 
@@ -24,16 +20,20 @@ from starlib.messaging import get_bus
 
 
 def run_discord_bot(rt: runtime.Runtime):
+    # starDiscord 在 import 時讀設定；設定格式錯誤要先由 runtime.init() 回報，所以不在模組層級 import
+    from starDiscord import DiscordBot
+
     sclient.sqldb.init_cache()
     log.debug("Discord Bot start running...")
-    bot = DiscordBot(settings.BOT_CODE, rt)
+    bot = DiscordBot(get_settings().BOT_CODE, rt)
     sclient.bot = bot
     bot.load_all_extensions()
 
     try:
         bot.run()
     except Exception as e:
-        log.exception(">> Bot: Unexpected error <<", exc_info=e)
+        # 正常關閉（signal、KeyboardInterrupt）時 run() 會直接返回；走到這裡的都是啟動或執行失敗，要讓 systemd 重啟
+        runtime.abort(f"Discord bot 執行失敗：{type(e).__name__}: {' '.join(str(e).split())}", e)
     finally:
         # bot.run() 收到 SIGINT/SIGTERM 只會關閉 Discord，背景 thread 要另外停止，否則程式會卡在 join
         log.info(">> stopping background threads <<")
@@ -68,7 +68,7 @@ def cleanup_on_exit() -> None:
 
 def main():
     rt = runtime.init(runtime.Entry.DISCORD)
-    if api_website:
+    if get_settings().API_WEBSITE:
         run_website(rt)
 
     run_discord_bot(rt)

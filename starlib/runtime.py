@@ -209,10 +209,11 @@ def init(
     if _state.entry is not None:
         raise RuntimeError(f"runtime 已經初始化過（{_state.entry.name}），同一個 process 只能初始化一次")
 
-    # 清單與戶籍是 instance 的容器，client 的 factory 也在那裡登記
-    from . import instance
-
     try:
+        _load_settings()
+        # 清單與戶籍是 instance 的容器，client 的 factory 也在那裡登記
+        from . import instance
+
         db = _connect_database(database_url or _database_url_from_settings(entry), entry)
         if prepare_db is not None:
             prepare_db(db)
@@ -247,12 +248,20 @@ def abort(message: str, exc: BaseException | None = None) -> Never:
     sys.exit(1)
 
 
+def _load_settings() -> AppSettings:
+    """設定格式錯誤與缺欄位走同一個啟動錯誤出口。"""
+    from .settings import get_settings
+
+    try:
+        return get_settings()
+    except RuntimeError as exc:
+        raise StartupError(f"設定格式錯誤：{' '.join(str(exc).split())}") from exc
+
+
 def _database_url_from_settings(entry: Entry) -> URL:
     from sqlalchemy.engine import URL
 
-    from .settings import get_settings
-
-    settings: AppSettings = get_settings()
+    settings: AppSettings = _load_settings()
     required = (*_DB_SETTINGS, "BOT_CODE") if entry is Entry.DISCORD else _DB_SETTINGS
     missing = [name for name in required if getattr(settings, name) in (None, "")]
     if missing:

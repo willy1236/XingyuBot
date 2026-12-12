@@ -48,7 +48,11 @@ def setup_runtime(service: str) -> None:
 
     from starlib.settings import get_settings
 
-    log_level = get_settings().LOG_LEVEL
+    try:
+        log_level = get_settings().LOG_LEVEL
+    except RuntimeError:
+        # 設定格式錯誤由 runtime.init() 回報（exit 1、log、Sentry）
+        log_level = "INFO"
 
     _setup_logging()
     logging.getLogger("starDiscord").setLevel(log_level)
