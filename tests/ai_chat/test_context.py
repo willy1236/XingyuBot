@@ -82,7 +82,11 @@ def test_history_and_chain_deduplicated_and_sorted_by_time(bot):
 
     text = build(trigger)
 
-    positions = [text.find(s) for s in ("訊息A", "訊息B", "訊息C", "訊息D")]
+    from starDiscord.ai_chat.context import CONVERSATION_HEADING
+
+    assert "訊息B" in text.split(CONVERSATION_HEADING)[0], text
+    conversation = text.split(CONVERSATION_HEADING)[1]
+    positions = [conversation.find(s) for s in ("訊息A", "訊息C", "訊息D")]
     assert all(p >= 0 for p in positions), text
     assert positions == sorted(positions), text
     for s in ("訊息A", "訊息C"):
@@ -112,3 +116,47 @@ class _empty:
 
     async def flatten(self):
         return []
+
+
+def test_speaker_and_own_replies_in_conversation_others_in_channel_section(bot):
+    from starDiscord.ai_chat.context import CHANNEL_HEADING, CONVERSATION_HEADING
+
+    guild, channel, member = setup(bot)
+    other = make_member(guild, name="小華")
+    asked = make_message(channel, member, "推薦一款遊戲")
+    make_message(channel, guild.me, "可以試試看星露谷", reply_to=asked)
+    chat = make_message(channel, other, "今天好熱")
+    make_message(channel, guild.me, "記得喝水", reply_to=chat)
+    trigger = make_message(channel, member, "那這個要多少錢")
+
+    text = build(trigger)
+
+    channel_part, conversation_part = text.split(CONVERSATION_HEADING)
+    assert CHANNEL_HEADING in channel_part
+    for s in ("今天好熱", "記得喝水"):
+        assert s in channel_part, text
+    for s in ("推薦一款遊戲", "可以試試看星露谷", "【觸發訊息】"):
+        assert s in conversation_part, text
+
+
+def test_reply_chain_from_others_counts_as_conversation(bot):
+    from starDiscord.ai_chat.context import CONVERSATION_HEADING
+
+    guild, channel, member = setup(bot)
+    other = make_member(guild, name="小華")
+    replied = make_message(channel, other, "有人知道這是什麼嗎")
+    trigger = make_message(channel, member, "星羽你知道嗎", reply_to=replied)
+
+    text = build(trigger)
+
+    assert "有人知道這是什麼嗎" in text.split(CONVERSATION_HEADING)[1], text
+
+
+def test_no_channel_section_when_only_conversation(bot):
+    from starDiscord.ai_chat.context import CHANNEL_HEADING
+
+    guild, channel, member = setup(bot)
+    make_message(channel, member, "嗨")
+    trigger = make_message(channel, member, "在嗎")
+
+    assert CHANNEL_HEADING not in build(trigger)

@@ -194,7 +194,7 @@ graph LR
 - `chat_model()` 帶 `timeout=CHAT_TIMEOUT_SECONDS`（30 秒，單次請求），逾時歸 error。`model_settings()` 不帶逾時：記憶抽取的 Gemma 要 18～55 秒以上，由 `EXTRACT_TIMEOUT_SECONDS` 限制。
 - Gemini key 第一次讀取後快取在行程裡，在 DB 換 key（例如外洩後重發）要重啟 bot 才生效。
 - `reply_agent` 建立時不帶模型（`Agent(None)`），每次 run 傳 `chat_model()`；`agent.override(model=...)` 的優先權高於 run 傳入的模型。
-- 送給模型的對話文字以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後。內容的成員 mention 換成 `@顯示名稱`，頻道與身分組 mention 寫成名稱加原始 mention（`#公告 <#id>`、`@直播 <@&id>`），設定類 tool 從這裡取得 ID。
+- 送給模型的對話文字分成兩段：`# 頻道裡其他人的訊息`，與 `# 你和發話者的對話`（回覆鏈、發話者的訊息、bot 回覆發話者的訊息），各段依時間排序，沒有其他人的訊息時省略第一段。小模型在一整段混排的紀錄裡接不上發話者的前文。以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後。內容的成員 mention 換成 `@顯示名稱`，頻道與身分組 mention 寫成名稱加原始 mention（`#公告 <#id>`、`@直播 <@&id>`），設定類 tool 從這裡取得 ID。
 - `BlockedEvent.channel_id` 與 `Exchange.channel_id` 一樣記實際頻道 ID（thread 時是 thread ID）；`Exchange.reply_content` 記實際送出的內容（含告知小字）。
 - 觸發的頻道類型限文字頻道、語音與舞台頻道的文字聊天、討論串（`agent.ChatChannel`）。
 - 未開放的伺服器不為了判斷「是否回覆 bot」去 `fetch_message`；只有回覆鏈第一層不在快取時才 fetch。

@@ -12,23 +12,49 @@ HISTORY_LIMIT = 20
 
 TRIGGER_MARK = "【觸發訊息】"
 REPLIED_MARK = "【觸發訊息回覆的訊息】"
+CONVERSATION_HEADING = "# 你和發話者的對話"
+CHANNEL_HEADING = "# 頻道裡其他人的訊息"
 
 _CHANNEL_OR_ROLE = re.compile(r"(<(?:#|@&)\d+>)")
 
 
 async def build(message: discord.Message, parent: discord.Message | None = None) -> str:
-    """`parent` 是呼叫端已經取得的 `parent_of(message)`，傳入就不再 fetch 一次。"""
+    """`parent` 是呼叫端已經取得的 `parent_of(message)`，傳入就不再 fetch 一次。
+
+    分成兩段，小模型才會把發話者與自己的來回當成要接著講的前文，而不是和閒聊混在一起的背景。
+    """
     chain = await reply_chain(message, parent)
     seen: dict[int, discord.Message] = {m.id: m for m in chain}
     seen[message.id] = message
     async for m in message.channel.history(limit=HISTORY_LIMIT, before=message):
         seen.setdefault(m.id, m)
+    ordered = sorted(seen.values(), key=lambda m: m.created_at)
+    in_conversation = _conversation_ids(message, chain, ordered)
     replied_id = chain[0].id if chain else None
-    lines = []
-    for m in sorted(seen.values(), key=lambda m: m.created_at):
+    conversation, channel = [], []
+    for m in ordered:
         mark = TRIGGER_MARK if m.id == message.id else REPLIED_MARK if m.id == replied_id else ""
-        lines.append(f"{mark}{format_message(m)}")
-    return "\n".join(lines)
+        (conversation if m.id in in_conversation else channel).append(f"{mark}{format_message(m)}")
+    sections = [[CHANNEL_HEADING, *channel]] if channel else []
+    sections.append([CONVERSATION_HEADING, *conversation])
+    return "\n\n".join("\n".join(s) for s in sections)
+
+
+def _conversation_ids(
+    message: discord.Message, chain: list[discord.Message], ordered: list[discord.Message]
+) -> set[int]:
+    """回覆鏈、發話者的訊息，以及 bot 回覆發話者的訊息。
+
+    bot 的回覆一律用 reply 送出，所以看它回覆的是不是發話者的訊息；bot 回別人的話不算。
+    """
+    speaker_id, me_id = message.author.id, message.guild.me.id
+    ids = {message.id, *(m.id for m in chain)}
+    ids |= {m.id for m in ordered if m.author.id == speaker_id}
+    for m in ordered:
+        ref = m.reference
+        if m.author.id == me_id and ref is not None and ref.message_id in ids:
+            ids.add(m.id)
+    return ids
 
 
 async def reply_chain(message: discord.Message, parent: discord.Message | None = None) -> list[discord.Message]:

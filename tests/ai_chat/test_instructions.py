@@ -54,6 +54,8 @@ def test_instructions_include_persona_identity_and_target():
     assert "小明" in text
     assert str(speaker.id) in text
     assert "【觸發訊息】" in text
+    assert "你和發話者的對話" in text
+    assert "頻道裡其他人的訊息" in text
 
 
 def test_thread_names_thread_and_parent():
