@@ -101,7 +101,11 @@ def personal_voice(ctx: Ctx) -> None:
     expect(ctx.page.get_by_text("2 小時 5 分・第 2／3 名")).to_be_visible()
 
 
-@scenario("dashboard")
+#: 後端已導回帶 notice=feature_not_configured 的頁面、或回 503 同代碼，前端還沒有對應文案
+AWAITING_FRONTEND = "等 domalyze_frontend 處理 feature_not_configured"
+
+
+@scenario("dashboard", known_failure=AWAITING_FRONTEND)
 def twitch_login_not_configured(ctx: Ctx) -> None:
     with without_credential(APIType.Twitch, 3):
         ctx.step("在登入頁按「以 Twitch 登入」")
@@ -111,7 +115,7 @@ def twitch_login_not_configured(ctx: Ctx) -> None:
         expect(ctx.page.locator("body")).to_contain_text(NOT_CONFIGURED)
 
 
-@scenario("dashboard")
+@scenario("dashboard", known_failure=AWAITING_FRONTEND)
 def twitter_lookup_not_configured(ctx: Ctx) -> None:
     with without_credential(APIType.Rettiwt, 1):
         ctx.step("在伺服器的通知頁新增社群推播")
