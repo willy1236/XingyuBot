@@ -1,7 +1,7 @@
 """E2E 的流程：暫時資料庫 → 假依賴與 Web API → 前端 → 情境 → 清理。
 
 `run()` 先啟動 coverage，再以暫時資料庫初始化 runtime。
-結束代碼：0 全部通過（已知失敗不算），1 有情境失敗，2 環境或服務啟動失敗。
+結束代碼：0 全部通過，1 有情境失敗，2 環境或服務啟動失敗。
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ class Result:
     seconds: float
     step: str = ""
     message: str = ""
-    known_failure: str | None = None
 
 
 def _prepare_env(args: Args) -> None:
@@ -54,22 +53,9 @@ def _start_coverage(args: Args):
 
 
 def _format(result: Result) -> str:
-    head = f"{result.name}  ({result.seconds:.1f}s)"
     if result.ok:
-        hint = "\n        標著已知失敗卻通過了，請移除 known_failure 標記" if result.known_failure else ""
-        return f"  通過  {head}{hint}"
-    detail = f"\n        步驟：{result.step}\n        {result.message}"
-    if result.known_failure:
-        return f"  已知失敗  {head}\n        原因：{result.known_failure}{detail}"
-    return f"  失敗  {head}{detail}"
-
-
-def _summarize(results: list[Result]) -> tuple[str, int]:
-    """總結文字與結束代碼。一個情境都沒跑到視為失敗。"""
-    passed = sum(r.ok for r in results)
-    known = sum(not r.ok and r.known_failure is not None for r in results)
-    text = f"總結：{passed}/{len(results)} 個情境通過" + (f"，{known} 個已知失敗" if known else "")
-    return text, 0 if results and passed + known == len(results) else 1
+        return f"  通過  {result.name}  ({result.seconds:.1f}s)"
+    return f"  失敗  {result.name}  ({result.seconds:.1f}s)\n        步驟：{result.step}\n        {result.message}"
 
 
 def _run_scenario(scenario, ctx: Ctx) -> Result:
@@ -79,7 +65,7 @@ def _run_scenario(scenario, ctx: Ctx) -> Result:
     started = time.monotonic()
     try:
         scenario.run(ctx)
-        return Result(scenario.name, True, time.monotonic() - started, known_failure=scenario.known_failure)
+        return Result(scenario.name, True, time.monotonic() - started)
     except Failure as e:
         message = str(e)
     except (KeyError, IndexError, TypeError) as e:
@@ -95,7 +81,7 @@ def _run_scenario(scenario, ctx: Ctx) -> Result:
         message = traceback.format_exc(limit=4)
     finally:
         ctx.close()
-    return Result(scenario.name, False, time.monotonic() - started, ctx.current_step, message, scenario.known_failure)
+    return Result(scenario.name, False, time.monotonic() - started, ctx.current_step, message)
 
 
 def run(args: Args) -> int:
@@ -159,8 +145,9 @@ def run(args: Args) -> int:
         selected = [s for s in load_all() if not args.only or any(o in s.name for o in args.only)]
         _prewarm(args)
         results = _run_scenarios(args, session_id, selected)
-        summary, exit_code = _summarize(results)
-        print(f"\n{summary}")
+        passed = sum(r.ok for r in results)
+        print(f"\n總結：{passed}/{len(results)} 個情境通過")
+        exit_code = 0 if results and passed == len(results) else 1
     except StartupError as e:
         print(f"\nE2E 無法啟動：{e}", file=sys.stderr)
     except Exception:  # noqa: BLE001

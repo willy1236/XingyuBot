@@ -1,7 +1,4 @@
-"""情境註冊：`@scenario("api")` 或 `@scenario("dashboard")` 標在一個 `def name(ctx)` 上，import 本套件即註冊。
-
-`known_failure` 寫情境目前會失敗的原因：runner 照樣執行並列出，但不算失敗；通過了就提示移除標記。
-"""
+"""情境註冊：`@scenario("api")` 或 `@scenario("dashboard")` 標在一個 `def name(ctx)` 上，import 本套件即註冊。"""
 
 from __future__ import annotations
 
@@ -16,15 +13,14 @@ class Scenario:
     name: str
     kind: str  # "api" 或 "dashboard"
     run: Callable[[Ctx], None]
-    known_failure: str | None = None
 
 
 REGISTRY: list[Scenario] = []
 
 
-def scenario(kind: str, *, known_failure: str | None = None):
+def scenario(kind: str):
     def register(fn: Callable[[Ctx], None]) -> Callable[[Ctx], None]:
-        REGISTRY.append(Scenario(f"{kind}/{fn.__name__}", kind, fn, known_failure))
+        REGISTRY.append(Scenario(f"{kind}/{fn.__name__}", kind, fn))
         return fn
 
     return register
