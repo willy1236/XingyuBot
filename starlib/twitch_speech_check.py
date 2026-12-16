@@ -13,6 +13,7 @@ from typing import Literal
 import httpx
 
 from starlib.database import APIType, sqldb
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.twitch_tokens import BROADCASTER_CLIENT_SEQ, TokenInvalid, broadcaster_token
 
 log = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ async def default_credentials(twitch_id: int) -> tuple[str, str] | TokenInvalid:
 async def check_text(
     twitch_id: int, text: str, *, get_credentials: CredentialsGetter = default_credentials
 ) -> TemplateCheck:
-    """用頻道的 AutoMod 設定檢查一段文字。ok 可以發、blocked 會被擋；拿不到 token、超出速率限制或 Twitch 出錯回 unavailable。不 raise。"""
+    """用頻道的 AutoMod 設定檢查一段文字。ok 可以發、blocked 會被擋；拿不到 token、超出速率限制或 Twitch 出錯回 unavailable。除了 `get_credentials` 的 `FeatureNotConfiguredError` 之外不 raise。"""
     try:
         credentials = await get_credentials(twitch_id)
         if isinstance(credentials, TokenInvalid):
@@ -105,6 +106,8 @@ async def check_text(
         if not entries:
             return "unavailable"
         return "ok" if entries[0].get("is_permitted") else "blocked"
+    except FeatureNotConfiguredError:
+        raise  # 只有 web 的 get_credentials 會拋，交給共用的 503 handler
     except Exception:
         log.warning("Check AutoMod Status 出錯", exc_info=True)
         return "unavailable"

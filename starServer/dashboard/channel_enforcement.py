@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
 
-from starlib import sqldb, twitch_enforcement, twitch_regulars
+from starlib import sqldb, twitch_enforcement, twitch_regulars, twitch_speech_check
 from starlib.database import TwitchEnforcementLog
 
 from . import twitch_control
@@ -46,6 +46,8 @@ async def lift(twitch_id: int, log_id: LogId, access: ChannelAccess = Depends(re
         raise DashboardError(400, "not_liftable")
     if not twitch_enforcement.is_active_punishment(row):
         return {"result": "not_punished"}
+    # bot 查驗處罰要用實況主 token；未設定時 RPC 只會回泛用錯誤，先在這裡擋下回 503
+    await run_db(twitch_speech_check.broadcaster_client_id_blocking)
     result = (
         await twitch_control.call_channel(
             "moderation.lift",

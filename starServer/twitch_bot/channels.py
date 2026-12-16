@@ -269,7 +269,7 @@ async def bot_is_mod(twitch_id: int) -> bool | None:
     """
     token = await twitch_tokens.broadcaster_token(twitch_id)
     if isinstance(token, TokenInvalid):
-        return None if token.reason == "unavailable" else False
+        return None if token.reason in ("unavailable", "not_configured") else False
     try:
         async with httpx.AsyncClient(timeout=5) as client:
             response = await client.get(

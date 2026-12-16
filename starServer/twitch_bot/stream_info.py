@@ -128,7 +128,7 @@ async def _authorize(cmd: ChatCommand, twitch_id: int) -> str | None:
         return None
     token = await twitch_tokens.broadcaster_token(twitch_id)
     if isinstance(token, TokenInvalid):
-        await cmd.reply(_FAILED if token.reason == "unavailable" else _NEED_REAUTH)
+        await cmd.reply(_FAILED if token.reason in ("unavailable", "not_configured") else _NEED_REAUTH)
         return None
     return token
 

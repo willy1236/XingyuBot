@@ -13,13 +13,13 @@ from starServer.twitch_bot import stream_info
 NOT_CONFIGURED = FeatureNotConfiguredError(APIType.Twitch, 3)
 
 
-def test_broadcaster_token_helper_reports_unavailable_without_error_log(monkeypatch, caplog):
+def test_broadcaster_token_helper_reports_not_configured_without_error_log(monkeypatch, caplog):
     monkeypatch.setattr(twitch_tokens, "sqldb", Mock(get_oauth_client=Mock(side_effect=NOT_CONFIGURED)))
     caplog.set_level(logging.DEBUG)
 
     result = twitch_tokens.broadcaster_token_blocking(1)
 
-    assert result == twitch_tokens.TokenInvalid("unavailable")
+    assert result == twitch_tokens.TokenInvalid("not_configured")
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 

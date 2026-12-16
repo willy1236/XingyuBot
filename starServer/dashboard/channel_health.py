@@ -21,6 +21,7 @@ import httpx
 
 from starlib import sqldb, twitch_speech_check
 from starlib.database import TwitchBotJoinChannel
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.messaging.rpc import RpcHandlerError
 from starlib.twitch_tokens import ENABLE_SCOPES, MODERATORS_URL, TokenInvalid, bot_user_id_blocking
 
@@ -210,6 +211,9 @@ async def _check_access(twitch_id: int) -> _Access:
         return await asyncio.wait_for(_query_access(twitch_id), ACCESS_TIMEOUT)
     except TimeoutError:
         log.warning("判定頻道 %s 的 Twitch 權限逾時", twitch_id)
+    except FeatureNotConfiguredError:
+        # 頻道頁的其他功能不需要實況主 token：略過 Twitch 判定，不讓整頁 503，也不當錯誤記錄
+        pass
     except Exception:
         log.exception("判定頻道 %s 的 Twitch 權限失敗", twitch_id)
     return _Access()
