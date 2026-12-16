@@ -194,7 +194,7 @@ graph LR
 - `chat_model()` 帶 `timeout=CHAT_TIMEOUT_SECONDS`（30 秒，單次請求），逾時歸 error。`model_settings()` 不帶逾時：記憶抽取的 Gemma 要 18～55 秒以上，由 `EXTRACT_TIMEOUT_SECONDS` 限制。
 - Gemini key 第一次讀取後快取在行程裡，在 DB 換 key（例如外洩後重發）要重啟 bot 才生效。
 - `reply_agent` 建立時不帶模型（`Agent(None)`），每次 run 傳 `chat_model()`；`agent.override(model=...)` 的優先權高於 run 傳入的模型。
-- 送給模型的對話文字以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後。內容的成員 mention 換成 `@顯示名稱`，頻道與身分組 mention 寫成名稱加原始 mention（`#公告 <#id>`、`@直播 <@&id>`），設定類 tool 從這裡取得 ID。
+- 送給模型的對話文字分成兩段：`# 頻道裡其他人的訊息`，與 `# 你和發話者的對話`（回覆鏈、發話者的訊息、bot 回覆發話者的訊息），各段依時間排序，沒有其他人的訊息時省略第一段。小模型在一整段混排的紀錄裡接不上發話者的前文。以 `【觸發訊息】`、`【觸發訊息回覆的訊息】` 前綴標出這兩則，嵌入訊息的標題與說明以 `（嵌入訊息）` 附在內容後。內容的成員 mention 換成 `@顯示名稱`，頻道與身分組 mention 寫成名稱加原始 mention（`#公告 <#id>`、`@直播 <@&id>`），設定類 tool 從這裡取得 ID。
 - `BlockedEvent.channel_id` 與 `Exchange.channel_id` 一樣記實際頻道 ID（thread 時是 thread ID）；`Exchange.reply_content` 記實際送出的內容（含告知小字）。
 - 觸發的頻道類型限文字頻道、語音與舞台頻道的文字聊天、討論串（`agent.ChatChannel`）。
 - 未開放的伺服器不為了判斷「是否回覆 bot」去 `fetch_message`；只有回覆鏈第一層不在快取時才 fetch。
@@ -1139,7 +1139,7 @@ graph LR
 - [x] 成員 `/memory off` 期間講的對話，在分析前重新開啟記憶也不進分析。
 - [x] 主動插話的紀錄不產生話題。
 - [x] 話題開頭的紀錄已超過 30 天時標「略過」，不呼叫模型。
-- [x] 部署前的對話不產生話題。
+- [x] 部署前的對話也產生話題並分析。
 - [x] 有多個待分析話題時，一次 `run_once` 最多呼叫分析模型一次，送出的對話內容不超過 4,000 字。
 - [x] 分析不增加 `ai_usage_daily` 與 `ai_key_usage_daily`。
 - [x] 429 不計次數，該話題下一輪再試，回應帶 `retry_after` 時在那段時間內不呼叫分析模型；其他可重試的失敗依 5 分、30 分、2 小時退避，第 4 次仍失敗標「分析失敗」；被 safety 擋下或超過模型長度上限直接標「分析失敗」，不寫可疑事件。
@@ -1151,11 +1151,11 @@ graph LR
 **實作設計**
 - 資料：
   - 新表 `ai_topic`（自動建立）：`id`（`BigInteger`、`Identity()`）PK、`guild_id`、`channel_id`、`started_at`、`ended_at`、`row_count`（話題內全部紀錄數）、`exchange_count`（送進分析的則數）、`config_version`（話題中第一個非空值）、`mixed_version`（話題內出現兩個以上版本）、`analyzer_version`、`status`（`pending`、`done`、`skipped`、`failed`）、`attempts`、`next_attempt_at`、`resolved`（`yes`、`no`、`unclear`）、`corrected`、`dissatisfied`、`category`（`none`、`tool`、`persona`、`knowledge`、`other`）、`summary`、`analyzed_at`；分析欄位在 `done` 之前為 null。索引 `ended_at`、`(guild_id, ended_at)`。
-  - `ai_message_log` 加 `topic_id`（`BigInteger`）與 `analysis_excluded`（`Boolean`，nullable）。`topic_id` 為 0 表示不分析的紀錄：部署前的紀錄與主動插話。停掉 bot、執行下列 SQL、再啟動新版：
+  - `ai_message_log` 加 `topic_id`（`BigInteger`）與 `analysis_excluded`（`Boolean`，nullable）。`topic_id` 為 0 表示不分析的紀錄，即主動插話。停掉 bot、執行下列 SQL、再啟動新版：
 
     ```sql
     ALTER TABLE ai_chat.ai_message_log ADD COLUMN topic_id bigint, ADD COLUMN analysis_excluded boolean;
-    UPDATE ai_chat.ai_message_log SET topic_id = 0;
+    UPDATE ai_chat.ai_message_log SET topic_id = 0 WHERE kind = 'proactive';
     CREATE INDEX ix_ai_message_log_unassigned ON ai_chat.ai_message_log (channel_id, at) WHERE topic_id IS NULL;
     ```
   - `AIMessageLog.__table_args__` 宣告同名、同條件的 partial index，讓 `create_all` 建出的 DB 一致。
@@ -1186,7 +1186,7 @@ graph LR
   - 多人話題裡有人 `/memory off`，只拿掉該成員的對話，其餘照常分析；整段只有該成員時才略過。
   - 成員之後才 `/memory off`，已產生的分析結果不回刪；`/memory off` 的說明寫明之後的對話不納入分析。
   - 所有成員下一次得到回覆時看一次分析保留期告知。
-  - 只分析部署之後的紀錄。
+  - 部署前的紀錄也分析。
   - 沒有問題的話題類別記「無」。
   - 問題類別「tool」由程式依 tool 紀錄判定：有失敗的呼叫，或有呼叫且未解決。
   - 話題中途換版本時算第一個非空的版本並標記混版，版本比較不計這些話題。
@@ -1200,7 +1200,7 @@ graph LR
 - 主動插話的紀錄不分析：插話沒有告知，也沒有設定版本。要分析時得先定義這兩項。
 - 判斷結果是模型的推測，擁有者要點進原文確認（A-23）。
 - `analyzer_version` 欄不限長度。`analyzed_at` 與判斷欄位只在 `done` 有值；`skipped` 的 `exchange_count` 是 0。
-- 「部署前的對話不產生話題」靠部署時的 `UPDATE ... SET topic_id = 0`。
+- 部署前的成員沒看過分析告知，那些紀錄照樣分析，這是使用者的決定。
 
 **進度**：部分完成（2026-12-11）
 - commit：e4881f54、7b6660d3、d353c826、f3770d6b（驗收測試）

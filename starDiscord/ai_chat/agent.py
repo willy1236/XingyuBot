@@ -19,7 +19,7 @@ from pydantic_ai.models import ModelRequestContext
 from starlib.ai_chat import config_version, memory, persona
 from starlib.ai_chat.model import CHAT_TIMEOUT_SECONDS, MODEL_NAME, model_settings
 
-from . import off_loop, tools
+from . import context, off_loop, tools
 from .deps import ChatChannel, ChatDeps
 from .tools.mcserver import serves_mcserver
 
@@ -206,8 +206,11 @@ def situation(deps: ChatDeps) -> str:
             f"- 你在 Discord 伺服器「{deps.guild.name}」的{where}，"
             f"以帳號「{me.display_name}」（ID {me.id}）發言。"
             "對話紀錄裡標成這個帳號的訊息，是你自己說過的話。",
-            f"- 只回覆標有「【觸發訊息】」的那一則，對象是「{speaker.display_name}」（ID {speaker.id}）。"
-            "其他訊息只是背景，不要回應其他人的話。",
+            f"- 你要回覆標有「【觸發訊息】」的那一則，對象是「{speaker.display_name}」（ID {speaker.id}）。",
+            f"- 「{context.CONVERSATION_HEADING.lstrip('# ')}」是你們正在進行的對話，觸發訊息是它的最新一句。"
+            "接著前文理解對方的意思：省略的主詞、「那這個呢」「剛剛那個」都指前文提過的事，"
+            "不要要求對方重講前文已經說過的內容。",
+            f"- 「{context.CHANNEL_HEADING.lstrip('# ')}」是頻道裡的其他對話，對方提到時拿來參考，但不要主動回應那些人。",
             "- 直接輸出要送出的訊息內容，不要加「[名稱 (ID)]」這類前綴。",
         ]
     )
