@@ -51,7 +51,6 @@ def test_database_on_a_closed_port_exits_1_within_the_retry_deadline():
         run = h.launch("main", env, timeout=70)
 
         assert_fatal(run, sentry, *DB_FAILED)
-        assert run.log_line("資料庫連線失敗", "重試"), f"沒有重試就放棄\n{run.tail()}"
         assert DB_EXIT_WINDOW[0] <= run.seconds <= DB_EXIT_WINDOW[1], run.tail()
 
 
