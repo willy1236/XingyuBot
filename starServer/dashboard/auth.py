@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from urllib.parse import urlencode
 
 import discord
 from fastapi import APIRouter, Depends
@@ -24,6 +25,7 @@ from starlib.oauth import DiscordOAuth
 
 from . import config
 from .db import run_db
+from .errors import NOT_CONFIGURED
 from .session import (
     SESSION_COOKIE,
     DiscordSessionInfo,
@@ -87,6 +89,14 @@ def sanitize_origin(value: str | None) -> str:
     return config.frontend_url()
 
 
+def login_page(origin: str, notice: str, next: str | None = None) -> RedirectResponse:
+    """導回前端登入頁並以 notice 說明原因。"""
+    query = {"notice": notice}
+    if next is not None:
+        query["next"] = next
+    return RedirectResponse(url=f"{origin}/dashboard-login?{urlencode(query)}")
+
+
 def encode_cookie(cookie: OAuthCookie) -> str:
     return base64.urlsafe_b64encode(cookie.model_dump_json(exclude_none=True).encode()).decode()
 
@@ -120,9 +130,13 @@ async def new_discord_oauth(scopes: list[str] | None = None) -> DiscordOAuth:
 # ====== 登入入口 ======
 @to_router.get("/to/dashboard-login")
 async def to_dashboard_login(next: str | None = None, origin: str | None = None):
-    async with await new_discord_oauth(LOGIN_SCOPES) as auth:
-        url, state = auth.get_authorization_url()
-    cookie = OAuthCookie(state=state, purpose="login", next=sanitize_next(next), origin=sanitize_origin(origin))
+    next, origin = sanitize_next(next), sanitize_origin(origin)
+    try:
+        async with await new_discord_oauth(LOGIN_SCOPES) as auth:
+            url, state = auth.get_authorization_url()
+    except FeatureNotConfiguredError:
+        return login_page(origin, NOT_CONFIGURED, next)
+    cookie = OAuthCookie(state=state, purpose="login", next=next, origin=origin)
     response = RedirectResponse(url=url)
     response.set_cookie(
         OAUTH_COOKIE, encode_cookie(cookie), max_age=OAUTH_COOKIE_MAX_AGE, httponly=True, secure=True, samesite="lax"
@@ -165,7 +179,7 @@ async def _handle_login(request: Request, cookie: OAuthCookie) -> Response:
             await auth.exchange_code(code)
             user = await auth.get_me()
     except FeatureNotConfiguredError:
-        raise  # 交給 503 handler，不轉成 400 也不送 Sentry
+        return login_page(cookie.origin, NOT_CONFIGURED, cookie.next)
     except Exception as exc:
         capture_exception_safe(exc, tags={"service": "website", "source": "dashboard_login"})
         log.exception("Dashboard login failed: %s", exc)

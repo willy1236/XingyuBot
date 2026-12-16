@@ -24,8 +24,17 @@ from starlib.providers.social.models import TwitchUser
 from starlib.utils import nowtz
 
 from . import config
-from .auth import OAUTH_COOKIE_MAX_AGE, OAuthCookie, decode_cookie, encode_cookie, sanitize_next, sanitize_origin
+from .auth import (
+    OAUTH_COOKIE_MAX_AGE,
+    OAuthCookie,
+    decode_cookie,
+    encode_cookie,
+    login_page,
+    sanitize_next,
+    sanitize_origin,
+)
 from .db import run_db
+from .errors import NOT_CONFIGURED
 from .session import SESSION_COOKIE, TwitchIdentity, create_session, set_session_cookie
 
 log = logging.getLogger(__name__)
@@ -66,9 +75,13 @@ async def new_twitch_oauth(scopes: list[str] | None = None) -> TwitchOAuth:
 @to_router.get("/to/dashboard-twitch-login")
 async def to_dashboard_twitch_login(next: str | None = None, origin: str | None = None):
     # scope 為空：只識別身分，不要求任何權限
-    async with await new_twitch_oauth([]) as auth:
-        url, state = auth.get_authorization_url()
-    cookie = OAuthCookie(state=state, purpose="login", next=sanitize_next(next), origin=sanitize_origin(origin))
+    next, origin = sanitize_next(next), sanitize_origin(origin)
+    try:
+        async with await new_twitch_oauth([]) as auth:
+            url, state = auth.get_authorization_url()
+    except FeatureNotConfiguredError:
+        return login_page(origin, NOT_CONFIGURED, next)
+    cookie = OAuthCookie(state=state, purpose="login", next=next, origin=origin)
     return redirect_to_twitch(url, cookie)
 
 
@@ -139,10 +152,10 @@ def record_channel(user: TwitchUser, state: str | None = None) -> None:
 
 async def _handle_login(request: Request, cookie: OAuthCookie) -> Response:
     params = request.query_params
-    login_page = RedirectResponse(url=f"{cookie.origin}/dashboard-login")
+    failed = RedirectResponse(url=f"{cookie.origin}/dashboard-login")
     code = params.get("code")
     if params.get("error") or not code:
-        return login_page
+        return failed
 
     try:
         # 只換身分：不呼叫 save_token_to_db，沒有 scope 的 token 會蓋掉已啟用頻道的完整 token
@@ -151,11 +164,11 @@ async def _handle_login(request: Request, cookie: OAuthCookie) -> Response:
             user = await auth.get_me()
         session_id = await run_db(lambda: _create_login_session(user, request.cookies.get(SESSION_COOKIE)))
     except FeatureNotConfiguredError:
-        raise  # 交給共用的 503 handler，不轉成登入失敗也不送 Sentry
+        return login_page(cookie.origin, NOT_CONFIGURED, cookie.next)
     except Exception as exc:
         capture_exception_safe(exc, tags={"service": "website", "source": "dashboard_twitch_login"})
         log.exception("Dashboard Twitch login failed: %s", exc)
-        return login_page
+        return failed
 
     log.info("Dashboard Twitch login: %s (%s)", user.login, user.id)
     # 落地頁是 next（預設 /dashboard）：「我的」是所有登入方式共通的入口，有什麼就看什麼，不直接導到頻道頁

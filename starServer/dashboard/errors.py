@@ -8,6 +8,9 @@ from fastapi.responses import JSONResponse
 
 from starlib.exceptions import FeatureNotConfiguredError
 
+#: 缺憑證的代碼：fetch 的 API 放在 503 的 error；整頁導覽放在導回前端頁面的 notice
+NOT_CONFIGURED = "feature_not_configured"
+
 
 class DashboardError(Exception):
     def __init__(self, status: int, code: str, **extra):
@@ -26,8 +29,8 @@ async def _dashboard_error_handler(request: Request, exc: DashboardError):
 
 
 async def _not_configured_handler(request: Request, exc: FeatureNotConfiguredError):
-    # 不分路徑：/to/dashboard-login、/docs 等後台以外的端點也用同一個格式
-    return error_response(503, "feature_not_configured")
+    # 不分路徑：/docs 等後台以外的端點也用同一個格式。整頁跳轉的後台入口在路由內接住，不會走到這裡
+    return error_response(503, NOT_CONFIGURED)
 
 
 async def _validation_error_handler(request: Request, exc: RequestValidationError):

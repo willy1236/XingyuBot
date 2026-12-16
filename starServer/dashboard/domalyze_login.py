@@ -30,7 +30,7 @@ from starlib.identity import Account, DirectoryUnavailable
 from starlib.identity.resolver import get_directory
 
 from . import config
-from .auth import avatar_url, sanitize_next, sanitize_origin
+from .auth import avatar_url, login_page, sanitize_next, sanitize_origin
 from .db import run_db
 from .discord_users import fetch_discord_user
 from .errors import DashboardError
@@ -52,13 +52,6 @@ _http_transport = None
 
 
 # ====== 導回登入頁 ======
-def _login_page(origin: str, notice: str, next: str | None = None) -> RedirectResponse:
-    query = {"notice": notice}
-    if next:
-        query["next"] = next
-    return RedirectResponse(url=f"{origin}/dashboard-login?{urlencode(query)}")
-
-
 def _set_cookie(response: Response, name: str, value: str) -> None:
     response.set_cookie(name, value, max_age=FLOW_MAX_AGE, httponly=True, secure=True, samesite="lax")
 
@@ -239,7 +232,7 @@ async def to_dashboard_domalyze_login(next: str | None = None, origin: str | Non
         discovery = await _get_discovery()
     except Exception as exc:
         log.warning("Domalyze login: discovery failed: %r", exc)
-        return _login_page(origin, "domalyze_unavailable", next)
+        return login_page(origin, "domalyze_unavailable", next)
 
     verifier = generate_token(48)
     async with _oauth_client() as client:
@@ -261,7 +254,7 @@ async def _handle_callback(request: Request, cookie: OidcCookie | None) -> Respo
     params = request.query_params
     state = params.get("state")
     if cookie is None or state is None or not hmac.compare_digest(cookie.state.encode(), state.encode()):
-        return _login_page(
+        return login_page(
             config.frontend_url() if cookie is None else cookie.origin,
             "domalyze_expired",
             None if cookie is None else cookie.next,
@@ -270,27 +263,27 @@ async def _handle_callback(request: Request, cookie: OidcCookie | None) -> Respo
 
     code = params.get("code")
     if params.get("error") == "access_denied":
-        return _login_page(origin, "domalyze_denied", next)
+        return login_page(origin, "domalyze_denied", next)
     if params.get("error") or not code:
-        return _login_page(origin, "domalyze_unavailable", next)
+        return login_page(origin, "domalyze_unavailable", next)
 
     try:
         account_id = await _account_id_from_code(code, cookie.verifier)
         resolved = await get_directory().find_by_account_id(account_id)
     except DirectoryUnavailable:
-        return _login_page(origin, "domalyze_unavailable", next)
+        return login_page(origin, "domalyze_unavailable", next)
     except Exception as exc:
         capture_exception_safe(exc, tags={"service": "website", "source": "dashboard_domalyze_login"})
         log.exception("Dashboard domalyze login failed: %s", exc)
-        return _login_page(origin, "domalyze_unavailable", next)
+        return login_page(origin, "domalyze_unavailable", next)
 
     account = None if resolved is None else resolved.account
     if account is None or account.suspended:
-        return _login_page(origin, "domalyze_denied", next)
+        return login_page(origin, "domalyze_denied", next)
     old_session_id = request.cookies.get(SESSION_COOKIE)
     if not account.discord_ids:
         if not account.twitch_passports:
-            return _login_page(origin, "domalyze_no_discord", next)
+            return login_page(origin, "domalyze_no_discord", next)
         session_id = await _start_discordless_session(account, old_session_id)
         response = RedirectResponse(url=f"{origin}{next}")
         set_session_cookie(response, session_id)

@@ -15,7 +15,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from . import auth
 from .db import run_db
-from .errors import DashboardError
+from .errors import NOT_CONFIGURED, DashboardError
 from .guilds import bot_guild_ids, can_enter, guild_perms
 from .session import SESSION_COOKIE, lookup_session
 
@@ -39,6 +39,11 @@ def invite_redirect(url: str, state: str, origin: str | None) -> RedirectRespons
         samesite="lax",
     )
     return response
+
+
+def invite_unavailable_redirect(origin: str | None) -> RedirectResponse:
+    """缺 Discord OAuth 時，從後台發起的邀請導回伺服器清單。"""
+    return RedirectResponse(url=f"{auth.sanitize_origin(origin)}/dashboard/guilds?notice={NOT_CONFIGURED}")
 
 
 def _login_redirect(origin: str) -> RedirectResponse:
