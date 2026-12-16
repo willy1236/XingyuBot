@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from starlib import twitch_speech_check, twitch_tokens
+from starlib.database import APIType
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.messaging import cache_invalidation, rpc
 from starlib.twitch_speech_check import TemplateCheck
 from starlib.twitch_tokens import TokenInvalid
@@ -122,8 +124,14 @@ async def bot_status() -> BotStatus | BotOffline:
 
 
 async def broadcaster_token(twitch_id: int) -> str | TokenInvalid:
-    """實況主的 Twitch token，快過期時先續期。DB 工作走後台專屬的 executor（`run_db`），不佔 asyncio 預設 executor。不 raise。"""
-    return await run_db(lambda: twitch_tokens.broadcaster_token_blocking(twitch_id))
+    """實況主的 Twitch token，快過期時先續期。DB 工作走後台專屬的 executor（`run_db`），不佔 asyncio 預設 executor。
+
+    沒設定實況主授權的 Twitch 應用程式時拋 `FeatureNotConfiguredError`（由共用 handler 回 503），其他失敗回 `TokenInvalid`。
+    """
+    token = await run_db(lambda: twitch_tokens.broadcaster_token_blocking(twitch_id))
+    if isinstance(token, TokenInvalid) and token.reason == "not_configured":
+        raise FeatureNotConfiguredError(APIType.Twitch, twitch_tokens.BROADCASTER_CLIENT_SEQ)
+    return token
 
 
 async def broadcaster_credentials(twitch_id: int) -> tuple[str, str] | TokenInvalid:
@@ -135,7 +143,7 @@ async def broadcaster_credentials(twitch_id: int) -> tuple[str, str] | TokenInva
 
 
 async def check_template(twitch_id: int, template: str) -> TemplateCheck:
-    """檢查實況主寫的模板會不會被頻道 AutoMod 擋下（ok、blocked、unavailable），不 raise。
+    """檢查實況主寫的模板會不會被頻道 AutoMod 擋下（ok、blocked、unavailable）；只有功能未設定會拋 `FeatureNotConfiguredError`。
 
     W-05～W-07 的儲存端點先呼叫它：blocked 回 422 automod_blocked，unavailable 回 503 automod_unavailable。
     token 與 client id 的 DB 查詢走後台專屬的 executor。

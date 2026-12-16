@@ -9,6 +9,7 @@ from discord.ext import commands
 from starlib import BotEmbed, guild_membership, sclient
 from starlib.database import NotifyChannelType
 from starlib.instance import *
+from starlib.instance import guild_registration
 from starlib.message_content import from_message, to_json
 from starlib.messaging import get_bus
 from starlib.utils import nowtz
@@ -40,8 +41,6 @@ def poll_id_of_button(custom_id: str | None) -> int | None:
 
 
 keywords = {}
-
-guild_registration = sclient.sqldb.get_raw_registrations() if sclient.sqldb else {}
 
 
 def check_registration(member: discord.Member):

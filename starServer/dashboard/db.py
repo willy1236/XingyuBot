@@ -11,13 +11,21 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
 
+from fastapi import Request
+
 from starlib import sqldb
+from starlib.runtime import Runtime
 
 MAX_WORKERS = 3
 
 _executor = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix="dashboard-db")
 _busy = 0
 _busy_lock = threading.Lock()
+
+
+def get_runtime(request: Request) -> Runtime:
+    """端點以 `Depends(get_runtime)` 取得依賴；`app.state.runtime` 由 `WebsiteThread` 設定。"""
+    return request.app.state.runtime
 
 
 class ExecutorStats(TypedDict):

@@ -13,6 +13,7 @@ from starlib.utils import get_arp_list
 from starlib.utils.map import sunmon_area
 
 from ..extension import Cog_Extension
+from ..uiElement.base_view import BaseView
 
 
 class MyModal(discord.ui.Modal):
@@ -32,7 +33,7 @@ class MyModal(discord.ui.Modal):
 map_dict = {"0": "⬛", "1": "◻️", "2": "🟨"}
 
 
-class RPG_advanture_panel(discord.ui.View):
+class RPG_advanture_panel(BaseView):
     def __init__(self):
         super().__init__()
         self.map_l = 14
@@ -125,7 +126,7 @@ class MySelectMenus(discord.ui.Select):
         await interaction.response.send_message(f"Added role: {','.join(lst)}", ephemeral=True)
 
 
-class MySelectMenusView(discord.ui.View):
+class MySelectMenusView(BaseView):
     def __init__(self, bot: discord.Bot, guild_id: int, role_ids: list[int]):
         super().__init__()
         select = MySelectMenus(bot, guild_id, role_ids)

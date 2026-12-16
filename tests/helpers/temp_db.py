@@ -1,20 +1,23 @@
 """pytest 每次執行專用的暫時資料庫：`<原 DB 名>_test_<隨機碼>`，session 結束刪除。
 
-`starlib.database` 在 import 時就依設定連線並 `create_all`，所以 `redirect()` 必須在任何 starlib import 之前呼叫；
-它只改 `DB_NAME` 環境變數（pydantic-settings 的環境變數優先於 .env 檔），不動產品程式碼。
+`init_runtime()` 建立它並以 `Entry.TEST` 初始化 runtime。`DB_NAME` 環境變數一併指過去，
+測試開的子 process 即使依設定連線，也碰不到開發資料庫。
 """
 
 from __future__ import annotations
 
 import atexit
-import importlib.util
 import os
 import secrets
-from pathlib import Path
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.pool import NullPool
+
+if TYPE_CHECKING:
+    from starlib.runtime import Runtime
 
 #: 建立與清理暫時資料庫時互斥用的 advisory lock key（任意固定值）
 _LOCK_KEY = 0x5354_4442_5445_5354 & 0x7FFF_FFFF_FFFF_FFFF
@@ -23,15 +26,6 @@ _admin: Engine | None = None
 _keeper: Connection | None = None
 _name: str | None = None
 _source: URL | None = None
-
-
-def _load_settings():
-    """直接載入 starlib/settings.py：經由 `starlib` package import 會觸發連線，那時 DB_NAME 還沒改。"""
-    path = Path(__file__).resolve().parents[2] / "starlib" / "settings.py"
-    spec = importlib.util.spec_from_file_location("_temp_db_settings", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.get_settings()
 
 
 def assert_test_database(name: str | None) -> None:
@@ -67,13 +61,24 @@ def _drop_stale(conn: Connection, prefix: str) -> None:
             pass
 
 
-def redirect() -> str:
+def init_runtime(prepare_db: Callable) -> Runtime:
+    """建立暫時資料庫並初始化 runtime。"""
+    from starlib import runtime
+
+    name = _redirect()
+    url = _source.set(database=name).render_as_string(hide_password=False)
+    return runtime.init(runtime.Entry.TEST, database_url=url, prepare_db=prepare_db)
+
+
+def _redirect() -> str:
     """建立暫時資料庫並把 DB_NAME 指過去，回傳名稱；同一個 process 只建一次。"""
     global _admin, _keeper, _name, _source
     if _name is not None:
         return _name
 
-    settings = _load_settings()
+    from starlib.settings import get_settings
+
+    settings = get_settings()
     prefix = f"{settings.DB_NAME}_test_"
     name = prefix + secrets.token_hex(6)
     assert_test_database(name)
@@ -110,7 +115,7 @@ def redirect() -> str:
 def source_readonly() -> Engine:
     """原 DB（如 stardb）的唯讀 engine：連線層設 default_transaction_read_only，任何寫入或 DDL 都會被 Postgres 拒絕。"""
     if _source is None:
-        raise RuntimeError("redirect() 還沒呼叫")
+        raise RuntimeError("init_runtime() 還沒呼叫")
     return create_engine(_source, poolclass=NullPool, connect_args={"options": "-c default_transaction_read_only=on"})
 
 

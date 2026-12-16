@@ -18,6 +18,7 @@ from starlib.utils import ChoiceList, base64_to_buffer, find_radmin_vpn_network,
 from ..checks import has_vip, is_vip_admin, mcserver_operator
 from ..command_options import *
 from ..extension import Cog_Extension
+from ..uiElement.base_view import BaseView
 from ..uiElement.view import McServerPanel, VIPAuditView, VIPView
 
 log = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ class BotUpdateModal(discord.ui.Modal):
         await msg.edit_original_response(content=f"已向{send_success}/{len(channels)}個頻道發送公告")
 
 
-class BotPanel(discord.ui.View):
+class BotPanel(BaseView):
     def __init__(self, bot):
         super().__init__()
         self.bot: DiscordBot = bot

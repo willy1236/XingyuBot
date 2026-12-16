@@ -28,8 +28,31 @@ Twitch EventSub webhook 仍聽 port 14001，改由 Twitch bot 的 process 提供
 - 新增 `xingyubot-twitch.service`：`ExecStart=/srv/XingyuBot/scripts/run_twitch.sh`，`User`、`WorkingDirectory`、`EnvironmentFile` 與 `xingyubot.service` 相同。
 - 兩個 unit 都設 `Restart=on-failure`。Twitch bot 放棄重連、啟動失敗、未捕捉例外時以 exit code 1 結束，靠它重啟；收到 SIGTERM 正常收尾後以 0 結束。
 - 兩個 unit 都不 `Requires=` Redis：Redis 沒開時 bot 照常啟動，之後自動重連。可以加 `After=` Redis 的 unit 讓開機時 Redis 先起來。
+- 兩個 unit 的啟動順序與重啟間隔照下一節設定。
 - 兩個 unit 之間沒有依賴，要能只重啟其中一個。
 - 兩個 unit 都在 `ExecStartPre` 做 `git pull` 時，同時重啟會搶同一個 repo 的 git lock。建議 `xingyubot-twitch.service` 加 `After=xingyubot.service`，同一次 `systemctl restart` 兩個時依序執行 `ExecStartPre`；`run_*.sh` 裡的 `uv sync` 由 uv 自己的鎖處理並行。
+
+### 啟動順序與重啟間隔
+
+兩個 unit 都設定：
+
+```ini
+[Unit]
+After=postgresql.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Restart=on-failure
+RestartSec=10
+```
+
+資料庫連不上、缺少必須憑證或登入被拒時，bot 以 exit code 1 結束，原因寫在 log 與 Sentry：
+
+| 情況 | 效果 |
+|---|---|
+| 缺少必須憑證或登入被拒 | 每次啟動立刻失敗，約每 10 秒一次，2 分鐘內達 5 次後停止重啟，不會無限送出 Sentry。人工補上憑證後 `systemctl reset-failed`，再啟動 |
+| 資料庫暫時連不上 | 每次啟動重試 25～45 秒才結束，加上重啟間隔，2 分鐘內不到 5 次，持續重啟到資料庫恢復 |
 
 ### 環境變數
 

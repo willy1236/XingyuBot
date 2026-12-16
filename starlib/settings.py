@@ -1,3 +1,4 @@
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -8,16 +9,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class AppSettings(BaseSettings):
     APP_ENV: str = "development"
-    BOT_CODE: str
+    # BOT_CODE 與 DB_* 缺值時由 starlib.runtime.init() 回報；import 時只讀設定，不能因此失敗
+    BOT_CODE: str | None = None
 
     LOG_LEVEL: str | int = "INFO"
     API_WEBSITE: bool = False
 
-    DB_HOST: str
-    DB_PORT: int
-    DB_USER: str
-    DB_PASSWORD: str
-    DB_NAME: str
+    DB_HOST: str | None = None
+    DB_PORT: int | None = None
+    DB_USER: str | None = None
+    DB_PASSWORD: str | None = None
+    DB_NAME: str | None = None
 
     ZEROTIER_NETWORK_ID: str
     NETBIRD_API_URL: str = "https://api.netbird.io"
@@ -59,6 +61,16 @@ class AppSettings(BaseSettings):
     DASHBOARD_OIDC_ISSUER: str = "https://auth.domalyze.net"
 
     # SENTRY_* 由 sentry_bootstrap 在載入設定前直接讀環境變數，不放在這裡
+
+    @field_validator("LOG_LEVEL")
+    @classmethod
+    def _require_known_log_level(cls, value: str | int) -> int | str:
+        # 環境變數一律是字串，而 logging 只認大寫名稱與整數
+        if isinstance(value, int) or value.isdigit():
+            return int(value)
+        if value.upper() not in logging.getLevelNamesMapping():
+            raise ValueError(f"不認得的 log 等級 {value!r}")
+        return value.upper()
 
     @field_validator("DASHBOARD_FRONTEND_URL")
     @classmethod
@@ -114,6 +126,7 @@ def _resolve_env_file() -> Path | None:
 
 @lru_cache(maxsize=1)
 def get_settings() -> AppSettings:
+    """讀設定的唯一入口。任何來源解析或驗證失敗都拋 RuntimeError，訊息不含設定值。"""
     env_file = _resolve_env_file()
     kwargs: dict[str, str] = {}
     if env_file is not None:
@@ -122,4 +135,13 @@ def get_settings() -> AppSettings:
     try:
         return AppSettings(**kwargs)
     except ValidationError as exc:
+        # pydantic 的預設訊息會帶出輸入值，model validator 的錯誤更會帶出整份設定
+        errors = "; ".join(
+            f"{'.'.join(map(str, e['loc']))}: {e['msg']}".removeprefix(": ")
+            for e in exc.errors(include_url=False, include_input=False)
+        )
+        # 不串接原例外，否則 traceback 與 Sentry 仍看得到輸入值
+        raise RuntimeError(f"Invalid environment settings: {errors}") from None
+    except (ValueError, OSError) as exc:
+        # SettingsError（清單欄位不是合法 JSON）與 env 檔讀不到、解不開
         raise RuntimeError(f"Invalid environment settings: {exc}") from exc

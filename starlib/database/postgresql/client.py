@@ -15,6 +15,7 @@ import discord
 from google.oauth2.credentials import Credentials
 from sqlalchemy import Engine, String, and_, cast, desc, event, exists, func, not_, or_, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 # from sqlalchemy.orm import Session as ALSession
@@ -27,6 +28,7 @@ from starlib.settings import get_settings
 from starlib.utils import convert_tz, nowtz
 
 from .cache import CacheStore
+from .credential_map import REQUIRED_FIELDS
 from .enums import *
 from .models import *
 from .rpg import *
@@ -2753,32 +2755,26 @@ class TokensRepository(BaseRepository):
         result = self.session.exec(stmt).one_or_none()
         return result
 
-    def get_identifier_secret(self, source: APIType, source_seq: int = 1):
+    def _read_credential(self, model, reader: str, source: APIType, source_seq: int):
+        """憑證不存在或必要欄位是空字串，都拋 `FeatureNotConfiguredError`。"""
         stmt = (
-            select(IdentifierSecret)
-            .join(Credential, IdentifierSecret.credential_id == Credential.id)
+            select(model)
+            .join(Credential, model.credential_id == Credential.id)
             .where(Credential.source == source, Credential.source_seq == source_seq)
         )
-        result = self.session.exec(stmt).one()
+        result = self.session.exec(stmt).one_or_none()
+        if result is None or not all(getattr(result, field) for field in REQUIRED_FIELDS[reader]):
+            raise FeatureNotConfiguredError(source, source_seq)
         return result
+
+    def get_identifier_secret(self, source: APIType, source_seq: int = 1):
+        return self._read_credential(IdentifierSecret, "get_identifier_secret", source, source_seq)
 
     def get_access_token(self, source: APIType, source_seq: int = 1):
-        stmt = (
-            select(AccessToken)
-            .join(Credential, AccessToken.credential_id == Credential.id)
-            .where(Credential.source == source, Credential.source_seq == source_seq)
-        )
-        result = self.session.exec(stmt).one()
-        return result
+        return self._read_credential(AccessToken, "get_access_token", source, source_seq)
 
     def get_oauth_client(self, source: APIType, source_seq: int = 1):
-        stmt = (
-            select(OAuthClient)
-            .join(Credential, OAuthClient.credential_id == Credential.id)
-            .where(Credential.source == source, Credential.source_seq == source_seq)
-        )
-        result = self.session.exec(stmt).one()
-        return result
+        return self._read_credential(OAuthClient, "get_oauth_client", source, source_seq)
 
     def get_oauth_token(self, user_id: str, credential_id: int):
         stmt = select(OAuthToken).where(OAuthToken.client_credential_id == credential_id, OAuthToken.user_id == user_id)
@@ -2795,13 +2791,7 @@ class TokensRepository(BaseRepository):
         return result
 
     def get_websub_config(self, source: APIType, source_seq: int = 1):
-        stmt = (
-            select(WebSubConfig)
-            .join(Credential, WebSubConfig.credential_id == Credential.id)
-            .where(Credential.source == source, Credential.source_seq == source_seq)
-        )
-        result = self.session.exec(stmt).one()
-        return result
+        return self._read_credential(WebSubConfig, "get_websub_config", source, source_seq)
 
 
 class CacheRepository(BaseRepository):
@@ -3684,22 +3674,14 @@ class SQLRepository(
         self.cache.voice_time_counter.load(self.get_voice_time_counter_guilds())
 
 
-def create_sqldb() -> SQLRepository:
+#: 每個位址的連線 timeout（秒）；重試的時間預算依它計算
+CONNECT_TIMEOUT = 3
+
+
+def create_sqldb(url: str | URL) -> SQLRepository:
+    """連資料庫、建 schema 與資料表。失敗時拋出例外，重試由呼叫端決定。"""
+    engine = create_engine(url, echo=False, pool_pre_ping=True, connect_args={"connect_timeout": CONNECT_TIMEOUT})
     try:
-        from sqlalchemy.engine import URL
-
-        settings = get_settings()
-
-        connection_url = URL.create(
-            drivername="postgresql+psycopg",
-            username=settings.DB_USER,
-            password=settings.DB_PASSWORD,
-            host=settings.DB_HOST,
-            port=settings.DB_PORT,
-            database=settings.DB_NAME,
-        )
-        engine = create_engine(connection_url, echo=False, pool_pre_ping=True)
-
         schemas = {table.schema for table in SQLModel.metadata.tables.values() if table.schema}
         with engine.connect() as conn:
             for schema in schemas:
@@ -3707,21 +3689,18 @@ def create_sqldb() -> SQLRepository:
             conn.commit()
 
         SQLModel.metadata.create_all(engine)
-        session_factory = scoped_session(
-            sessionmaker(bind=engine, class_=Session, autoflush=True, expire_on_commit=True)
-        )
-        sqlrepository = SQLRepository(engine, session_factory)
+    except Exception:
+        engine.dispose()
+        raise
 
-        name = sqlrepository.engine.dialect.name
-        version = sqlrepository.engine.dialect.server_version_info
-        db_user = sqlrepository.engine.name
-        db_host = sqlrepository.engine.url.host
-        log.info(
-            "SQL connect: online",
-            extra={"dialect": name, "version": version, "db_user": db_user, "db_host": db_host},
-        )
-    except Exception as e:
-        sqlrepository = None
-        log.exception("SQL connect: offline", exc_info=e)
-
-    return sqlrepository  # pyright: ignore[reportReturnType]
+    session_factory = scoped_session(sessionmaker(bind=engine, class_=Session, autoflush=True, expire_on_commit=True))
+    log.info(
+        "SQL connect: online",
+        extra={
+            "dialect": engine.dialect.name,
+            "version": engine.dialect.server_version_info,
+            "db_user": engine.name,
+            "db_host": engine.url.host,
+        },
+    )
+    return SQLRepository(engine, session_factory)

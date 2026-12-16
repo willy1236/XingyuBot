@@ -281,7 +281,7 @@ def chatbot(monkeypatch):
     """載入 twitch_bot.events；替換 bus 與 chat，記錄呼叫順序。"""
     from starlib import sclient
 
-    monkeypatch.setattr(type(sclient.sqldb), "get_bot_join_channel_all", lambda self: {})
+    monkeypatch.setattr(sclient.sqldb, "get_bot_join_channel_all", lambda: {})
     from starServer.twitch_bot import events as module
     from starServer.twitch_bot import state
 

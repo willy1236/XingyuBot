@@ -3,11 +3,12 @@
 處理資料庫連線與操作。
 """
 
-from .postgresql.client import create_sqldb
+from ..runtime import database_proxy
 from .postgresql.enums import *
 from .postgresql.models import *
 
-sqldb = create_sqldb()
+#: `starlib.runtime.init()` 之後才可使用
+sqldb = database_proxy()
 __all__ = [
     "sqldb",
 ]

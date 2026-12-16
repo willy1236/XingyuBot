@@ -1,5 +1,7 @@
-from starlib import sqldb
+from starlib import runtime, sqldb
 from starlib.database.postgresql.models import User
+
+runtime.init(runtime.Entry.SCRIPT)
 
 user = User(age=20)
 user.id = 3

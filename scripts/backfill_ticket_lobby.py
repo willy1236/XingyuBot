@@ -93,7 +93,10 @@ def main() -> int:
     parser.add_argument("--bot-code", default=None, help="用哪個 bot 的 token，預設為 BOT_CODE 設定")
     args = parser.parse_args()
 
-    bot_code = int(args.bot_code or get_settings().BOT_CODE)
+    bot_code_setting = args.bot_code or get_settings().BOT_CODE
+    if not bot_code_setting:
+        parser.error("沒有 BOT_CODE 設定時必須指定 --bot-code")
+    bot_code = int(bot_code_setting)
     tickets = sqldb.list_unassigned_ticket_channels()
     lobbies = sqldb.list_all_active_ticket_lobbies()
     print(f"待回填的私人頻道 {len(tickets)} 個，大廳 {len(lobbies)} 個")
@@ -117,4 +120,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from starlib import runtime
+
+    runtime.init(runtime.Entry.SCRIPT)
     sys.exit(main())

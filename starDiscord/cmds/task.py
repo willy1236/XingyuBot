@@ -9,7 +9,7 @@ from apscheduler.triggers.date import DateTrigger
 from discord.ext import commands
 from pydantic import ValidationError
 
-from starlib import sclient, sqldb, twitch_enforcement, utils, website_stats
+from starlib import runtime, sclient, sqldb, twitch_enforcement, utils, website_stats
 from starlib.ai_chat import log as ai_log
 from starlib.ai_chat import safety_events as ai_safety_events
 from starlib.ai_chat import topics as ai_topics
@@ -119,6 +119,11 @@ class task(Cog_Extension):
         super().__init__(*args, **kwargs)
         self._started = False
 
+    def _add_job(self, credential: tuple[APIType, int], func, *args, **kwargs):
+        """憑證未設定時不登記；缺憑證的關閉清單在 runtime 初始化時已寫出，這裡不另記 log。"""
+        if runtime.is_configured(*credential):
+            self.bot.scheduler.add_job(func, *args, **kwargs)
+
     @commands.Cog.listener()
     async def on_ready(self):
         # gateway 重新 identify 時 on_ready 會再觸發，排程與抽獎只註冊一次
@@ -128,7 +133,8 @@ class task(Cog_Extension):
         scheduler = self.bot.scheduler
         if not debug_mode:
             # 即時通知 - 保留misfire_grace_time
-            scheduler.add_job(
+            self._add_job(
+                (APIType.CWA, 1),
                 self.forecast_update,
                 "cron",
                 id="forecast_update",
@@ -138,7 +144,8 @@ class task(Cog_Extension):
                 second=1,
                 misfire_grace_time=60,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.CWA, 1),
                 self.weather_check,
                 "cron",
                 id="weather_check",
@@ -147,7 +154,8 @@ class task(Cog_Extension):
                 second=30,
                 misfire_grace_time=60,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.ApexStatue, 1),
                 self.apex_map_rotation,
                 "cron",
                 id="apex_map_rotation",
@@ -156,7 +164,8 @@ class task(Cog_Extension):
                 second=10,
                 misfire_grace_time=60,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.CWA, 1),
                 self.earthquake_check,
                 "interval",
                 id="earthquake_check",
@@ -164,7 +173,8 @@ class task(Cog_Extension):
                 minutes=3,
                 misfire_grace_time=60,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.CWA, 1),
                 self.weather_warning_check,
                 "interval",
                 id="weather_warning_check",
@@ -173,7 +183,8 @@ class task(Cog_Extension):
                 misfire_grace_time=120,
             )
             # scheduler.add_job(self.typhoon_warning_check, "cron", minute="0/15", second=30, jitter=30, misfire_grace_time=40)
-            scheduler.add_job(
+            self._add_job(
+                (APIType.Google, 1),
                 self.youtube_video,
                 "interval",
                 id="youtube_video",
@@ -182,10 +193,17 @@ class task(Cog_Extension):
                 jitter=30,
                 misfire_grace_time=40,
             )
-            scheduler.add_job(
-                self.twitch_live, "interval", id="twitch_live", name="Twitch 開台通知", minutes=4, misfire_grace_time=20
+            self._add_job(
+                (APIType.Twitch, 1),
+                self.twitch_live,
+                "interval",
+                id="twitch_live",
+                name="Twitch 開台通知",
+                minutes=4,
+                misfire_grace_time=20,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.Twitch, 1),
                 self.twitch_video,
                 "interval",
                 id="twitch_video",
@@ -193,10 +211,17 @@ class task(Cog_Extension):
                 minutes=10,
                 misfire_grace_time=40,
             )
-            scheduler.add_job(
-                self.twitch_clip, "interval", id="twitch_clip", name="Twitch 剪輯通知", minutes=5, misfire_grace_time=40
+            self._add_job(
+                (APIType.Twitch, 1),
+                self.twitch_clip,
+                "interval",
+                id="twitch_clip",
+                name="Twitch 剪輯通知",
+                minutes=5,
+                misfire_grace_time=40,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.Rettiwt, 1),
                 self.notify_twitter_tweet_updates,
                 "interval",
                 id="twitter_tweets",
@@ -206,7 +231,8 @@ class task(Cog_Extension):
             )
 
             # 背景刷新 - 保留 jitter
-            scheduler.add_job(
+            self._add_job(
+                (APIType.Google, 4),
                 refresh_yt_push,
                 "cron",
                 id="refresh_yt_push",
@@ -294,7 +320,8 @@ class task(Cog_Extension):
                 misfire_grace_time=3600,
                 max_instances=1,
             )
-            scheduler.add_job(
+            self._add_job(
+                (APIType.Google, 6),
                 analyze_ai_topics,
                 "interval",
                 id="analyze_ai_topics",
@@ -582,7 +609,8 @@ class task(Cog_Extension):
                     assert video.liveStreamingDetails.scheduledStartTime is not None, (
                         "Scheduled start time should not be None for upcoming live videos"
                     )
-                    self.bot.scheduler.add_job(
+                    self._add_job(
+                        (APIType.Google, 1),
                         youtube_start_live_notify,
                         DateTrigger(video.liveStreamingDetails.scheduledStartTime + timedelta(seconds=30)),
                         args=[self.bot, video],

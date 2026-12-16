@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
+from starlib import runtime
 from starlib.database import APIType, Community, NotifyCommunityType, PlatformType, sqldb
 from starlib.exceptions import APINetworkError, NotifyCommunityExistsError
 from starlib.instance import cli_api, google_api, tw_api, yt_push
@@ -269,6 +270,9 @@ class PushConfig:
 
 def youtube_push_config(channel_id: str) -> PushConfig | None:
     """DB 步驟：這個頻道需要（重新）訂閱時回傳訂閱設定；訂閱仍有效回 None。"""
+    # 沒有 WebSub 設定時不訂閱，通知只靠輪詢；在寫入通知設定之前就確定，不會寫入後才失敗
+    if not runtime.is_configured(APIType.Google, 4):
+        return None
     if not sqldb.get_push_record(channel_id).is_expired:
         return None
     config = sqldb.get_websub_config(APIType.Google, 4)

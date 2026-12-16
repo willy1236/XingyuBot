@@ -4,6 +4,7 @@ import hmac
 import html
 import logging
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 
 import feedparser
@@ -25,8 +26,9 @@ from linebot.v3.messaging import ApiClient, Configuration, MessagingApi, ReplyMe
 from linebot.v3.webhooks import MessageEvent, TextMessageContent
 
 from sentry_bootstrap import capture_exception_safe
-from starlib import BaseThread, sclient, sqldb, utils
+from starlib import BaseThread, runtime, sclient, sqldb, utils
 from starlib.database import APIType, NotifyCommunityType
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.instance import google_api
 from starlib.oauth import DiscordOAuth
 from starlib.providers.social.push_models import YoutubePushEntry
@@ -34,21 +36,39 @@ from starlib.starAgent_line import line_agent
 from starServer import dashboard
 from starServer.dashboard import config as dashboard_config
 from starServer.dashboard.auth import handle_dashboard_oauth
+from starServer.dashboard.db import get_runtime
 from starServer.dashboard.invite import invite_redirect as dashboard_invite_redirect
+from starServer.dashboard.invite import invite_unavailable_redirect
 from starServer.dashboard.twitch_login import (
     TWITCH_OAUTH_COOKIE,
     delete_twitch_oauth_cookie,
     handle_dashboard_twitch_oauth,
 )
 
-discord_oauth_client = sqldb.get_oauth_client(APIType.Discord, 4)
-docs_account = sqldb.get_identifier_secret(APIType.DocAccount)
-websub_config = sqldb.get_websub_config(APIType.Google, 4)
 
-configuration = Configuration(access_token=sqldb.get_access_token(APIType.Line).access_token)
-parser = WebhookParser(sqldb.get_identifier_secret(APIType.Line).client_secret)
+def _lazy_row[T](name: str, load: Callable[[], T]) -> T:
+    """整個 process 沿用的資料列：讀出後脫離 session，之後別的 thread 讀屬性才不會因 expire 或 session 已釋放而失敗。"""
+
+    def factory() -> T:
+        row = load()
+        sqldb.session.expunge(row)
+        return row
+
+    return runtime.lazy(name, factory)
+
+
+discord_oauth_client = _lazy_row("discord_oauth_client", lambda: sqldb.get_oauth_client(APIType.Discord, 4))
+docs_account = _lazy_row("docs_account", lambda: sqldb.get_identifier_secret(APIType.DocAccount))
+websub_config = _lazy_row("websub_config", lambda: sqldb.get_websub_config(APIType.Google, 4))
+
+configuration = runtime.lazy(
+    "line_configuration", lambda: Configuration(access_token=sqldb.get_access_token(APIType.Line).access_token)
+)
+parser = runtime.lazy("line_parser", lambda: WebhookParser(sqldb.get_identifier_secret(APIType.Line).client_secret))
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+# Runtime 是無狀態的檢視；預設值讓不經 WebsiteThread 啟動的 app（測試、直接跑 uvicorn）也能取得
+app.state.runtime = runtime.Runtime()
 log = logging.getLogger(__name__)
 
 
@@ -72,6 +92,24 @@ async def sentry_exception_middleware(request: Request, call_next):
 dashboard.install(app)
 
 security = HTTPBasic()
+
+
+def require_configured(*credentials: tuple[APIType, int]) -> Callable[..., None]:
+    """用在憑證不在請求處理中同步讀取的端點（讀取發生在背景任務，或端點本身不讀）：未設定就回 503。
+    請求處理中同步讀憑證的端點不用這個，讀取方法拋出的 `FeatureNotConfiguredError` 會交給同一個 handler。"""
+
+    def check(rt: runtime.Runtime = Depends(get_runtime)) -> None:
+        for api_type, seq in credentials:
+            if not rt.is_configured(api_type, seq):
+                raise FeatureNotConfiguredError(api_type, seq)
+
+    return check
+
+
+requires_websub = Depends(require_configured((APIType.Google, 4)))
+# 推播內容由背景任務用 Google API 查影片，所以 POST 還要 seq 1；GET 的 hub 驗證只要 seq 4
+requires_websub_delivery = Depends(require_configured((APIType.Google, 4), (APIType.Google, 1)))
+requires_linebot = Depends(require_configured((APIType.Line, 1), (APIType.Google, 5)))
 
 
 def get_current_username(credentials: HTTPBasicCredentials = Depends(security)):
@@ -165,7 +203,7 @@ async def prase_yt_push(content: str):
                 log.warning("Bot not found.")
 
 
-@app.get("/youtube_push")
+@app.get("/youtube_push", dependencies=[requires_websub])
 def youtube_push_get(request: Request):
     params = dict(request.query_params)
     if "hub.challenge" in params:
@@ -189,7 +227,7 @@ def verify_websub_signature(body: bytes, signature: str | None) -> bool:
     return hmac.compare_digest(expected, digest)
 
 
-@app.post("/youtube_push")
+@app.post("/youtube_push", dependencies=[requires_websub_delivery])
 async def youtube_push_post(request: Request, background_task: BackgroundTasks):
     body = await request.body()
     if not verify_websub_signature(body, request.headers.get("X-Hub-Signature")):
@@ -259,7 +297,7 @@ def _oauth_twitch_fallback() -> Response:
     return HTMLResponse(f'請到星羽後台啟用：<a href="{login_url}">{login_url}</a>', 200)
 
 
-@app.post("/callback/linebot")
+@app.post("/callback/linebot", dependencies=[requires_linebot])
 async def callback_linebot(request: Request, background_tasks: BackgroundTasks):
     signature = request.headers.get("X-Line-Signature")
 
@@ -323,9 +361,14 @@ async def to_twitchauth():
 @app.get("/to/discordbot")
 async def to_discordbot(request: Request, origin: str | None = None):
     """統一的邀請入口。帶 origin 表示從後台發起，完成後回到該 origin 的後台；不帶時完成後顯示授權完成頁。"""
-    auth = DiscordOAuth.create_from_db(
-        discord_oauth_client, scopes=["identify", "applications.commands.permissions.update", "bot"]
-    )
+    try:
+        auth = DiscordOAuth.create_from_db(
+            discord_oauth_client, scopes=["identify", "applications.commands.permissions.update", "bot"]
+        )
+    except FeatureNotConfiguredError:
+        if origin is None:
+            raise
+        return invite_unavailable_redirect(origin)
     url, state = auth.get_authorization_url(permissions="8")
     if origin is not None:
         return dashboard_invite_redirect(url, state, origin)
@@ -347,8 +390,9 @@ async def to_discordbot(request: Request, origin: str | None = None):
 
 
 class WebsiteThread(BaseThread):
-    def __init__(self):
+    def __init__(self, rt: runtime.Runtime):
         super().__init__(name="WebsiteThread")
+        app.state.runtime = rt
         self.server = None
         self.loop = None
 
@@ -389,5 +433,5 @@ class WebsiteThread(BaseThread):
 
 
 if __name__ == "__main__":
-    web = WebsiteThread()
+    web = WebsiteThread(runtime.init(runtime.Entry.DISCORD))
     web.start()

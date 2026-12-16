@@ -2,6 +2,7 @@ import random
 
 import discord
 
+from starDiscord.uiElement.base_view import BaseView
 from starlib import sqldb
 from starlib.database.postgresql.rpg import Monster, MonsterInBattle, RPGEquipment, RPGPlayerItem
 from starlib.utils import BotEmbed
@@ -57,7 +58,7 @@ class RPGBattleGetAwayButton(discord.ui.Button):
             await interaction.response.edit_message(content="你沒有要戰鬥的回合")
 
 
-class RPGAdvanceView(discord.ui.View):
+class RPGAdvanceView(BaseView):
     def __init__(self, userid, dungeon_id, user_dc: discord.Member):
         super().__init__()
         self.dungeon = sqldb.get_rpg_dungeon(dungeon_id)
@@ -301,7 +302,7 @@ class RPGEquipmentSelect(discord.ui.Select):
         )
 
 
-class RPGEquipmentSelectView(discord.ui.View):
+class RPGEquipmentSelectView(BaseView):
     item_per_page = 10
 
     def __init__(self, user_dc: discord.User):

@@ -18,6 +18,7 @@ from fastapi.responses import RedirectResponse, Response
 from sentry_bootstrap import capture_exception_safe
 from starlib import sqldb
 from starlib.database import TwitchBotJoinChannel
+from starlib.exceptions import FeatureNotConfiguredError
 from starlib.messaging.rpc import RpcHandlerError
 from starlib.providers.social.models import TwitchUser
 from starlib.twitch_tokens import ENABLE_SCOPES, MODERATORS_URL, STREAM_INFO_SCOPES, bot_user_id_blocking
@@ -34,6 +35,7 @@ from .channels import (
     require_owner_channel,
 )
 from .db import run_db
+from .errors import NOT_CONFIGURED
 from .session import SESSION_COOKIE, SessionInfo, lookup_followed_session
 from .twitch_login import (
     get_oauth_client,
@@ -94,9 +96,12 @@ async def to_dashboard_twitch_enable(request: Request, channel: str | None = Non
     if await run_db(lambda: _is_banned(channel_id)):
         return RedirectResponse(url=_with_notice(_channel_url(origin, channel_id), "channel_banned"))
 
-    async with await new_twitch_oauth(ENABLE_SCOPES + STREAM_INFO_SCOPES) as auth:
-        # force_verify：瀏覽器已登入另一個 Twitch 帳號時，使用者才有機會換帳號
-        url, state = auth.get_authorization_url(force_verify="true")
+    try:
+        async with await new_twitch_oauth(ENABLE_SCOPES + STREAM_INFO_SCOPES) as auth:
+            # force_verify：瀏覽器已登入另一個 Twitch 帳號時，使用者才有機會換帳號
+            url, state = auth.get_authorization_url(force_verify="true")
+    except FeatureNotConfiguredError:
+        return RedirectResponse(url=_with_notice(_channel_url(origin, channel_id), NOT_CONFIGURED))
     cookie = OAuthCookie(state=state, purpose="enable", next="/dashboard", origin=origin, channel_id=str(channel_id))
     return redirect_to_twitch(url, cookie)
 
@@ -182,6 +187,8 @@ async def _handle_enable(request: Request, cookie: OAuthCookie) -> Response:
             if user.id != channel_id:
                 return RedirectResponse(url=_with_notice(channel_url, "wrong_account"))
             await run_db(lambda: auth.save_token_to_db(user.id))
+    except FeatureNotConfiguredError:
+        return RedirectResponse(url=_with_notice(channel_url, NOT_CONFIGURED))
     except Exception as exc:
         capture_exception_safe(exc, tags={"service": "website", "source": "dashboard_twitch_enable"})
         log.exception("Dashboard Twitch enable failed for %s: %s", channel_id, exc)

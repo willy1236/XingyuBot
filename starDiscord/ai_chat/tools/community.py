@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import discord
 from pydantic_ai import RunContext, Tool
+from pydantic_ai.tools import ToolDefinition
 
 from starDiscord.setting_changes import community
-from starlib import notify_settings
+from starlib import notify_settings, runtime
+from starlib.database import APIType
 from starlib.notify_fields import COMMUNITY_SPECS, Fields, NotifySpec, fields_problem, parse_key
 from starlib.notify_settings import AccountInfo, LookupFailure
 
@@ -208,4 +210,30 @@ _DESCRIPTION = (
     + "、".join(f"{spec.key} {spec.name}" for spec in COMMUNITY_SPECS)
 )
 
-TOOLS: list[Tool[ChatDeps]] = [Tool(propose_community_notify, takes_ctx=True, description=_DESCRIPTION)]
+#: 各平台查帳號用的憑證（`notify_settings` 的查詢 client）
+_PLATFORM_CREDENTIALS: dict[Platform, tuple[APIType, int]] = {
+    "twitch": (APIType.Twitch, 1),
+    "youtube": (APIType.Google, 1),
+    "twitter": (APIType.Rettiwt, 1),
+}
+
+
+async def _only_configured_platforms(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
+    # 模型看不到未設定的平台，就不會挑它再呼叫失敗；全部都未設定時整個工具不提供
+    platform_schema = tool_def.parameters_json_schema["properties"]["platform"]
+    available = [p for p in platform_schema["enum"] if runtime.is_configured(*_PLATFORM_CREDENTIALS[p])]
+    if not available:
+        return None
+    schema = {
+        **tool_def.parameters_json_schema,
+        "properties": {
+            **tool_def.parameters_json_schema["properties"],
+            "platform": {**platform_schema, "enum": available},
+        },
+    }
+    return replace(tool_def, parameters_json_schema=schema)
+
+
+TOOLS: list[Tool[ChatDeps]] = [
+    Tool(propose_community_notify, takes_ctx=True, description=_DESCRIPTION, prepare=_only_configured_platforms)
+]

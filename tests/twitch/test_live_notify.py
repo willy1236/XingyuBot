@@ -408,7 +408,7 @@ def online_bot(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
 
-    monkeypatch.setattr(type(sqldb), "get_bot_join_channel_all", lambda self: {})
+    monkeypatch.setattr(sqldb, "get_bot_join_channel_all", lambda: {})
     from starServer.twitch_bot import events as module
     from starServer.twitch_bot import state
 

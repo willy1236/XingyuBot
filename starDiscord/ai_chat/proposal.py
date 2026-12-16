@@ -19,6 +19,7 @@ import discord
 
 from starDiscord.checks import is_mcserver_operator
 from starDiscord.setting_changes.errors import SettingConflict, SettingError, SettingExists
+from starDiscord.uiElement.base_view import BaseView
 from starlib.ai_chat import proposals
 from starlib.notify_fields import parse_key
 
@@ -188,7 +189,7 @@ def item_record(item: ChangeItem, result: str | None = None) -> dict[str, Any]:
     return {"key": item.key, "label": item.label, "before": item.before, "after": item.after, "result": result}
 
 
-class ProposalView(discord.ui.View):
+class ProposalView(BaseView):
     """提案的確認／取消按鈕；只有發話者能按，貼出 5 分鐘後失效。"""
 
     def __init__(self, *, bot: discord.Bot, user_id: int, guild: discord.Guild, items: list[ChangeItem]):

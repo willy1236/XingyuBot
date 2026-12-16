@@ -20,8 +20,8 @@ from pydantic_ai.tools import ToolDefinition
 
 from starDiscord.setting_changes import run_mcsm
 from starDiscord.setting_changes.errors import SettingConflict, SettingError
-from starlib import mcserver
-from starlib.database import McsmInstanceStatus
+from starlib import mcserver, runtime
+from starlib.database import APIType, McsmInstanceStatus
 from starlib.instance import mcserver_guilds
 from starlib.mcserver import Action, EventSetting, Found, McServerError, McServerMissing, ServerState
 
@@ -74,7 +74,7 @@ _SETTING_LABELS: dict[EventSetting, str] = {
 
 
 def serves_mcserver(guild_id: int) -> bool:
-    return guild_id in mcserver_guilds
+    return guild_id in mcserver_guilds and runtime.is_configured(APIType.MCSMANAGER)
 
 
 async def _only_mcserver_guilds(ctx: RunContext[ChatDeps], tool_def: ToolDefinition) -> ToolDefinition | None:

@@ -2,13 +2,20 @@
 此處提供bot在初始化與執行時所需的設定與物件（如api等）
 """
 
+from __future__ import annotations
+
 import logging
+from typing import TYPE_CHECKING
 
 import tweepy
 
 from .database import APIType, sqldb
 from .providers import *
+from .runtime import lazy
 from .settings import get_settings
+
+if TYPE_CHECKING:
+    from .database.postgresql.client import SQLRepository
 
 log = logging.getLogger(__name__)
 
@@ -41,24 +48,37 @@ __all__ = [
 ]
 
 # api
-mcss_api = McssAPI()
-mcsm_api = McsManagerAPI()
-yt_rss = YoutubeRSS()
-google_api = GoogleAPI()
-yt_push = YoutubePush()
-tw_api = TwitchAPI()
-twitter_api = tweepy.Client(sqldb.get_access_token(APIType.Twitter).access_token)
-rss_hub = RssHub()
-cwa_api = CWA_API()
-apexapi = ApexAPI()
-cli_api = CLIInterface()
-ncdr_rss = NCDRRSS()
+mcss_api = lazy("mcss_api", McssAPI)
+mcsm_api = lazy("mcsm_api", McsManagerAPI)
+yt_rss = lazy("yt_rss", YoutubeRSS)
+google_api = lazy("google_api", GoogleAPI)
+yt_push = lazy("yt_push", YoutubePush)
+tw_api = lazy("tw_api", TwitchAPI)
+twitter_api = lazy("twitter_api", lambda: tweepy.Client(sqldb.get_access_token(APIType.Twitter).access_token))
+rss_hub = lazy("rss_hub", RssHub)
+cwa_api = lazy("cwa_api", CWA_API)
+apexapi = lazy("apexapi", ApexAPI)
+cli_api = lazy("cli_api", CLIInterface)
+ncdr_rss = lazy("ncdr_rss", NCDRRSS)
+riot_api = lazy("riot_api", RiotAPI)
 
 settings = get_settings()
 
+# 以下三份在 import 時是空的，runtime.init() 就地填入；指令的 guild_ids 持有同一個 list 物件
+drive_share_guilds: list[int] = []
+mcserver_guilds: list[int] = []
+#: 戶籍：guild_id -> role_id
+guild_registration: dict[int, int] = {}
+
+
+def load_database_lists(db: SQLRepository) -> None:
+    drive_share_guilds[:] = db.get_enable_drive_share_guilds()
+    mcserver_guilds[:] = db.get_enable_mcserver_guilds()
+    guild_registration.clear()
+    guild_registration.update(db.get_raw_registrations())
+
+
 # runtime settings
-drive_share_guilds: list[int] = sqldb.get_enable_drive_share_guilds()
-mcserver_guilds: list[int] = sqldb.get_enable_mcserver_guilds()
 happycamp_guild: list[int] = settings.HAPPYCAMP_GUILD
 debug_guilds: list[int] = settings.DEBUG_GUILDS
 debug_mode: bool = settings.DEBUG_MODE

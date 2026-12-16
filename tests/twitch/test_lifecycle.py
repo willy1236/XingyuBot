@@ -7,6 +7,7 @@ import signal
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -243,6 +244,9 @@ def tm(monkeypatch, request):
     monkeypatch.setattr(module, "_thread", None)
     bus = MagicMock()
     monkeypatch.setattr(module, "get_bus", lambda: bus)
+    # 本 process 的 runtime 已由 conftest 初始化
+    monkeypatch.setattr(module.runtime, "init", lambda entry: SimpleNamespace(db=module.sqldb))
+    monkeypatch.setattr(module.state, "runtime", None, raising=False)
     monkeypatch.setattr(module.sqldb, "init_cache", lambda: None)
     monkeypatch.setattr(module, "capture_exception_safe", MagicMock())
     monkeypatch.setattr(module, "flush_safe", lambda timeout=2: None)

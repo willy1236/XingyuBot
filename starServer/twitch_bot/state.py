@@ -8,7 +8,10 @@ from twitchAPI.eventsub.webhook import EventSubWebhook
 from twitchAPI.twitch import Twitch
 
 from starlib.database import sqldb
+from starlib.runtime import Runtime
 
+# twitch_main.main() 設定
+runtime: Runtime
 # Twitch bot process 的啟動時間，twitch_main 啟動時設定
 started_at: datetime | None = None
 
