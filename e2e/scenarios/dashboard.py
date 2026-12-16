@@ -12,8 +12,8 @@ from sqlmodel import col, update
 from e2e.context import Ctx, Failure
 from e2e.fakes import GUILD_ID, GUILD_NAME
 from e2e.scenarios import scenario
-from starlib import sqldb
 from starlib.database import APIType, Credential
+from starlib.database.postgresql.client import SQLRepository
 
 #: 情境會走到的路由，啟動後先請求一次讓 next dev 編譯
 PREWARM = [
@@ -32,7 +32,7 @@ NOT_CONFIGURED = re.compile("(未|尚未)(設定|啟用|開放|提供)")
 
 
 @contextmanager
-def without_credential(api_type: APIType, seq: int) -> Iterator[None]:
+def without_credential(db: SQLRepository, api_type: APIType, seq: int) -> Iterator[None]:
     """區塊內暫時資料庫查不到這組憑證，結束時還原，其他情境看到的仍是完整資料。"""
 
     def move(old: int, new: int) -> None:
@@ -41,8 +41,8 @@ def without_credential(api_type: APIType, seq: int) -> Iterator[None]:
             .where(col(Credential.source) == api_type, col(Credential.source_seq) == old)
             .values(source_seq=new)
         )
-        moved = sqldb.session.exec(statement).rowcount
-        sqldb.commit()
+        moved = db.session.exec(statement).rowcount
+        db.commit()
         if moved != 1:
             raise Failure(f"暫時資料庫沒有 {api_type.name} seq {seq} 的憑證，情境的前提不成立")
 
@@ -103,7 +103,7 @@ def personal_voice(ctx: Ctx) -> None:
 
 @scenario("dashboard")
 def twitch_login_not_configured(ctx: Ctx) -> None:
-    with without_credential(APIType.Twitch, 3):
+    with without_credential(ctx.db, APIType.Twitch, 3):
         ctx.step("在登入頁按「以 Twitch 登入」")
         ctx.goto("/dashboard-login")
         ctx.page.get_by_role("link", name="以 Twitch 登入").click()
@@ -113,7 +113,7 @@ def twitch_login_not_configured(ctx: Ctx) -> None:
 
 @scenario("dashboard")
 def twitter_lookup_not_configured(ctx: Ctx) -> None:
-    with without_credential(APIType.Rettiwt, 1):
+    with without_credential(ctx.db, APIType.Rettiwt, 1):
         ctx.step("在伺服器的通知頁新增社群推播")
         ctx.goto(f"/dashboard/guilds/{GUILD_ID}")
         ctx.page.get_by_role("button", name="＋ 新增推播").click()

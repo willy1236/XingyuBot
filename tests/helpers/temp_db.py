@@ -10,10 +10,14 @@ import atexit
 import os
 import secrets
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.pool import NullPool
+
+if TYPE_CHECKING:
+    from starlib.runtime import Runtime
 
 #: 建立與清理暫時資料庫時互斥用的 advisory lock key（任意固定值）
 _LOCK_KEY = 0x5354_4442_5445_5354 & 0x7FFF_FFFF_FFFF_FFFF
@@ -57,13 +61,13 @@ def _drop_stale(conn: Connection, prefix: str) -> None:
             pass
 
 
-def init_runtime(prepare_db: Callable) -> None:
+def init_runtime(prepare_db: Callable) -> Runtime:
     """建立暫時資料庫並初始化 runtime。"""
     from starlib import runtime
 
     name = _redirect()
     url = _source.set(database=name).render_as_string(hide_password=False)
-    runtime.init(runtime.Entry.TEST, database_url=url, prepare_db=prepare_db)
+    return runtime.init(runtime.Entry.TEST, database_url=url, prepare_db=prepare_db)
 
 
 def _redirect() -> str:

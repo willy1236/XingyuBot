@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from e2e.args import TIMEOUT_ACTION, TIMEOUT_PAGE, Args
+
+if TYPE_CHECKING:
+    from starlib.database.postgresql.client import SQLRepository
 
 SESSION_COOKIE = "dashboard_session"
 
@@ -21,6 +24,7 @@ class Ctx:
     args: Args
     session_id: str
     http: httpx.Client
+    db: SQLRepository  # 暫時資料庫，給要改資料的情境
     browser_context: Any = None  # playwright BrowserContext；API 情境不需要
     current_step: str = "（尚未開始）"
     last_request: str = ""

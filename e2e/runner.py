@@ -107,7 +107,7 @@ def run(args: Args) -> int:
         from starlib import sclient, sqldb  # noqa: F811
         from tests.helpers import seed
 
-        temp_db.init_runtime(seed.prepare)
+        rt = temp_db.init_runtime(seed.prepare)
         temp_db.assert_test_database(sqldb.engine.url.database)
 
         from e2e import data, fakes
@@ -144,7 +144,7 @@ def run(args: Args) -> int:
 
         selected = [s for s in load_all() if not args.only or any(o in s.name for o in args.only)]
         _prewarm(args)
-        results = _run_scenarios(args, session_id, selected)
+        results = _run_scenarios(args, session_id, rt.db, selected)
         passed = sum(r.ok for r in results)
         print(f"\n總結：{passed}/{len(results)} 個情境通過")
         exit_code = 0 if results and passed == len(results) else 1
@@ -184,7 +184,7 @@ def _prewarm(args: Args) -> None:
     print(f"E2E：dashboard 路由預熱完成（{time.monotonic() - t0:.0f}s）")
 
 
-def _run_scenarios(args: Args, session_id: str, selected) -> list[Result]:
+def _run_scenarios(args: Args, session_id: str, db, selected) -> list[Result]:
     import httpx
     from playwright.sync_api import sync_playwright
 
@@ -221,7 +221,7 @@ def _run_scenarios(args: Args, session_id: str, selected) -> list[Result]:
                             }
                         ]
                     )
-                ctx = Ctx(args, session_id, http, browser_context)
+                ctx = Ctx(args, session_id, http, db, browser_context)
                 result = _run_scenario(scenario, ctx)
                 if browser_context is not None:
                     browser_context.close()
