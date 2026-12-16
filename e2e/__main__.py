@@ -14,8 +14,11 @@ def parse(argv: list[str]) -> Args:
     parser.add_argument("--frontend-port", type=int, default=3100)
     parser.add_argument("--only", action="append", default=[], help="只跑名稱含此字串的情境，可重複")
     parser.add_argument("--headed", action="store_true", help="瀏覽器情境顯示視窗")
+    parser.add_argument("--no-browser", action="store_true", help="不啟動 frontend 與 chromium，只跑不需要瀏覽器的情境")
     ns = parser.parse_args(argv)
-    return Args(ns.cov_out.resolve(), ns.api_port, ns.frontend_port, tuple(ns.only), ns.headed)
+    return Args(
+        ns.cov_out.resolve(), ns.api_port, ns.frontend_port, tuple(ns.only), ns.headed, browser=not ns.no_browser
+    )
 
 
 if __name__ == "__main__":

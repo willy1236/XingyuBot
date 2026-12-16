@@ -59,8 +59,11 @@ def _format(result: Result) -> str:
 
 
 def _run_scenario(scenario, ctx: Ctx) -> Result:
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    try:
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    except ImportError:  # --no-browser 不需要 playwright
+        PlaywrightError = PlaywrightTimeout = ()
 
     started = time.monotonic()
     try:
@@ -133,17 +136,25 @@ def run(args: Args) -> int:
         api = ApiServer(bot_website.app, args.api_port, checked.cert, checked.key)
         services.append(api)
         api.start()
-        frontend = Frontend(args.api_url, args.frontend_port, checked.frontend)
-        services.append(frontend)
-        print(f"E2E：Web API {args.api_url} 已啟動，啟動 domalyze_frontend（首次編譯較慢）…")
-        t0 = time.monotonic()
-        frontend.start()
-        print(f"E2E：dashboard {args.frontend_url} 已就緒（{time.monotonic() - t0:.0f}s）")
+        if args.browser:
+            frontend = Frontend(args.api_url, args.frontend_port, checked.frontend)
+            services.append(frontend)
+            print(f"E2E：Web API {args.api_url} 已啟動，啟動 domalyze_frontend（首次編譯較慢）…")
+            t0 = time.monotonic()
+            frontend.start()
+            print(f"E2E：dashboard {args.frontend_url} 已就緒（{time.monotonic() - t0:.0f}s）")
+        else:
+            print(f"E2E：Web API {args.api_url} 已啟動（--no-browser：不啟動 frontend 與 chromium）")
 
         from e2e.scenarios import load_all
 
-        selected = [s for s in load_all() if not args.only or any(o in s.name for o in args.only)]
-        _prewarm(args)
+        selected = [
+            s
+            for s in load_all()
+            if (args.browser or s.kind != "dashboard") and (not args.only or any(o in s.name for o in args.only))
+        ]
+        if args.browser:
+            _prewarm(args)
         results = _run_scenarios(args, session_id, rt.db, selected)
         passed = sum(r.ok for r in results)
         print(f"\n總結：{passed}/{len(results)} 個情境通過")
@@ -185,48 +196,52 @@ def _prewarm(args: Args) -> None:
 
 
 def _run_scenarios(args: Args, session_id: str, db, selected) -> list[Result]:
+    import contextlib
+
     import httpx
-    from playwright.sync_api import sync_playwright
 
     results: list[Result] = []
     headers = {"Origin": args.frontend_url}
-    with (
-        httpx.Client(
-            base_url=args.api_url,
-            verify=False,
-            headers=headers,
-            cookies={SESSION_COOKIE: session_id},
-            timeout=30,
-        ) as http,
-        sync_playwright() as pw,
-    ):
-        browser = pw.chromium.launch(headless=not args.headed)
-        try:
-            for scenario in selected:
-                browser_context = None
-                if scenario.kind == "dashboard":
-                    browser_context = browser.new_context(ignore_https_errors=True)
-                    browser_context.set_default_timeout(TIMEOUT_ACTION * 1000)
-                    browser_context.set_default_navigation_timeout(TIMEOUT_PAGE * 1000)
-                    browser_context.add_cookies(
-                        [
-                            {
-                                "name": SESSION_COOKIE,
-                                "value": session_id,
-                                "domain": "localhost",
-                                "path": "/",
-                                "secure": True,
-                                "httpOnly": True,
-                                "sameSite": "Lax",
-                            }
-                        ]
-                    )
-                ctx = Ctx(args, session_id, http, db, browser_context)
-                result = _run_scenario(scenario, ctx)
-                if browser_context is not None:
-                    browser_context.close()
-                results.append(result)
-                print(_format(result), flush=True)
-        finally:
-            browser.close()
+    with contextlib.ExitStack() as stack:
+        http = stack.enter_context(
+            httpx.Client(
+                base_url=args.api_url,
+                verify=False,
+                headers=headers,
+                cookies={SESSION_COOKIE: session_id},
+                timeout=30,
+            )
+        )
+        browser = None
+        if args.browser:
+            from playwright.sync_api import sync_playwright
+
+            pw = stack.enter_context(sync_playwright())
+            browser = pw.chromium.launch(headless=not args.headed)
+            stack.callback(browser.close)
+        for scenario in selected:
+            browser_context = None
+            if scenario.kind == "dashboard":
+                browser_context = browser.new_context(ignore_https_errors=True)
+                browser_context.set_default_timeout(TIMEOUT_ACTION * 1000)
+                browser_context.set_default_navigation_timeout(TIMEOUT_PAGE * 1000)
+                browser_context.add_cookies(
+                    [
+                        {
+                            "name": SESSION_COOKIE,
+                            "value": session_id,
+                            "domain": "localhost",
+                            "path": "/",
+                            "secure": True,
+                            "httpOnly": True,
+                            "sameSite": "Lax",
+                        }
+                    ]
+                )
+            ctx = Ctx(args, session_id, http, db, browser_context)
+            result = _run_scenario(scenario, ctx)
+            if browser_context is not None:
+                browser_context.close()
+            results.append(result)
+            print(_format(result), flush=True)
     return results

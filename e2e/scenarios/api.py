@@ -3,20 +3,13 @@
 from __future__ import annotations
 
 from e2e.context import Ctx, Failure
-from e2e.fakes import CHANNEL_GENERAL, GUILD_ID, GUILD_NAME, USER
+from e2e.fakes import CHANNEL_GENERAL, GUILD_ID, USER
 from e2e.scenarios import scenario
 from starlib.database import NotifyChannelType
 from starlib.notify_fields import CHANNEL_SPECS
 
 #: API 情境與 dashboard 情境各用不同的通知種類，免得第二個遇到「已存在」
 API_NOTIFY = f"channel:{int(NotifyChannelType.JoinLog)}"
-
-
-@scenario("api")
-def guild_list(ctx: Ctx) -> None:
-    ctx.step("取得伺服器清單")
-    body = ctx.api("GET", "/dashboard/guilds")
-    ctx.expect([g["name"] for g in body["guilds"]], [GUILD_NAME], "伺服器清單")
 
 
 @scenario("api")

@@ -95,7 +95,7 @@ def _running_dev_server(frontend: Path) -> str | None:
 
 @dataclass(frozen=True)
 class Preflight:
-    frontend: Path
+    frontend: Path | None
     cert: Path
     key: Path
 
@@ -120,9 +120,11 @@ def _check_browser() -> None:
 def preflight(args: Args) -> Preflight:
     """啟動任何東西之前的檢查：憑證、frontend 目錄、瀏覽器、port、frontend 是否已有 dev server。"""
     cert, key = cert_files()
+    _check_port("api", args.api_port, "--api-port")
+    if not args.browser:
+        return Preflight(None, cert, key)
     _check_browser()
     frontend = frontend_dir()
-    _check_port("api", args.api_port, "--api-port")
     _check_port("frontend", args.frontend_port, "--frontend-port")
     if (running := _running_dev_server(frontend)) is not None:
         raise StartupError(
