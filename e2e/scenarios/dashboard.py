@@ -108,7 +108,7 @@ def twitch_login_not_configured(ctx: Ctx) -> None:
         ctx.goto("/dashboard-login")
         ctx.page.get_by_role("link", name="以 Twitch 登入").click()
         ctx.step("畫面說明 Twitch 登入未設定")
-        expect(ctx.page.locator("body")).to_contain_text(NOT_CONFIGURED)
+        expect(ctx.page.get_by_role("status")).to_contain_text(NOT_CONFIGURED)
 
 
 @scenario("dashboard")
@@ -123,4 +123,6 @@ def twitter_lookup_not_configured(ctx: Ctx) -> None:
         ctx.page.get_by_role("button", name="查詢", exact=True).click()
         ctx.step("表單說明 Twitter 通知未設定")
         form = ctx.page.locator("form").filter(has=ctx.page.get_by_role("heading", name="新增社群推播"))
-        expect(form).to_contain_text(NOT_CONFIGURED)
+        # 欄位錯誤沒有 role，以帶警示圖示的段落認
+        field_error = form.locator("p").filter(has=ctx.page.locator("svg"))
+        expect(field_error).to_contain_text(NOT_CONFIGURED)
