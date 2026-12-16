@@ -247,33 +247,43 @@ T-03、T-04 依賴這張卡的對照表、`is_configured` 與錯誤型別。
 
 **進度**：完成
 
-### T-04 缺憑證時，web 對應的 webhook 與後台功能回 503，其他 web 功能照常
+### T-04 缺憑證時，web 的 webhook 與後台 API 回 503、後台整頁入口導回前端頁面，其他 web 功能照常
 
-**使用者價值**：營運者缺少 LINE、WebSub、Discord OAuth 或 DocAccount 憑證時，web 照常啟動，只有對應的端點回 503；不會因為一個憑證缺少就讓整個 web 起不來。
+**使用者價值**：營運者缺少 LINE、WebSub、Discord OAuth 或 DocAccount 憑證時，web 照常啟動，只有對應的端點回 503；不會因為一個憑證缺少就讓整個 web 起不來。後台使用者點按鈕跳轉到缺憑證的入口時，回到前端頁面看到說明，不是一段 JSON。
 
 **範圍**
 - 包含：
   - `bot_website.py` 各端點在缺憑證時回 503。
   - FastAPI 對 `FeatureNotConfiguredError` 的 503 回應。
-  - 後台 Discord 登入缺 Discord OAuth 時的 503。
+  - 瀏覽器整頁跳轉的後台入口缺憑證時導回前端頁面，帶 `notice=feature_not_configured`。
+- 不包含：前端的 notice 文案，在前端 repo 處理。
 
 **驗收條件**
 - [x] 測試資料庫刪掉 LINE 憑證後啟動：`/callback/linebot` 回 503，其他 web 功能照常。
 - [x] 測試資料庫刪掉 Google seq 5 憑證後啟動：`/callback/linebot` 回 503。
 - [x] 測試資料庫刪掉 WebSub 設定後啟動：`/youtube_push` 的 GET 驗證與 POST 都回 503，其他 web 功能照常。
 - [x] 測試資料庫刪掉 DocAccount 後啟動：需要 DocAccount 的文件端點回 503。
-- [x] 測試資料庫刪掉後台用的 Discord OAuth 後啟動：後台的 Discord 登入（`/to/dashboard-login`、`/oauth/discord`）回 503，回應格式與後台既有的 503（如 `bot_unavailable`）相同，錯誤代碼是 `feature_not_configured`；其他登入方式照常。
-- [x] 上述所有因缺憑證回的 503，回應格式都相同，錯誤代碼都是 `feature_not_configured`。
+- [ ] 測試資料庫刪掉後台用的 Discord OAuth 後啟動：`/to/dashboard-login` 與登入的 `/oauth/discord` 回 303 或 307 導向前端登入頁，帶 `notice=feature_not_configured` 與原本的 `next`；帶 `origin` 的 `/to/discordbot` 導向前端的伺服器清單，帶同一個 notice；其他登入方式照常。
+- [ ] 測試資料庫刪掉後台用的 Twitch OAuth 後啟動：`/to/dashboard-twitch-login` 與登入的 `/oauth/twitch` 導向前端登入頁；`/to/dashboard-twitch-enable` 與啟用的 `/oauth/twitch` 導向該頻道頁；都帶 `notice=feature_not_configured`，不送 Sentry。
+- [ ] 前端用 fetch 呼叫的 API 缺憑證時回 503 `{"error": "feature_not_configured"}`。
+- [x] 上述所有因缺憑證回的 503，回應格式都相同，與後台既有的 503（如 `bot_unavailable`）一致，錯誤代碼都是 `feature_not_configured`。
 - [x] 憑證齊全時，web 行為與修改前相同。
 
 **實作設計**
 - 後端：
   - `/callback/linebot`（`bot_website.py:263` 起）：在交給背景任務 `process_linebot_webhook` 之前，先以 `runtime.is_configured` 檢查 LINE 與 Google seq 5，任一未設定就直接回 503。背景任務的 `except Exception` 不必處理這個情況。
   - `/youtube_push`（`bot_website.py:168` 起）：GET 與 POST 開頭都以 `is_configured` 檢查 WebSub 設定，未設定就回 503。GET 原本不讀 `websub_config`，靠 exception handler 擋不到，所以兩個都在開頭檢查。
-  - 其他在請求處理中同步取用憑證代理的端點（DocAccount 的文件端點、後台 Discord 登入）：交給 exception handler。
-    - `starServer/dashboard/errors.py` 的 `install_error_handlers` 加上 `FeatureNotConfiguredError` 的 handler：不分路徑，一律用 `DashboardError` 的回應格式，status 503，錯誤代碼 `feature_not_configured`。後台的 Discord 登入路徑（`/to/dashboard-login`、`/oauth/discord`）不在 `/dashboard` 底下，所以不依路徑區分格式。
+  - 其他在請求處理中同步取用憑證代理的端點（DocAccount 的文件端點、fetch 呼叫的後台 API）：交給 exception handler。
+    - `starServer/dashboard/errors.py` 的 `install_error_handlers` 加上 `FeatureNotConfiguredError` 的 handler：不分路徑，一律用 `DashboardError` 的回應格式，status 503，錯誤代碼 `feature_not_configured`。`/docs` 等不在 `/dashboard` 底下的端點也要同一個格式，所以不依路徑區分。
     - `is_configured` 檢查失敗的端點也回同一個格式。
-    - `starServer/dashboard/auth.py:111` 的 Discord OAuth 讀取改由 T-02 的讀取方法拋 `FeatureNotConfiguredError`，交給上面的 handler。
+  - 瀏覽器整頁跳轉的後台入口：在路由內接住 `FeatureNotConfiguredError`，回 307 導回前端頁面並帶 `notice=feature_not_configured`，不送 Sentry。OAuth callback 由 handler 回傳回應，讓該次授權的 cookie 一併清掉。
+
+    | 入口 | 導向 |
+    |---|---|
+    | `/to/dashboard-login`、`/to/dashboard-twitch-login` 及兩者的登入 callback | `/dashboard-login`，保留 `next` |
+    | `/to/dashboard-twitch-enable`（啟用與修復）及其 callback | 該頻道頁 |
+    | `/to/discordbot` 帶 `origin` | `/dashboard/guilds` |
+
   - 判斷規則只有兩種，依端點性質決定，不看情況混用：
     - 憑證在背景任務才用到，或端點本身不讀憑證：開頭用 `is_configured` 檢查。
     - 憑證在請求處理中同步讀取：交給 handler。

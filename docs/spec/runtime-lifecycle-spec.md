@@ -96,9 +96,10 @@ Twitch bot 拆分的規格（`docs/spec/twitch-bot-process-split-spec.md`）已�
 | 排程任務 | 不執行 |
 | 按鈕、選單等 UI 互動 | 回覆一則只有操作者看得到的「此功能未設定」 |
 | 事件監聽（例如成員加入、訊息事件的處理）與背景 thread | 靜默略過，不報錯 |
-| web 端點（後台 API、後台的 Discord 登入、LINE 與 YouTube WebSub 的 webhook） | 回應 HTTP 503，錯誤格式比照後台現有的 503 回應（例如 bot 尚未 ready 時的 `bot_unavailable`），錯誤代碼表明是功能未設定 |
+| web 端點（前端 fetch 的後台 API、文件端點、LINE 與 YouTube WebSub 的 webhook） | 回應 HTTP 503，錯誤格式比照後台現有的 503 回應（例如 bot 尚未 ready 時的 `bot_unavailable`），錯誤代碼表明是功能未設定 |
+| 瀏覽器整頁跳轉的後台入口（登入、頻道啟用與修復、邀請 bot，及其 OAuth callback） | 導回前端既有會顯示 notice 的頁面，帶 `notice=feature_not_configured` |
 
-- 整個功能依賴某個憑證時，依上表處理該功能的入口：LINE 防詐分析缺 Google 憑證時，LINE webhook 回 503；後台缺 Discord OAuth 時，後台的 Discord 登入回 503，其他登入方式照常。
+- 整個功能依賴某個憑證時，依上表處理該功能的入口：LINE 防詐分析缺 Google 憑證時，LINE webhook 回 503；後台缺 Discord OAuth 時，後台的 Discord 登入導回登入頁，其他登入方式照常。
 - 程式取用一個因缺憑證而無法建立的 client 時，拋出專用的「未設定」錯誤，和「尚未初始化」錯誤分開；上表的各種行為都由這個錯誤轉成。
 
 - 一個指令群組或 cog 裡混有多個外部服務時，只關掉缺憑證的那幾個指令。例如有 Steam key、沒有 Riot key 時，Steam 相關指令照常，Riot 相關指令回覆未設定。
