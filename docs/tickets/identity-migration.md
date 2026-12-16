@@ -267,7 +267,7 @@ T-03 技術上只依賴 T-01，建議等 T-02 先跑通 auth server 再開工。
 - `mcserver_operator()` 不呼叫身分解析，所以沒用過 bot 的人執行時不會被發臨時 ID。
 
 **進度**：實作完成（2026-12-10）
-- commit：b20009c1
+- commit：9560109e
 - 使用者決定：
   - bot 不設權限等級；操作 Minecraft 伺服器看伺服器層級 Manage Channels 或 bot 擁有者；除錯指令只限 bot 擁有者。
   - 範圍擴大到 `starDiscord/cmds/error.py`，`CheckAnyFailure` 回權限錯誤，不補測試。

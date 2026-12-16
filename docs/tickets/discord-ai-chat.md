@@ -613,7 +613,7 @@ graph LR
 - 提案上的自訂文字截短，是為了讓整則提案放得進 embed 說明的 4096 字上限。
 
 **進度**：實作完成（2026-12-10）
-- commit：ai-chat-a11 分支上 def9fb2b 之後的 commit
+- commit：ai-chat-a11 分支上 73be987c 之後的 commit
 - 未驗：真 Discord 與真 Gemini 的手動驗證（用 mention 指定頻道與身分組、只打字時反問、無權限時說明需要 Manage Channels）；`/channel list` 實際顯示；型別檢查；獨立審查；完整 CI 待合併回 main 前
 
 ### A-12 有 Manage Channels 的成員能用對話新增、修改、刪除社群推播
@@ -646,7 +646,7 @@ graph LR
 - 頻道與身分組的 ID 只來自訊息裡的 mention；成員只打字沒用 mention 時 bot 反問（A-11、A-13 同）。
 
 **進度**：實作完成（2026-12-10）
-- commit：ai-chat-a12 分支上 def9fb2b 之後的 commit
+- commit：ai-chat-a12 分支上 73be987c 之後的 commit
 - 未驗：真 Discord、真 Gemini、真平台 API 與 YouTube hub 的手動驗證；`/twitch list` 看到對話設定的推播；獨立審查；完整 CI 待合併回 main 前
 
 ### A-13 有 Manage Channels 的成員能用對話設定、移除動態語音大廳
@@ -680,7 +680,7 @@ graph LR
 - 服務模組自己 `from starlib import sqldb`，測試要替換的是服務模組的 `sqldb`。
 
 **進度**：實作完成（2026-12-10）
-- commit：a9ede409、74e7f74e，加上這次的卡片回寫
+- commit：5943f869、df1b71f3，加上這次的卡片回寫
 - 未驗：真 Discord 與真 Gemini 的手動驗證（資訊不足先反問、無權限時的說明、後台與 `/channel voice` 畫面一致）；pyright（環境沒有安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-14 有 Manage Server 的成員能用對話修改語音時數統計與自動禁言
@@ -713,7 +713,7 @@ graph LR
 - 對話路徑跟後台一樣只寫指定的欄位；啟用自動禁言時不補寫次數與時長的預設值（`/server setting` 會補寫），有效值相同。
 
 **進度**：實作完成（2026-12-10）
-- commit：23020f02、0e70f3cf，加上這次的卡片回寫
+- commit：bf96ae3b、aba23fb2，加上這次的卡片回寫
 - 未驗：真 Discord 與真 Gemini 的手動驗證（資訊不足先反問、無權限時的說明、後台與 `/server setting` 畫面一致）；pyright（環境沒有安裝）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-15 成員能用 `/memory` 查看、刪除、關閉自己的記憶
@@ -747,7 +747,7 @@ graph LR
 - 部署：`ai_chat.ai_memory_pref` 由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
 **進度**：實作完成（2026-12-10）
-- commit：e7a39a0a
+- commit：078d203b
 - 未驗：真 Discord 的手動驗證（DM 裡指令是否出現、中文用戶端顯示）；獨立審查；完整 CI 待合併回 main 前
 
 ### A-16 管理員能指定插話頻道，bot 在那裡有理由時主動插話
@@ -814,7 +814,7 @@ graph LR
 **依賴**：A-03（AI 分頁）、A-15（刪除與查詢函式）
 
 **進度**：實作完成（2026-12-10）
-- commit：d6310448（後端）；domalyze_frontend 分支 ai-chat-frontend 58b665c、5d593fb（前端）
+- commit：4ac51c8b（後端）；domalyze_frontend 分支 ai-chat-frontend 58b665c、5d593fb（前端）
 - 未驗：前端只對 mock 後端驗過，與真後端（`ops_ai_memory.py`）串接未驗；獨立審查；完整 CI 待合併回 main 前
 
 ### A-18 成員能用對話查 Minecraft 伺服器狀態，有權限的人能啟動、停止、更新
@@ -925,7 +925,7 @@ graph LR
   - `has_permission` 公開後，A-12 的 `propose_community_notify` 事前檢查也改呼叫它。
 
 **進度**：實作完成（2026-12-10）
-- commit：6bf3b78a、a627f24e、edb96538（審查修正）；驗收測試 a6a1666f
+- commit：00e7bb80、8d579504、9ab3894c（審查修正）；驗收測試 a1015bba
 - 未驗：模型行為要用真 Gemini 手動驗（查詢時回答「啟動中」、再問時重新查詢、問 IP 時說明只能查已登記的、非 `mcserver_guilds` 時照實說沒有提供、「更新完再開」時依序呼叫、名稱對不到時反問、權限不足的說明）；MCSM 每 session 請求上限與 30 秒查詢期限的正式機實測；真 MCSManager 的啟停與更新；完整 CI 待合併回 main 前
 ### A-19 有權限的人能用對話開關 Minecraft 伺服器的自動啟動與自動重啟
 
@@ -988,7 +988,7 @@ graph LR
   - 查詢時次數上限 -1／0 的意思寫在 `query_mcserver_status` 的 tool 說明，由模型轉成「不限」「不自動重啟」。
 
 **進度**：實作完成（2026-12-10）
-- commit：6b1d9ba2、edb96538（審查修正）；驗收測試 c27a463d
+- commit：65502679、9ab3894c（審查修正）；驗收測試 094821e1
 - 未驗：模型行為要用真 Gemini 手動驗（次數上限顯示「不限」「不自動重啟」、要求改啟動指令等時說明不能改）；套用前後比對實例設定（正式機 MCSManager 版本手動驗，先確認版本與 v10.22.2 的端點行為相同）；獨立審查；完整 CI 待合併回 main 前
 ### A-20 bot 擁有者能在對話紀錄看到每則回覆的失敗原因、用量、耗時與當時的設定版本
 
@@ -1065,7 +1065,7 @@ graph LR
 - `/logs` 的紀錄格式由 `ops_ai_logs.entries_json` 產生，話題頁共用。
 
 **進度**：部分完成（2026-12-11）
-- commit：2f670f26、85d8ca42、b77268b9（驗收測試）
+- commit：b398f83a、8fc312f5、eee1294b（驗收測試）
 - 續做：前端（`dashboard-ops-ai-logs.ts`、`ops-ai-logs.tsx`、契約 fixture）
 - 未驗：部署前在正式與本機 DB 手動 `ALTER TABLE`；前端顯示；真模型的失敗路徑；獨立審查；完整 CI 待合併回 main 前
 
@@ -1112,7 +1112,7 @@ graph LR
 - 沒有回傳的呼叫（run 中途失敗）記 `ok=false`、結果空字串。
 
 **進度**：部分完成（2026-12-11）
-- commit：1f74e258、85d8ca42、a4c6db1b（驗收測試）
+- commit：b8a69526、8fc312f5、17b32b2c（驗收測試）
 - 續做：前端（`ops-ai-logs.tsx` 的 tool 展開、`dashboard-ops-ai-logs.ts`、契約 fixture）
 - 未驗：部署前手動 `ALTER TABLE`；前端展開；獨立審查；完整 CI 待合併回 main 前
 
@@ -1203,7 +1203,7 @@ graph LR
 - 部署前的成員沒看過分析告知，那些紀錄照樣分析，這是使用者的決定。
 
 **進度**：部分完成（2026-12-11）
-- commit：e4881f54、7b6660d3、d353c826、f3770d6b（驗收測試）
+- commit：2dc4dfee、171b9c02、e57e3887、1184611b（驗收測試）
 - 續做：前端（`topics/page.tsx`、`ops-ai-topics.tsx`、`dashboard-ops-ai-topics.ts`、分頁、契約 fixture）
 - 未驗：部署時停 bot 跑 SQL 再啟動；真 Gemma 的分析品質與逾時；上線後記憶抽取的 429 log；前端頁面；獨立審查；完整 CI 待合併回 main 前
 
@@ -1242,7 +1242,7 @@ graph LR
 - 話題的 JSON 不帶 `base_version`。
 
 **進度**：部分完成（2026-12-11）
-- commit：c60282dc、d353c826、e32a7045（驗收測試）
+- commit：ae1aaad0、e57e3887、180a66b0（驗收測試）
 - 續做：前端（統計區、篩選、比較、版本內容、話題原始對話與列元件重用）
 - 未驗：前端畫面；獨立審查；完整 CI 待合併回 main 前
 
