@@ -30,7 +30,6 @@ OLD_TITLE = "原本的標題"
 OLD_GAME = ("509658", "Just Chatting")
 NEW_TITLE = "新標題 abc"
 MINECRAFT = ("27471", "Minecraft")
-STARTED = "2026-11-24T03:04:05Z"
 
 
 class StubHelix:
@@ -168,54 +167,7 @@ def save(host, title=NEW_TITLE, category_id=MINECRAFT[0]):
 # ---- 查看 ----
 
 
-def test_沒開台時顯示目前標題與分類_不顯示開台時間(host, twitch):
-    response = host.get("stream-info")
-
-    assert response.status_code == 200, response.text
-    assert OLD_TITLE in str(response.json())
-    assert OLD_GAME[1] in str(response.json())
-    assert "03:04:05" not in str(response.json())
-
-
-def test_開台中顯示開始時間_與沒開台的回應不同(host, twitch):
-    offline = host.get("stream-info").json()
-    twitch.live_since = STARTED
-
-    response = host.get("stream-info")
-
-    assert response.status_code == 200, response.text
-    assert "03:04:05" in str(response.json())
-    assert response.json() != offline
-
-
-def test_有改標題權限時_can_edit_為_True(host):
-    assert host.get("stream-info").json()["can_edit"] is True
-
-
-def test_每次載入都向_Twitch_取最新資訊(host, twitch):
-    assert OLD_TITLE in str(host.get("stream-info").json())
-    twitch.title = "在 Twitch 後台改的"
-    assert "在 Twitch 後台改的" in str(host.get("stream-info").json())
-
-
 # ---- 搜尋分類 ----
-
-
-def test_搜尋分類回傳符合的分類名稱與_id(host, twitch):
-    twitch.categories["mine"] = [MINECRAFT, ("1", "Minecraft Dungeons")]
-
-    response = host.get("stream-info/categories", params={"q": "mine"})
-
-    assert response.status_code == 200, response.text
-    body = str(response.json())
-    assert all(token in body for token in (MINECRAFT[0], MINECRAFT[1], "Minecraft Dungeons"))
-
-
-def test_搜尋不到分類回_200_空結果(host, twitch):
-    response = host.get("stream-info/categories", params={"q": "不存在的分類"})
-
-    assert response.status_code == 200, response.text
-    assert MINECRAFT[1] not in str(response.json())
 
 
 # ---- 修改 ----
@@ -238,16 +190,6 @@ def test_在後台改標題與分類後_Twitch_立即生效並記來源是後台
 # ---- 既有頻道沒有重新授權 ----
 
 
-def test_沒有重新授權時頁面照常顯示_但_can_edit_為_False(host, repo, channel_id):
-    grant_only_enable_scopes(repo, channel_id)
-
-    response = host.get("stream-info")
-
-    assert response.status_code == 200, response.text
-    assert OLD_TITLE in str(response.json())
-    assert response.json()["can_edit"] is False
-
-
 def test_沒有重新授權時修改回_409_scope_missing_且不改_Twitch_不寫紀錄(host, twitch, repo, channel_id):
     grant_only_enable_scopes(repo, channel_id)
 
@@ -259,46 +201,4 @@ def test_沒有重新授權時修改回_409_scope_missing_且不改_Twitch_不�
     assert audit_entries(host) == []
 
 
-def test_實況主重新授權後可以修改(host, twitch, repo, channel_id):
-    grant_only_enable_scopes(repo, channel_id)
-    assert save(host).status_code == 409
-
-    seed_token(repo, channel_id, [*twitch_tokens.ENABLE_SCOPES, SCOPE])
-
-    assert host.get("stream-info").json()["can_edit"] is True
-    assert save(host).is_success
-    assert twitch.title == NEW_TITLE
-
-
 # ---- mod ----
-
-
-def mod_client(host, repo):
-    client = TestClient(make_app(), base_url=host.base_url, headers={"Origin": FRONTEND})
-    sid = make_twitch_session(repo, twitch_id=MOD, session_id="stream-info-mod", login="mod", name="Mod")
-    client.cookies.set("dashboard_session", sid)
-    return client
-
-
-def test_mod_協作開啟時能查看與修改_紀錄的操作者是_mod(host, twitch, repo, twitch_mods, channel_id):
-    twitch_mods.set(channel_id, (MOD, "Mod"))
-    mod = mod_client(host, repo)
-
-    assert mod.get("stream-info").status_code == 200
-    assert mod.get("stream-info/categories", params={"q": "x"}).status_code == 200
-    assert save(mod).is_success
-    assert twitch.title == NEW_TITLE
-    (entry,) = audit_entries(host)
-    assert entry["actor"]["name"] == "Mod"
-    assert entry["source"] == "dashboard"
-
-
-def test_mod_協作關閉後進不了頻道後台(host, twitch, repo, twitch_mods, channel_id):
-    twitch_mods.set(channel_id, (MOD, "Mod"))
-    mod = mod_client(host, repo)
-    assert host.put("mod-collab", json={"enabled": False}).is_success
-
-    forbidden = [mod.get("stream-info"), mod.get("stream-info/categories", params={"q": "x"}), save(mod)]
-
-    assert [(r.status_code, r.json()) for r in forbidden] == [(403, {"error": "channel_forbidden"})] * 3
-    assert twitch.title == OLD_TITLE

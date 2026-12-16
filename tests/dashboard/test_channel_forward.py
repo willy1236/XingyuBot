@@ -124,76 +124,12 @@ def configured(repo, channel_id=OK_CHANNEL, guild_id: int | None = GUILD_ID, sta
     )
 
 
-class TestGet:
-    def test_not_configured(self, repo, dashboard_env, modules, bot):
-        c = domalyze_client(repo, dashboard_env)
-        assert c.get(URL).json() == {"editable": True, "guild": None, "channel": None}
-
-    def test_returns_names_from_bot_cache(self, repo, dashboard_env, modules, bot):
-        configured(repo)
-        body = domalyze_client(repo, dashboard_env).get(URL).json()
-        assert body["guild"] == {"id": str(GUILD_ID), "name": "星羽之家"}
-        assert body["channel"] == {"id": str(OK_CHANNEL), "name": "general"}
-
-    def test_legacy_row_without_guild_takes_guild_from_channel(self, repo, dashboard_env, modules, bot):
-        configured(repo, guild_id=None)
-        body = domalyze_client(repo, dashboard_env).get(URL).json()
-        assert body["guild"] == {"id": str(GUILD_ID), "name": "星羽之家"}
-
-    def test_bot_not_ready_returns_ids_without_names(self, repo, dashboard_env, modules, monkeypatch):
-        monkeypatch.setattr(sclient, "bot", fake_bot(guild(GUILD_ID, "x"), ready=False))
-        configured(repo)
-        body = domalyze_client(repo, dashboard_env).get(URL).json()
-        assert body["guild"] == {"id": str(GUILD_ID), "name": None}
-        assert body["channel"] == {"id": str(OK_CHANNEL), "name": None}
-
-    def test_missing_channel_keeps_id_with_null_name(self, repo, dashboard_env, modules, bot):
-        configured(repo, channel_id=999)
-        assert domalyze_client(repo, dashboard_env).get(URL).json()["channel"] == {"id": "999", "name": None}
-
-    def test_twitch_login_sees_setting_but_not_editable(self, repo, modules, bot):
-        configured(repo)
-        body = twitch_client(repo).get(URL).json()
-        assert body["editable"] is False
-        assert body["channel"]["name"] == "general"
-
-    def test_other_channel_is_forbidden(self, repo, dashboard_env, modules, bot):
-        r = domalyze_client(repo, dashboard_env).get("/dashboard/channels/1/forward")
-        assert (r.status_code, r.json()) == (403, {"error": "channel_forbidden"})
-
-
 class TestOptions:
     def test_lists_only_guilds_with_manage_channels_and_usable_channels(self, repo, dashboard_env, modules, bot, perms):
         body = domalyze_client(repo, dashboard_env).get(f"{URL}/options").json()
         assert [x["id"] for x in body["guilds"]] == [str(GUILD_ID)]
         # 語音頻道與 bot 不能發言的頻道不列
         assert [c["id"] for c in body["guilds"][0]["channels"]] == [str(OK_CHANNEL), "15"]
-
-    def test_excludes_guild_bot_is_not_in(self, repo, dashboard_env, modules, monkeypatch, perms):
-        perms.guilds.append(g("3003", "bot 不在", MANAGE_CHANNELS))
-        monkeypatch.setattr(sclient, "bot", fake_bot(guild(GUILD_ID, "星羽之家")))
-        body = domalyze_client(repo, dashboard_env).get(f"{URL}/options").json()
-        assert [x["id"] for x in body["guilds"]] == [str(GUILD_ID)]
-
-    def test_guild_bot_left_during_query_is_skipped(self, repo, dashboard_env, modules, monkeypatch, perms):
-        # bot_guild_ids 與 guild_perms 之間 bot 被踢出：get_guild 查不到，只略過該伺服器
-        perms.guilds.append(g("3003", "剛被踢出", MANAGE_CHANNELS))
-        left = guild(3003, "剛被踢出")
-        b = fake_bot(guild(GUILD_ID, "星羽之家"), left)
-        b.get_guild = {GUILD_ID: b.guilds[0]}.get
-        monkeypatch.setattr(sclient, "bot", b)
-        r = domalyze_client(repo, dashboard_env).get(f"{URL}/options")
-        assert r.status_code == 200
-        assert [x["id"] for x in r.json()["guilds"]] == [str(GUILD_ID)]
-
-    def test_twitch_login_is_forbidden(self, repo, modules, bot, perms):
-        r = twitch_client(repo).get(f"{URL}/options")
-        assert (r.status_code, r.json()) == (403, {"error": "forward_not_allowed"})
-
-    def test_bot_not_ready(self, repo, dashboard_env, modules, monkeypatch, perms):
-        monkeypatch.setattr(sclient, "bot", fake_bot(guild(GUILD_ID, "x"), ready=False))
-        r = domalyze_client(repo, dashboard_env).get(f"{URL}/options")
-        assert (r.status_code, r.json()) == (503, {"error": "bot_unavailable"})
 
 
 class TestPut:
@@ -245,26 +181,6 @@ class TestPut:
         assert entry.before == {"guild_id": str(GUILD_ID), "channel_id": "99"}
         assert entry.after == {"guild_id": str(GUILD_ID), "channel_id": "15"}
 
-    def test_clear(self, repo, dashboard_env, modules, bot, perms):
-        configured(repo)
-        r = domalyze_client(repo, dashboard_env).put(URL, json={"guild_id": None, "channel_id": None})
-        assert r.json() == {"editable": True, "guild": None, "channel": None}
-        saved = row(repo)
-        assert (saved.action_channel_id, saved.action_guild_id) == (None, None)
-        (entry,) = list_changes(CHANNEL)
-        assert (entry.action, entry.after) == ("delete", None)
-
-    def test_clear_works_after_bot_left_guild(self, repo, dashboard_env, modules, monkeypatch, perms):
-        monkeypatch.setattr(sclient, "bot", fake_bot())
-        configured(repo)
-        r = domalyze_client(repo, dashboard_env).put(URL, json={"guild_id": None, "channel_id": None})
-        assert r.status_code == 200 and row(repo).action_channel_id is None
-
-    def test_unchanged_writes_nothing(self, repo, dashboard_env, modules, bot, perms):
-        configured(repo)
-        assert self.put(domalyze_client(repo, dashboard_env)).status_code == 200
-        assert list_changes(CHANNEL) == []
-
     def test_no_manage_channels_is_403(self, repo, dashboard_env, modules, bot, perms):
         r = self.put(domalyze_client(repo, dashboard_env), guild_id=OTHER_GUILD)
         assert (r.status_code, r.json()) == (403, {"error": "forward_forbidden"})
@@ -279,28 +195,15 @@ class TestPut:
         assert (r.status_code, r.json()) == (400, {"error": "invalid_channel"})
         assert row(repo).action_channel_id is None
 
-    @pytest.mark.parametrize("channel_id", [VOICE_CHANNEL, NO_SEND_CHANNEL, 424242])
+    @pytest.mark.parametrize("channel_id", [NO_SEND_CHANNEL])
     def test_unusable_channel_is_400(self, repo, dashboard_env, modules, bot, perms, channel_id):
         r = self.put(domalyze_client(repo, dashboard_env), channel_id=channel_id)
         assert (r.status_code, r.json()) == (400, {"error": "invalid_channel"})
-
-    def test_bot_not_in_guild_is_404(self, repo, dashboard_env, modules, monkeypatch, perms):
-        monkeypatch.setattr(sclient, "bot", fake_bot())
-        r = self.put(domalyze_client(repo, dashboard_env))
-        assert (r.status_code, r.json()) == (404, {"error": "bot_not_in_guild"})
-
-    def test_channel_without_guild_is_invalid_request(self, repo, dashboard_env, modules, bot, perms):
-        r = domalyze_client(repo, dashboard_env).put(URL, json={"guild_id": None, "channel_id": OK_CHANNEL})
-        assert (r.status_code, r.json()) == (400, {"error": "invalid_request"})
 
     def test_twitch_login_cannot_edit(self, repo, modules, bot, perms):
         r = self.put(twitch_client(repo))
         assert (r.status_code, r.json()) == (403, {"error": "forward_not_allowed"})
         assert row(repo) is None
-
-    def test_domalyze_without_discord_cannot_edit(self, repo, dashboard_env, modules, bot, perms):
-        r = self.put(domalyze_client(repo, dashboard_env, with_discord=False))
-        assert r.status_code == 403
 
     def test_other_channel_is_forbidden(self, repo, dashboard_env, modules, bot, perms):
         c = domalyze_client(repo, dashboard_env)

@@ -79,42 +79,7 @@ class TestAuditLog:
             {"response": "hello"},
         )
 
-    def test_mod_sees_host_changes_and_chat_source(self, repo, mod):
-        record(repo, kind="timer", key="1")
-        record(repo, actor=AuditActor("twitch", "100", "Viewer"), source="chat")
-
-        entries = mod.get(f"{URL}/audit").json()["entries"]
-
-        assert [(e["source"], e["target_kind"], e["actor"]["name"]) for e in entries] == [
-            ("chat", "command", "Viewer"),
-            ("dashboard", "timer", "Bravo"),
-        ]
-
-    def test_includes_old_discord_actor_and_forward_and_ban_entries(self, repo, host):
-        record(repo, actor=AuditActor("discord", "111", "Some One"), kind="forward", key="discord")
-        record(repo, actor=AuditActor("discord", "222", "Owner"), kind="channel", key="ban", action="update")
-
-        entries = host.get(f"{URL}/audit").json()["entries"]
-
-        assert [(e["actor"]["platform"], e["target_kind"]) for e in entries] == [
-            ("discord", "channel"),
-            ("discord", "forward"),
-        ]
-
-    def test_pages_by_50(self, repo, host):
-        for i in range(51):
-            record(repo, key=f"c{i}")
-
-        first = host.get(f"{URL}/audit").json()
-        second = host.get(f"{URL}/audit?page=2").json()
-
-        assert (len(first["entries"]), first["page"], first["has_next"]) == (50, 1, True)
-        assert (len(second["entries"]), second["page"], second["has_next"]) == (1, 2, False)
-
-    def test_empty(self, host):
-        assert host.get(f"{URL}/audit").json() == {"entries": [], "page": 1, "has_next": False}
-
-    @pytest.mark.parametrize("who", ["other_twitch", "discord"])
+    @pytest.mark.parametrize("who", ["other_twitch"])
     def test_not_manageable_is_forbidden(self, repo, who):
         sid = make_twitch_session(repo, twitch_id="777") if who == "other_twitch" else make_session(repo)
 

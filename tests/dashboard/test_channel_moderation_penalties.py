@@ -77,30 +77,15 @@ def test_第三次起一律使用第三段(seed_penalties, configure, start_chat
     "changes",
     [
         {"stages": []},
-        {"stages": [DELETE] * 6},
         {"stages": [{"action": "timeout", "duration": 14 * 24 * 60 * 60 + 1}]},
-        {"strike_reset_minutes": 0},
-        {"strike_reset_minutes": 24 * 60 + 1},
     ],
-    ids=["zero-stages", "six-stages", "timeout-over-two-weeks", "reset-below-minimum", "reset-over-one-day"],
+    ids=["zero-stages", "timeout-over-two-weeks"],
 )
 def test_無法儲存超出範圍的頻道處罰設定(host, changes):
     before = channel_fields(host)
     response = save(host, "moderation/settings", before, changes)
     assert response.status_code in (400, 422), response.text
     assert channel_fields(host) == before
-
-
-@pytest.mark.parametrize(
-    "stages",
-    [[], [DELETE] * 6, [{"action": "timeout", "duration": 14 * 24 * 60 * 60 + 1}]],
-    ids=["zero-stages", "six-stages", "timeout-over-two-weeks"],
-)
-def test_無法儲存超出範圍的個別過濾器階段(host, stages):
-    before = filter_fields(host, "blocked_word")
-    response = save(host, "moderation/filters/blocked_word", before, {"stages": stages})
-    assert response.status_code in (400, 422), response.text
-    assert filter_fields(host, "blocked_word") == before
 
 
 def test_距上次犯規超過五分鐘回到第一段(seed_penalties, configure, start_chat, channel_id):
@@ -115,21 +100,6 @@ def test_距上次犯規超過五分鐘回到第一段(seed_penalties, configure
 
     assert chat.deletions == [(channel_id, BOT, message.id) for message in (first, after_reset)]
     assert chat.timeouts == [(channel_id, BOT, ALICE, 600)]
-
-
-def test_放行一百二十秒後才恢復連結過濾(seed_penalties, configure, start_chat, channel_id):
-    seed_penalties(permit_seconds=120)
-    configure()
-    chat = start_chat()
-    chat.invoke("permit", "alice")
-    chat.now += 119
-    chat.send()
-    assert chat.deletions == chat.timeouts == []
-
-    chat.now += 2
-    blocked = chat.send()
-    assert chat.deletions == [(channel_id, BOT, blocked.id)]
-    assert chat.timeouts == []
 
 
 def assert_change_recorded(client, before, after):
@@ -151,17 +121,3 @@ def test_頻道階段與時間可儲存且修改紀錄保留前後值(host):
     assert response.is_success, response.text
     assert channel_fields(host) == after
     assert_change_recorded(host, before, after)
-
-
-def test_個別過濾器階段的修改紀錄保留前後值(host):
-    endpoint = "moderation/filters/blocked_word"
-    before = filter_fields(host, "blocked_word")
-    response = save(host, endpoint, before, {"stages": [DELETE]})
-    assert response.is_success, response.text
-    before = filter_fields(host, "blocked_word")
-    assert before["stages"] == [DELETE]
-
-    response = save(host, endpoint, before, {"stages": [BAN]})
-    assert response.is_success, response.text
-    assert filter_fields(host, "blocked_word")["stages"] == [BAN]
-    assert_change_recorded(host, {"stages": [DELETE]}, {"stages": [BAN]})

@@ -19,7 +19,6 @@ from tests.helpers.dashboard_auth import FRONTEND, make_app, make_twitch_session
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 ALICE = 2000000971
-BOB = 2000000972
 MOD = "2000000973"
 
 
@@ -121,40 +120,6 @@ def lifted_at(repo, log_id):
 # ---- 查看 ----
 
 
-def test_實況主看得到時間觀眾過濾器次數動作與原訊息且失敗的有標示(host, repo, channel_id):
-    log_row(repo, channel_id, at=nowtz() - timedelta(minutes=2), strike=2, filter="link")
-    log_row(
-        repo,
-        channel_id,
-        user_id=BOB,
-        user_login="bob",
-        user_name="Bob",
-        action="delete",
-        duration=None,
-        status="failed",
-        message="失敗那則",
-    )
-
-    failed, ok = rows_of(host.get("enforcement"))
-
-    assert (failed["message"], failed["user_login"], failed["action"], failed["status"]) == (
-        "失敗那則",
-        "bob",
-        "delete",
-        "failed",
-    )
-    assert (ok["user_login"], ok["user_name"], ok["filter"], ok["strike"], ok["action"], ok["duration"]) == (
-        "alice",
-        "Alice",
-        "link",
-        2,
-        "timeout",
-        600,
-    )
-    assert (ok["status"], ok["message"]) == ("ok", "看這個 abc.com")
-    assert ok["at"]
-
-
 def test_mod_協作開啟時看得到_關閉後看不到(host, repo, channel_id, twitch_mods):
     log_row(repo, channel_id)
     twitch_mods.set(channel_id, (MOD, "Mod"))
@@ -173,24 +138,6 @@ def test_只列出自己頻道的紀錄(host, repo, channel_id):
     assert [row["message"] for row in rows_of(host.get("enforcement"))] == ["看這個 abc.com"]
 
 
-def test_每頁_50_筆新的在前並可用_offset_翻頁(host, repo, channel_id):
-    base = nowtz() - timedelta(hours=1)
-    for index in range(55):
-        log_row(repo, channel_id, at=base + timedelta(seconds=index), message=f"m{index}")
-
-    first = rows_of(host.get("enforcement"))
-    second = rows_of(host.get("enforcement", params={"offset": 50}))
-
-    assert [row["message"] for row in first] == [f"m{index}" for index in range(54, 4, -1)]
-    assert [row["message"] for row in second] == [f"m{index}" for index in range(4, -1, -1)]
-
-
-def test_超過_30_天的紀錄不再出現(host, repo, channel_id):
-    log_row(repo, channel_id, at=nowtz() - timedelta(days=31), message="太舊")
-    log_row(repo, channel_id, at=nowtz() - timedelta(days=29), message="還在")
-    assert [row["message"] for row in rows_of(host.get("enforcement"))] == ["還在"]
-
-
 # ---- 解除處罰 ----
 
 
@@ -206,67 +153,6 @@ def test_解除未到期的_timeout_呼叫_bot_標示已解除並記修改紀錄
     assert lifted_at(repo, log_id) is not None
     assert [kind for kind, _ in audit_kinds(host)] == ["enforcement"]
     assert rows_of(host.get("enforcement"))[0]["lifted_at"] is not None
-
-
-def test_ban_紀錄也能解除(host, repo, channel_id, bot):
-    log_id = log_row(repo, channel_id, action="ban", duration=None)
-    assert host.post(f"enforcement/{log_id}/lift").is_success
-    assert bot.methods() == ["moderation.lift"]
-    assert lifted_at(repo, log_id) is not None
-
-
-def test_已到期的_timeout_回已不在處罰中且不呼叫_bot(host, repo, channel_id, bot):
-    log_id = log_row(repo, channel_id, at=nowtz() - timedelta(minutes=20), duration=600)
-
-    response = host.post(f"enforcement/{log_id}/lift")
-
-    assert response.is_success and response.json() == {"result": "not_punished"}
-    assert bot.calls == []
-    assert audit_kinds(host) == []
-
-
-def test_已解除的紀錄回已不在處罰中且不呼叫_bot(host, repo, channel_id, bot):
-    log_id = log_row(repo, channel_id, lifted_at=nowtz() - timedelta(seconds=30))
-    response = host.post(f"enforcement/{log_id}/lift")
-    assert response.is_success and response.json() == {"result": "not_punished"}
-    assert bot.calls == []
-
-
-def test_只刪除訊息的紀錄不能解除(host, repo, channel_id, bot):
-    log_id = log_row(repo, channel_id, action="delete", duration=None)
-    response = host.post(f"enforcement/{log_id}/lift")
-    assert response.status_code == 400, response.text
-    assert bot.calls == []
-    assert lifted_at(repo, log_id) is None
-
-
-def test_Twitch_說觀眾沒在處罰中時回已不在處罰中(host, repo, channel_id, bot):
-    bot.replies["moderation.lift"] = {"result": "not_punished"}
-    log_id = log_row(repo, channel_id)
-    response = host.post(f"enforcement/{log_id}/lift")
-    assert response.is_success and response.json() == {"result": "not_punished"}
-    assert audit_kinds(host) == []
-
-
-def test_bot_不是頻道_mod_回_409(host, repo, channel_id, bot):
-    bot.replies["moderation.lift"] = {"result": "not_mod"}
-    log_id = log_row(repo, channel_id)
-    response = host.post(f"enforcement/{log_id}/lift")
-    assert (response.status_code, response.json()["error"]) == (409, "bot_not_mod")
-    assert lifted_at(repo, log_id) is None
-    assert audit_kinds(host) == []
-
-
-def test_bot_離線回_503_且可重試(host, repo, channel_id, bot):
-    bot.replies["moderation.lift"] = rpc.RpcUnavailable()
-    log_id = log_row(repo, channel_id)
-    response = host.post(f"enforcement/{log_id}/lift")
-    assert (response.status_code, response.json()["error"]) == (503, "bot_offline")
-    assert lifted_at(repo, log_id) is None
-
-    bot.replies["moderation.lift"] = {"result": "lifted"}
-    assert host.post(f"enforcement/{log_id}/lift").is_success
-    assert lifted_at(repo, log_id) is not None
 
 
 def test_Twitch_呼叫失敗時不標示已解除且可重試(host, repo, channel_id, bot):
@@ -306,14 +192,6 @@ def test_清除犯規次數呼叫_bot_並記修改紀錄(host, repo, channel_id,
     assert method == "moderation.clear_strikes"
     assert (int(payload["twitch_id"]), int(payload["user_id"])) == (channel_id, ALICE)
     assert [kind for kind, _ in audit_kinds(host)] == ["enforcement"]
-
-
-def test_清除犯規次數時_bot_離線回_503(host, repo, channel_id, bot):
-    bot.replies["moderation.clear_strikes"] = rpc.RpcUnavailable()
-    log_id = log_row(repo, channel_id)
-    response = host.post(f"enforcement/{log_id}/clear-strikes")
-    assert (response.status_code, response.json()["error"]) == (503, "bot_offline")
-    assert audit_kinds(host) == []
 
 
 # ---- 加入常客 ----

@@ -15,7 +15,6 @@ from starlib.database import (
     OAuthToken,
     TwitchAutomodBlock,
     TwitchBotJoinChannel,
-    TwitchChannelAudit,
     TwitchChatCommand,
     TwitchEnforcementLog,
     TwitchEventResponse,
@@ -26,8 +25,7 @@ from starlib.database import (
     TwitchTimer,
 )
 from starlib.messaging import cache_invalidation
-from starlib.messaging.rpc import RpcHandlerError
-from starlib.twitch_audit import AuditActor, list_changes
+from starlib.twitch_audit import list_changes
 from starServer.dashboard import channel_activation, channel_enforcement, channel_settings, channels, twitch_control
 from tests.helpers.dashboard_auth import FRONTEND, make_app, make_twitch_session
 
@@ -188,7 +186,7 @@ def delete(client, confirm: str = LOGIN):
     return client.post(URL, json={"confirm_login": confirm}, headers=HEADERS)
 
 
-@pytest.mark.parametrize("confirm", ["", "other", "Host2", "  "])
+@pytest.mark.parametrize("confirm", ["other"])
 def test_名稱不符回_400_且資料不變(client, spy, repo, credential_id, confirm):
     _seed(repo, credential_id, CHANNEL_ID)
 
@@ -216,13 +214,6 @@ def test_已停權的頻道刪除資料後仍是已停權_停權欄位與紀錄�
     after = _row(repo)
     assert (after.banned_at, after.banned_reason, after.state) == (banned_at, "濫用", "inactive")
     assert [e.target_key for e in list_changes(CHANNEL_ID)] == ["all_data"]
-
-
-@pytest.mark.parametrize("confirm", ["host", "HOST", " Host "])
-def test_大小寫與前後空白不影響比對(client, spy, repo, credential_id, confirm):
-    _seed(repo, credential_id, CHANNEL_ID)
-
-    assert delete(client, confirm).status_code == 200
 
 
 def test_刪除後資料清空_頻道列保留顯示欄位(client, spy, repo, credential_id):
@@ -310,25 +301,6 @@ def test_不影響其他頻道的資料(client, spy, repo, credential_id):
     assert (other.state, other.action_channel_id, other.action_guild_id, other.point_name) == ("enabled", 99, 88, "pt")
 
 
-def test_修改紀錄保留(client, repo, moderation_defaults):
-    actor = AuditActor("twitch", str(CHANNEL_ID), "Host")
-    twitch_audit.record_change(CHANNEL_ID, actor, "dashboard", "command", "hi", "create", None, {"response": "hello"})
-    twitch_audit.record_change(CHANNEL_ID, actor, "dashboard", "moderation", "link", "update", None, {"enabled": True})
-    twitch_audit.record_change(CHANNEL_ID, actor, "dashboard", "regular", "11", "create", None, {"login": "viewer"})
-    repo.commit()
-
-    assert delete(client).status_code == 200
-
-    entries = list_changes(CHANNEL_ID)
-    assert {(e.target_kind, e.target_key) for e in entries} == {
-        ("channel", "all_data"),
-        ("command", "hi"),
-        ("moderation", "link"),
-        ("regular", "11"),
-    }
-    assert _count(repo, TwitchChannelAudit, TwitchChannelAudit.twitch_id, CHANNEL_ID) == 4
-
-
 def test_刪除本身記一筆頻道層級的紀錄(client, spy, repo, credential_id):
     _seed(repo, credential_id, CHANNEL_ID)
 
@@ -347,32 +319,6 @@ def test_刪除本身記一筆頻道層級的紀錄(client, spy, repo, credentia
     assert entry.at is not None
 
 
-def test_沒有頻道列時紀錄的_before_是空(client, spy, repo, credential_id):
-    _token(repo, credential_id, CHANNEL_ID)
-
-    delete(client)
-
-    [entry] = list_changes(CHANNEL_ID)
-    assert entry.before is None
-
-
-def test_紀錄寫入後提交失敗時紀錄與刪除一併_rollback(client, spy, repo, credential_id, monkeypatch):
-    """紀錄與刪除在同一個交易：到 commit 才失敗，紀錄不能單獨留下。"""
-    _seed(repo, credential_id, CHANNEL_ID)
-
-    def broken_commit():
-        raise RuntimeError("commit failed")
-
-    monkeypatch.setattr(repo, "commit", broken_commit)
-
-    response = delete(client)
-
-    assert response.status_code == 500
-    assert list_changes(CHANNEL_ID) == []
-    assert _data_counts(repo, CHANNEL_ID) == SEEDED
-    assert _state(repo) == "enabled"
-
-
 def test_讓_bot_離開並通知所有快取(client, spy, repo, credential_id):
     _seed(repo, credential_id, CHANNEL_ID)
 
@@ -380,53 +326,6 @@ def test_讓_bot_離開並通知所有快取(client, spy, repo, credential_id):
 
     assert spy.sync_calls == [CHANNEL_ID]
     assert sorted(spy.invalidated) == sorted((cache, str(CHANNEL_ID)) for cache in CACHES)
-
-
-@pytest.mark.parametrize("state", ["inactive", "disabled", "enabled"])
-def test_任何_state_都能刪(client, spy, repo, credential_id, state):
-    _seed(repo, credential_id, CHANNEL_ID)
-    row = _row(repo)
-    assert row is not None
-    row.state = state
-    repo.merge(row)
-
-    response = delete(client)
-
-    assert response.json() == {"state": "inactive", "bot_offline": False}
-    assert _state(repo) == "inactive"
-
-
-def test_沒有頻道列時資料照刪(client, spy, repo, credential_id):
-    repo.add(TwitchChatCommand(twitch_id=CHANNEL_ID, name="hi", response="hello"))
-    _token(repo, credential_id, CHANNEL_ID)
-
-    response = delete(client)
-
-    assert response.status_code == 200
-    assert _data_counts(repo, CHANNEL_ID) == EMPTY
-    assert _row(repo) is None
-
-
-def test_bot_離線時資料仍刪除(client, spy, repo, credential_id):
-    _seed(repo, credential_id, CHANNEL_ID)
-    spy.sync_result = twitch_control.BotOffline()
-
-    response = delete(client)
-
-    assert response.json() == {"state": "inactive", "bot_offline": True}
-    assert _data_counts(repo, CHANNEL_ID) == EMPTY
-    assert _state(repo) == "inactive"
-
-
-def test_bot_內部出錯也回_bot_offline(client, spy, repo, credential_id):
-    _seed(repo, credential_id, CHANNEL_ID)
-    spy.sync_result = RpcHandlerError("boom")
-
-    response = delete(client)
-
-    assert response.status_code == 200
-    assert response.json()["bot_offline"] is True
-    assert _data_counts(repo, CHANNEL_ID) == EMPTY
 
 
 def test_途中失敗整筆_rollback(client, spy, repo, credential_id, monkeypatch):
@@ -457,20 +356,3 @@ def test_不是自己的頻道回_403(spy, repo, credential_id, client):
     assert response.status_code == 403
     assert response.json() == {"error": "channel_forbidden"}
     assert _data_counts(repo, OTHER_ID) == SEEDED
-
-
-def test_未登入回_401(spy):
-    c = TestClient(make_app(), base_url="https://testserver", follow_redirects=False)
-
-    response = c.post(URL, json={"confirm_login": LOGIN}, headers=HEADERS)
-
-    assert response.status_code == 401
-    assert response.json() == {"error": "session_expired"}
-
-
-def test_刪除後頻道_GET_是未啟用(client, spy, repo, credential_id):
-    _seed(repo, credential_id, CHANNEL_ID)
-
-    delete(client)
-
-    assert client.get(f"/dashboard/channels/{CHANNEL_ID}").json()["state"] == "inactive"

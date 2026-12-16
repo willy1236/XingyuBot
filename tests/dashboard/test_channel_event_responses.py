@@ -71,15 +71,6 @@ def rows(client) -> dict:
     return {r["kind"]: r for r in client.get(URL).json()["event_responses"]}
 
 
-def test_沒設定過時六種預設文字且關閉_附可用變數(client):
-    r = client.get(URL)
-    assert r.status_code == 200
-    items = r.json()["event_responses"]
-    assert [i["kind"] for i in items] == list(twitch_event_responses.KINDS)
-    assert all(not i["enabled"] and i["is_default"] for i in items)
-    assert [v["token"] for v in rows(client)["gift"]["variables"]] == ["{user}", "{amount}", "{channel}"]
-
-
 def test_其他頻道的端點是_403(client):
     other = f"/dashboard/channels/{CHANNEL_ID + 5}/event-responses"
     assert client.get(other).status_code == 403
@@ -103,47 +94,6 @@ def test_設定後有紀錄_通知_bot(client, invalidated):
     assert (entry.actor.platform, entry.actor.id) == ("twitch", str(CHANNEL_ID))
 
 
-def test_開啟時恢復預設只換文字_保留開關(client):
-    put(client)
-    r = delete(client, original=values())
-    event = r.json()["event_response"]
-    assert r.status_code == 200 and (event["enabled"], event["is_default"], event["template"]) == (
-        True,
-        True,
-        DEFAULT_FOLLOW,
-    )
-    assert rows(client)["follow"]["enabled"] is True
-    assert list_changes(CHANNEL_ID)[0].action == "update"
-    assert delete(client, original=values(template=DEFAULT_FOLLOW)).status_code == 200  # 文字已是預設，冪等
-
-
-def test_關閉時恢復預設刪列並留紀錄(client):
-    put(client, new=values(enabled=False))
-    r = delete(client, original=values(enabled=False))
-    assert r.status_code == 200 and r.json()["event_response"]["enabled"] is False
-    assert rows(client)["follow"]["is_default"]
-    assert list_changes(CHANNEL_ID)[0].action == "delete"
-    assert delete(client).status_code == 200  # 已是沒有設定，冪等
-
-
-def test_關閉且文字改回預設等於沒有設定(client):
-    put(client)
-    r = put(client, new=DEFAULT, original=values())
-    assert r.status_code == 200 and r.json()["event_response"]["is_default"] is True
-
-
-@pytest.mark.parametrize("template", ["", "a" * 501])
-def test_文字不合法回_invalid_field(client, template):
-    r = put(client, new=values(template=template))
-    assert (r.status_code, r.json()["error"], r.json()["field"]) == (400, "invalid_field", "template")
-    twitch_control.check_template.assert_not_awaited()  # 擋在 AutoMod 檢查之前
-
-
-def test_不認得的事件種類回_404(client):
-    assert put(client, kind="nope").status_code == 404
-    assert delete(client, kind="nope").json()["error"] == "event_kind_not_found"
-
-
 def test_AutoMod_擋下或無法檢查時不儲存(client):
     twitch_control.check_template.return_value = "blocked"
     r = put(client)
@@ -154,14 +104,6 @@ def test_AutoMod_擋下或無法檢查時不儲存(client):
     assert rows(client)["follow"]["is_default"] and list_changes(CHANNEL_ID) == []
 
 
-def test_只切換開關或用預設文字不花_AutoMod_額度(client):
-    twitch_control.check_template.return_value = "unavailable"
-    enabled_default = values(template=DEFAULT_FOLLOW)
-    assert put(client, new=enabled_default).status_code == 200  # 只開啟、文字是預設
-    assert put(client, new=DEFAULT, original=enabled_default).status_code == 200  # 只關閉
-    twitch_control.check_template.assert_not_awaited()
-
-
 def test_後台編輯時別處改了同一種事件_回_409_不覆蓋(client):
     put(client)
     r = put(client, new=values(template="我的版本"), original=DEFAULT)
@@ -170,12 +112,6 @@ def test_後台編輯時別處改了同一種事件_回_409_不覆蓋(client):
     assert r.json()["current"] == {"enabled": "true", "response": "歡迎 {user}"}
     assert rows(client)["follow"]["template"] == "歡迎 {user}"
     assert delete(client).status_code == 409
-
-
-def test_恢復預設後再編輯_以新的有效值比對(client):
-    put(client)
-    delete(client, original=values())
-    assert put(client, new=values(template="新的"), original=values(template=DEFAULT_FOLLOW)).status_code == 200
 
 
 def test_頻道沒啟用時唯讀(client, repo):

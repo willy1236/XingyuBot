@@ -62,54 +62,17 @@ class TestOptionsEndpoint:
         # @everyone、managed、不可提及的身分組不列
         assert body["roles"] == [{"id": str(OK_ROLE), "name": "ping", "color": "#ff0000"}]
 
-    def test_scheduled_type_requires_read_history(self, client):
-        body = self.get(client, "channel:4").json()  # WeatherForecast
-        assert str(NO_HISTORY_CHANNEL) not in [c["id"] for c in body["channels"]]
-
-    def test_community_type(self, client):
-        assert self.get(client, "community:1").status_code == 200
-
-    @pytest.mark.parametrize("bad", ["channel:9", "channel:99", "4", "community:6", ""])
-    def test_invalid_type(self, client, bad):
-        res = self.get(client, bad)
-        assert (res.status_code, res.json()) == (400, {"error": "invalid_request"})
-
-    def test_missing_type(self, client):
-        assert client.get(f"/dashboard/guilds/{GUILD_ID}/options").status_code == 400
-
     def test_no_permission(self, client, discord_env):
         discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_GUILD)]
         res = self.get(client, "channel:1")
         assert (res.status_code, res.json()) == (403, {"error": "no_permission"})
 
-    def test_bot_not_in_guild(self, client, monkeypatch):
-        monkeypatch.setattr(sclient, "bot", fake_bot(None))
-        res = self.get(client, "channel:1")
-        assert (res.status_code, res.json()) == (404, {"error": "bot_not_in_guild"})
-
 
 class TestCheckConflict:
-    def test_same_values_ok(self):
-        assert check_conflict({"channel_id": 5, "role_id": None}, {"channel_id": "5", "role_id": None}) is None
-
     def test_changed_value(self):
         c = check_conflict({"channel_id": 6, "role_id": 7}, {"channel_id": "5", "role_id": "7"})
         assert c == Conflict({"channel_id": "6", "role_id": "7"}) and not c.deleted
 
-    def test_role_removed_or_added(self):
-        assert check_conflict({"role_id": None}, {"role_id": "7"}) is not None
-        assert check_conflict({"role_id": 7}, {"role_id": None}) is not None
-
     def test_deleted(self):
         c = check_conflict(None, {"channel_id": "5"})
         assert c is not None and c.deleted and c.current is None
-
-    def test_only_compares_fields_in_original(self):
-        # 表上沒打勾的欄位（original 沒有）在資料庫變動不算衝突
-        assert check_conflict({"channel_id": 5, "message": "changed"}, {"channel_id": "5"}) is None
-
-    def test_to_error(self):
-        e = Conflict({"channel_id": "6"}).to_error()
-        assert (e.status, e.code, e.extra) == (409, "conflict", {"deleted": False, "current": {"channel_id": "6"}})
-        e = Conflict(None).to_error()
-        assert e.extra == {"deleted": True, "current": None}

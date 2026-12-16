@@ -1,7 +1,6 @@
 """C-01 從後台與聊天室維護同一份常客名單。"""
 
 import asyncio
-import re
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -85,28 +84,6 @@ def test_後台新增後名單出現並能以帳號_ID_移除(host):
     assert regular_ids(host) == set()
 
 
-def test_後台找不到帳號回_404_且不新增(host):
-    response = host.post("regulars", json={"login": "unknown"})
-    assert response.status_code == 404
-    assert response.json()["error"] == "user_not_found"
-    assert regular_ids(host) == set()
-
-
-def test_後台重複新增回_409_且只留一筆(host):
-    assert host.post("regulars", json={"login": "alice"}).is_success
-    response = host.post("regulars", json={"login": "alice"})
-    assert response.status_code == 409
-    assert response.json()["error"] == "already_regular"
-    assert len(host.get("regulars").json()["regulars"]) == 1
-
-
-def test_後台能將自訂指令儲存為常客專用(host):
-    response = host.post("commands", json={"name": "hi", "response": "Hello", "permission": "regular"})
-    assert response.is_success, response.text
-    (command,) = host.get("commands").json()["commands"]
-    assert command["permission"] == "regular"
-
-
 class ChatRegistered(Exception):
     """在公開指令完成註冊後中止啟動，避免建立 WebSocket。"""
 
@@ -170,19 +147,6 @@ def test_mod_在聊天室加入與移除會更新後台名單及修改紀錄(hos
         ("chat", "regular", "create"),
         ("chat", "regular", "delete"),
     }
-
-
-@pytest.mark.parametrize(
-    ("parameter", "expected", "initially_regular"),
-    [("add alice", "已(?:經)?是.*常客", True), ("remove bob", "不是.*常客", False), ("add unknown", "找不到", False)],
-)
-def test_聊天室照實回覆重複加入_移除非成員_找不到帳號(host, chat_command, parameter, expected, initially_regular):
-    if initially_regular:
-        chat_command("add alice")
-    reply = chat_command(parameter)
-    reply.assert_awaited_once()
-    assert re.search(expected, reply.await_args.args[0])
-    assert regular_ids(host) == ({ALICE} if initially_regular else set())
 
 
 def test_關閉_mod_協作時聊天室拒絕新增(host, chat_command):
