@@ -122,13 +122,13 @@ def run(args: Args) -> int:
         from starlib.database import APIType
 
         credential = sqldb.get_oauth_client(APIType.Discord, 4)
-        install_fakes(
+        fake_oauth = install_fakes(
             patches.setattr,
             frontend_url=args.frontend_url,
             allowed_origins=[args.frontend_url],
             credential_id=credential.credential_id,
         )
-        bot = fakes.FakeBot(fakes.FakeGuild())
+        bot = fakes.FakeBot(fakes.FakeGuild(), fakes.FakeGuild.other())
         patches.setattr(sclient, "bot", bot)
         session_id = data.seed(sqldb)
 
@@ -155,7 +155,7 @@ def run(args: Args) -> int:
         ]
         if args.browser:
             _prewarm(args)
-        results = _run_scenarios(args, session_id, rt.db, selected)
+        results = _run_scenarios(args, session_id, rt.db, selected, bot, fake_oauth.moderators)
         passed = sum(r.ok for r in results)
         print(f"\n總結：{passed}/{len(results)} 個情境通過")
         exit_code = 0 if results and passed == len(results) else 1
@@ -195,7 +195,7 @@ def _prewarm(args: Args) -> None:
     print(f"E2E：dashboard 路由預熱完成（{time.monotonic() - t0:.0f}s）")
 
 
-def _run_scenarios(args: Args, session_id: str, db, selected) -> list[Result]:
+def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators) -> list[Result]:
     import contextlib
 
     import httpx
@@ -238,7 +238,7 @@ def _run_scenarios(args: Args, session_id: str, db, selected) -> list[Result]:
                         }
                     ]
                 )
-            ctx = Ctx(args, session_id, http, db, browser_context)
+            ctx = Ctx(args, session_id, http, db, bot, moderators, browser_context)
             result = _run_scenario(scenario, ctx)
             if browser_context is not None:
                 browser_context.close()
