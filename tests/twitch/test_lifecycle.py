@@ -3,17 +3,14 @@
 import ast
 import asyncio
 import importlib
-import inspect
 import signal
 import threading
 import time
-import warnings
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
-from twitchAPI.eventsub import webhook
 
 import starServer.twitch_chatbot as chatbot
 from starServer.twitch_bot import state
@@ -395,41 +392,3 @@ def test_startup_registers_rpc_then_syncs_all_channels_on_chat_loop(monkeypatch)
         thread.join(2)
 
     assert order == ["register", ("sync_all", True)]
-
-
-# ---- twitchAPI 相容性修補 ----
-
-
-def test_eventsub_subscribe_after_startup_emits_no_deprecation_warning(tm, monkeypatch):
-    monkeypatch.setattr(webhook, "datetime", webhook.datetime)  # 測試結束還原啟動路徑做的替換
-    # tm 略過了 setup_runtime，這裡補上它對 asyncio 的修正，避免混入另一種 DeprecationWarning
-    monkeypatch.setattr(asyncio, "iscoroutinefunction", inspect.iscoroutinefunction)
-    install(monkeypatch, FakeThread())
-    threading.Timer(0.3, lambda: tm._on_signal(15, None)).start()
-    with pytest.raises(SystemExit):
-        tm.main()
-
-    hook = webhook.EventSubWebhook.__new__(webhook.EventSubWebhook)
-    hook.logger = MagicMock()
-    hook._twitch = MagicMock(session_timeout=None, base_url="https://example.invalid/")
-    hook.subscription_url = None
-    hook.wait_for_subscription_confirm = True
-    hook.wait_for_subscription_confirm_timeout = 1
-    hook._callbacks = {}
-    hook._get_transport = lambda: {}
-    response = MagicMock(status=202, json=AsyncMock(return_value={"data": [{"id": "sub"}]}))
-    hook._api_post_request = AsyncMock(return_value=response)
-    hook._add_callback = lambda sub_id, callback, event: hook._callbacks.update({sub_id: {"active": True}})
-
-    async def callback(data):
-        pass
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        assert asyncio.run(hook._subscribe("channel.follow", "2", {}, callback, None)) == "sub"
-
-
-def test_twitchapi_still_needs_utcnow_patch():
-    assert "utcnow" in inspect.getsource(webhook), (
-        "twitchAPI 已不再呼叫 utcnow()：移除 starServer/twitch_bot/twitchapi_compat.py、twitch_main 的呼叫與本節測試"
-    )
