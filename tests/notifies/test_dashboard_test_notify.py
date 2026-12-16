@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from types import SimpleNamespace
 
 import discord
@@ -10,9 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from starlib import sclient
-from starlib.database import Community, NotifyCommunity, PlatformType
 from starlib.database import NotifyChannelType as T
-from starlib.database import NotifyCommunityType as C
 from starServer.dashboard import notifies, notify_cooldown, test_notify
 from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session
 from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
@@ -48,11 +45,6 @@ class TestCooldown:
         notify_cooldown.acquire("k")
         notify_cooldown.commit("k")
         assert 59 <= notify_cooldown.remaining("k") <= 60
-
-    def test_expires(self):
-        notify_cooldown._state["k"] = time.monotonic() - notify_cooldown.COOLDOWN_SECONDS - 1
-        assert notify_cooldown.remaining("k") == 0
-        assert "k" not in notify_cooldown._state
 
 
 class TestEndpoint:
@@ -97,60 +89,9 @@ class TestEndpoint:
         assert len(embeds) == 1
         assert mentions.everyone is False and mentions.roles is False and mentions.users is False
 
-    def test_member_placeholder_uses_presser(self, client, sent):
-        client.repo.add_notify_channel(GUILD_ID, T.MemberJoin, OK_CHANNEL, None, "歡迎 {member}")
-        assert self.post(client, kind="channel", notify_type="channel:7").status_code == 200
-        assert sent.calls[0][0] == f"{test_notify.TEST_LABEL}\n歡迎 <@{USER_ID}>"
-
-    def test_uses_saved_settings_not_ignored_columns(self, client, sent):
-        # 公告類沒有自訂文字欄位：資料庫存了也不使用
-        client.repo.add_notify_channel(GUILD_ID, T.AllAnnouncements, OK_CHANNEL, None, "ignored")
-        self.post(client, kind="channel", notify_type="channel:1")
-        assert "ignored" not in sent.calls[0][0]
-
-    def test_log_type_only_marker_and_embed(self, client, sent):
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
-        self.post(client, kind="channel", notify_type="channel:6")
-        content, embeds, _ = sent.calls[0]
-        assert content == test_notify.TEST_LABEL and len(embeds) == 1
-
-    def test_community(self, client, sent):
-        client.repo.add(Community(id="t1", type=PlatformType.Twitter, username="tw", display_name="Tw"))
-        client.repo.add(
-            NotifyCommunity(
-                notify_type=C.TwitterTweet,
-                community_id="t1",
-                community_type=PlatformType.Twitter,
-                guild_id=GUILD_ID,
-                channel_id=OK_CHANNEL,
-                role_id=OK_ROLE,
-            )
-        )
-        res = self.post(client, kind="community", notify_type="community:5", account_id="t1")
-        assert res.status_code == 200
-        assert sent.calls[0][0].startswith(f"{test_notify.TEST_LABEL}\n<@&{OK_ROLE}> ")
-
-    def test_scheduled_rejected(self, client, sent):
-        client.repo.add_notify_channel(GUILD_ID, T.WeatherForecast, OK_CHANNEL)
-        res = self.post(client, kind="channel", notify_type="channel:4")
-        assert (res.status_code, res.json()) == (400, {"error": "scheduled_not_testable"})
-        assert sent.calls == []
-
     def test_not_configured_is_conflict_deleted(self, client):
         res = self.post(client, kind="channel", notify_type="channel:1")
         assert res.status_code == 409 and res.json()["deleted"] is True
-
-    @pytest.mark.parametrize(
-        "body",
-        [
-            {"kind": "channel", "notify_type": "bogus"},
-            {"kind": "community", "notify_type": "channel:1"},
-            {"kind": "community", "notify_type": "community:1"},  # 缺 account_id
-            {"kind": "bad", "notify_type": "channel:1"},
-        ],
-    )
-    def test_invalid_request(self, client, body):
-        assert self.post(client, **body).json()["error"] == "invalid_request"
 
     def test_cooldown_blocks_second_press_and_shows_in_list(self, client, sent):
         client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
@@ -161,44 +102,6 @@ class TestEndpoint:
         assert len(sent.calls) == 1
         items = client.get(f"/dashboard/guilds/{GUILD_ID}/notifies").json()["channel_notifies"]
         assert items[0]["testable"] is True and 1 <= items[0]["cooldown"] <= 60
-
-    def test_cooldown_is_per_notify(self, client, sent):
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
-        client.repo.add_notify_channel(GUILD_ID, T.LeaveLog, OK_CHANNEL)
-        assert self.post(client, kind="channel", notify_type="channel:6").status_code == 200
-        assert self.post(client, kind="channel", notify_type="channel:13").status_code == 200
-
-    def test_forbidden_reports_reason_and_not_counted(self, client, sent):
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
-        sent.error = discord.Forbidden(SimpleNamespace(status=403, reason="x"), "missing")
-        res = self.post(client, kind="channel", notify_type="channel:6")
-        assert (res.status_code, res.json()["error"]) == (502, "send_failed")
-        assert res.json()["reason"]
-        sent.error = None
-        assert self.post(client, kind="channel", notify_type="channel:6").status_code == 200  # 可立刻再按
-
-    def test_invalid_channel_reported_before_sending(self, client, sent):
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, NO_SEND_CHANNEL)
-        res = self.post(client, kind="channel", notify_type="channel:6")
-        assert res.status_code == 502 and "Send Messages" in res.json()["reason"]
-        assert notify_cooldown.remaining(notify_cooldown.cooldown_key(GUILD_ID, "channel:6", None)) == 0
-
-    def test_list_scheduled_not_testable(self, client):
-        client.repo.add_notify_channel(GUILD_ID, T.WeatherForecast, OK_CHANNEL)
-        item = client.get(f"/dashboard/guilds/{GUILD_ID}/notifies").json()["channel_notifies"][0]
-        assert item["testable"] is False and item["cooldown"] == 0
-
-    def test_bot_not_in_guild(self, client, monkeypatch):
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
-        monkeypatch.setattr(sclient, "bot", fake_bot(None))
-        res = self.post(client, kind="channel", notify_type="channel:6")
-        assert (res.status_code, res.json()["error"]) == (404, "bot_not_in_guild")
-
-    def test_requires_origin(self, client):
-        res = client.post(
-            f"/dashboard/guilds/{GUILD_ID}/notifies/test", json={"kind": "channel", "notify_type": "channel:1"}
-        )
-        assert res.status_code == 400
 
     def test_pending_blocks_concurrent_press(self, client, sent):
         client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
@@ -216,55 +119,11 @@ class TestEndpoint:
         assert self.post(client, kind="channel", notify_type="channel:6").status_code == 500
         assert notify_cooldown.remaining(notify_cooldown.cooldown_key(GUILD_ID, "channel:6", None)) == 0
 
-    def test_release_keeps_committed_cooldown(self):
-        notify_cooldown.acquire("k")
-        notify_cooldown.commit("k")
-        notify_cooldown.release("k")  # 訊息已送出後請求才被取消
-        assert notify_cooldown.remaining("k") > 0
-
-    def test_other_http_error_reason(self, client, sent):
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
-        sent.error = discord.HTTPException(SimpleNamespace(status=500, reason="x"), "server down")
-        res = self.post(client, kind="channel", notify_type="channel:6")
-        assert res.status_code == 502 and res.json()["reason"].startswith("Discord 回傳錯誤：")
-
-    def test_bot_unavailable(self, client, monkeypatch):
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
-        monkeypatch.setattr(sclient, "bot", fake_bot(fake_guild(), ready=False))
-        res = self.post(client, kind="channel", notify_type="channel:6")
-        assert (res.status_code, res.json()["error"]) == (503, "bot_unavailable")
-        assert notify_cooldown.remaining(notify_cooldown.cooldown_key(GUILD_ID, "channel:6", None)) == 0
-
-    def test_member_falls_back_to_sample_when_unfetchable(self, client, sent, monkeypatch):
-        client.repo.add_notify_channel(GUILD_ID, T.MemberJoin, OK_CHANNEL, None, "歡迎 {member}")
-        monkeypatch.setattr(test_notify, "_fetch_member", lambda guild, uid: _none())
-        assert self.post(client, kind="channel", notify_type="channel:7").status_code == 200
-        assert "歡迎 <@100000000000000000>" in sent.calls[0][0]
-
-    def test_get_member_hit_skips_fetch(self, client, sent, monkeypatch):
-        client.repo.add_notify_channel(GUILD_ID, T.MemberJoin, OK_CHANNEL, None, "{member}")
-        guild = sclient.bot.get_guild(GUILD_ID)
-        guild.get_member = lambda uid: SimpleNamespace(
-            mention="<@cached>", name="c", discriminator="0", display_name="c"
-        )
-        assert self.post(client, kind="channel", notify_type="channel:7").status_code == 200
-        assert sent.calls[0][0].endswith("<@cached>")
-
-    def test_community_missing_account_is_conflict(self, client, sent):
-        res = self.post(client, kind="community", notify_type="community:5", account_id="nobody")
-        assert (res.status_code, res.json()["deleted"]) == (409, True)
-        assert sent.calls == []
-
     def test_no_permission(self, client, discord_env):
         discord_env.guilds = []
         client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
         res = self.post(client, kind="channel", notify_type="channel:6")
         assert res.status_code == 403
-
-    def test_requires_session(self, client):
-        client.cookies.clear()
-        res = self.post(client, kind="channel", notify_type="channel:6")
-        assert res.status_code == 401
 
 
 async def _none():

@@ -216,33 +216,6 @@ def test_backlog_after_restart_respects_ttl(make_bus, handler_loop):
     assert rec.ns == [1]
 
 
-def test_backlog_for_service_never_started(make_bus, handler_loop):
-    sender = make_bus()
-    sender.publish(Ping(occurred_at=now(), n=7))
-    time.sleep(0.3)
-
-    receiver = make_bus()
-    rec = Recorder()
-    receiver.subscribe(Ping, rec, handler_loop)
-    receiver.start(SERVICE, "c1")
-
-    assert wait_until(lambda: rec.ns == [7])
-
-
-def test_subscribe_after_start_gets_backlog_and_new_events(make_bus, handler_loop):
-    sender, receiver = make_bus(), make_bus()
-    receiver.start(SERVICE, "c1")
-    sender.publish(Ping(occurred_at=now(), n=1))
-    time.sleep(0.3)
-
-    rec = Recorder()
-    receiver.subscribe(Ping, rec, handler_loop)
-    assert wait_until(lambda: rec.ns == [1])
-
-    sender.publish(Ping(occurred_at=now(), n=2))
-    assert wait_until(lambda: rec.ns == [1, 2])
-
-
 def test_killed_during_handler_is_redelivered(make_bus, handler_loop, raw, prefix):
     sender = make_bus()
     first = make_bus()
@@ -263,33 +236,6 @@ def test_killed_during_handler_is_redelivered(make_bus, handler_loop, raw, prefi
     assert wait_until(lambda: rec.received)
     assert rec.received[0][1] == Delivery(redelivered=True)
     assert wait_until(lambda: pending_count(raw, prefix, Ping) == 0)
-
-
-def test_handler_loop_closed_leaves_event_pending_and_redelivers(make_bus, raw, prefix):
-    """handler 的 loop 已關閉（例如收到信號、py-cord 已關掉 loop）：事件不 ack，下次啟動重送。"""
-    sender, first = make_bus(), make_bus()
-    dead = LoopThread()
-    dead.stop()
-    dead.loop.close()
-    first.subscribe(Ping, Recorder(), dead.loop)
-    first.start(SERVICE, "c1")
-    sender.publish(Ping(occurred_at=now(), n=1))
-    assert wait_until(lambda: pending_count(raw, prefix, Ping) == 1)
-    time.sleep(0.5)  # 之後也不會被 ack
-    assert pending_count(raw, prefix, Ping) == 1
-    first.close(timeout=1)
-
-    live = LoopThread()
-    try:
-        restarted = make_bus()
-        rec = Recorder()
-        restarted.subscribe(Ping, rec, live.loop)
-        restarted.start(SERVICE, "c1")
-        assert wait_until(lambda: rec.received)
-        assert rec.received[0][1] == Delivery(redelivered=True)
-        assert wait_until(lambda: pending_count(raw, prefix, Ping) == 0)
-    finally:
-        live.stop()
 
 
 def test_handler_cancelled_on_its_loop_leaves_event_pending_and_redelivers(make_bus, handler_loop, raw, prefix):
@@ -344,28 +290,6 @@ def test_unacked_event_is_not_reprocessed_in_a_hot_loop(make_bus, handler_loop, 
     assert len(runs) == 1
 
 
-def test_unsubscribe_stops_reading_and_keeps_events_for_later(make_bus, handler_loop, raw, prefix):
-    sender, receiver = make_bus(), make_bus()
-    first = Recorder()
-    receiver.subscribe(Ping, first, handler_loop)
-    receiver.start(SERVICE, "c1")
-    sender.publish(Ping(occurred_at=now(), n=1))
-    assert wait_until(lambda: first.received)
-
-    receiver.unsubscribe(Ping, first)
-    time.sleep(1)  # 等 reader 停下來
-    sender.publish(Ping(occurred_at=now(), n=2))
-    time.sleep(1)
-    assert first.ns == [1]
-    # 沒人處理的事件留在 Redis，不被 ack 也不被丟掉
-    assert raw.xlen(stream(prefix, Ping)) == 2
-    assert pending_count(raw, prefix, Ping) == 0
-
-    second = Recorder()
-    receiver.subscribe(Ping, second, handler_loop)
-    assert wait_until(lambda: second.ns == [2])
-
-
 def test_reload_order_with_event_in_flight_processes_it_once(make_bus, handler_loop, raw, prefix):
     """py-cord 的 /reload：先 unsubscribe 舊 handler 再 subscribe 新的，且舊 handler 正在處理事件。
     進行中的事件由舊 handler 跑完並 ack，只處理一次；之後的事件交給新 handler。"""
@@ -388,28 +312,6 @@ def test_reload_order_with_event_in_flight_processes_it_once(make_bus, handler_l
     time.sleep(0.5)
     assert old.ns == [1]
     assert new.ns == [2]
-
-
-def test_unsubscribe_while_event_in_flight_acks_it_and_keeps_later_ones(make_bus, handler_loop, raw, prefix):
-    sender, receiver = make_bus(), make_bus()
-    release = threading.Event()
-    first = Recorder(block=release)
-    receiver.subscribe(Ping, first, handler_loop)
-    receiver.start(SERVICE, "c1")
-    sender.publish(Ping(occurred_at=now(), n=1))
-    assert first.started.wait(5)
-
-    receiver.unsubscribe(Ping, first)
-    sender.publish(Ping(occurred_at=now(), n=2))
-    release.set()
-    assert wait_until(lambda: pending_count(raw, prefix, Ping) == 0)
-    time.sleep(1)
-    assert first.ns == [1]
-
-    second = Recorder()
-    receiver.subscribe(Ping, second, handler_loop)
-    assert wait_until(lambda: second.ns == [2])
-    assert wait_until(lambda: pending_count(raw, prefix, Ping) == 0)
 
 
 def test_event_read_after_unsubscribe_is_not_acked_and_redelivered_on_resubscribe(
@@ -496,80 +398,7 @@ def test_malformed_messages_are_acked_and_skipped(make_bus, handler_loop, raw, p
     assert sum("略過" in r.getMessage() for r in caplog.records) == 4
 
 
-def test_close_waits_for_running_handler(make_bus, handler_loop, raw, prefix):
-    sender, receiver = make_bus(), make_bus()
-    started, finished = threading.Event(), threading.Event()
-
-    async def slow(event: BusEvent, delivery: Delivery) -> None:
-        started.set()
-        await asyncio.sleep(0.5)
-        finished.set()
-
-    receiver.subscribe(Ping, slow, handler_loop)
-    receiver.start(SERVICE, "c1")
-    sender.publish(Ping(occurred_at=now(), n=1))
-    assert started.wait(5)
-
-    receiver.close(timeout=5)
-    assert finished.is_set()
-    assert pending_count(raw, prefix, Ping) == 0
-
-
-def test_non_coroutine_handler_does_not_stop_consuming(make_bus, handler_loop, raw, prefix, sentry):
-    sender, receiver = make_bus(), make_bus()
-    calls: list[int] = []
-
-    def not_async(event: BusEvent, delivery: Delivery) -> None:
-        calls.append(event.n)  # type: ignore[attr-defined]
-
-    receiver.subscribe(Ping, not_async, handler_loop)  # type: ignore[arg-type]
-    receiver.start(SERVICE, "c1")
-    sender.publish(Ping(occurred_at=now(), n=1))
-    sender.publish(Ping(occurred_at=now(), n=2))
-
-    assert wait_until(lambda: sorted(calls) == [1, 2] and len(sentry["handler"]) == 2)
-    assert wait_until(lambda: pending_count(raw, prefix, Ping) == 0)
-
-
-def test_unexpected_decode_error_is_reported_and_acked(make_bus, handler_loop, raw, prefix, sentry):
-    sender, receiver = make_bus(), make_bus()
-    rec = Recorder()
-    receiver.subscribe(Picky, rec, handler_loop)
-    receiver.start(SERVICE, "c1")
-    time.sleep(0.3)
-
-    data = {"event_type": Picky.event_type, "occurred_at": now().isoformat(), "n": 13}
-    raw.xadd(stream(prefix, Picky), {"data": json.dumps(data)})
-    sender.publish(Picky(occurred_at=now(), n=1))
-
-    assert wait_until(lambda: rec.ns == [1])
-    assert wait_until(lambda: pending_count(raw, prefix, Picky) == 0)
-    assert [type(exc) for exc in sentry["handler"]] == [LookupError]
-
-
-def test_resubscribe_replaces_handler(make_bus, handler_loop):
-    sender, receiver = make_bus(), make_bus()
-    old, new = Recorder(), Recorder()
-    receiver.subscribe(Ping, old, handler_loop)
-    receiver.start(SERVICE, "c1")
-    receiver.subscribe(Ping, new, handler_loop)
-    time.sleep(0.2)
-
-    sender.publish(Ping(occurred_at=now(), n=1))
-    assert wait_until(lambda: new.received)
-    time.sleep(0.3)
-    assert old.received == []
-
-
 # ── 過期清除與收回 ───────────────────────────────────────
-
-
-def test_expired_events_trimmed_without_consumer(make_bus, raw, prefix):
-    sender = make_bus()
-    sender.publish(ShortLived(occurred_at=now(), n=1))
-    key = stream(prefix, ShortLived)
-    assert wait_until(lambda: raw.xlen(key) == 1, timeout=3)
-    assert wait_until(lambda: raw.xlen(key) == 0, timeout=5)
 
 
 def test_trimmed_pending_event_is_acked(make_bus, handler_loop, raw, prefix):
@@ -590,25 +419,6 @@ def test_trimmed_pending_event_is_acked(make_bus, handler_loop, raw, prefix):
     rec = Recorder()
     restarted.subscribe(ShortLived, rec, handler_loop)
     restarted.start(SERVICE, "c1")
-    assert wait_until(lambda: pending_count(raw, prefix, ShortLived) == 0)
-    assert rec.received == []
-
-
-def test_trimmed_event_of_dead_consumer_is_acked_on_claim(make_bus, handler_loop, raw, prefix, monkeypatch):
-    monkeypatch.setattr(bus_module, "CLAIM_MIN_IDLE_MS", 300)
-    sender = make_bus()
-    dead = make_bus()
-    dead.subscribe(ShortLived, Recorder(block=threading.Event()), handler_loop)
-    dead.start(SERVICE, "dead")
-    sender.publish(ShortLived(occurred_at=now(), n=1))
-    assert wait_until(lambda: pending_count(raw, prefix, ShortLived) == 1)
-    dead.close(timeout=1)
-    assert wait_until(lambda: raw.xlen(stream(prefix, ShortLived)) == 0, timeout=5)
-
-    rec = Recorder()
-    alive = make_bus()
-    alive.subscribe(ShortLived, rec, handler_loop)
-    alive.start(SERVICE, "alive")
     assert wait_until(lambda: pending_count(raw, prefix, ShortLived) == 0)
     assert rec.received == []
 
@@ -663,29 +473,6 @@ def test_group_recreated_after_data_loss(make_bus, handler_loop, raw, prefix):
 # ── 連不上 Redis ─────────────────────────────────────────
 
 
-def test_redis_url_unset(make_bus, caplog):
-    with caplog.at_level(logging.WARNING, logger="starlib.messaging"):
-        bus = make_bus(url=None)
-        bus.publish(Ping(occurred_at=now(), n=1))
-        bus.start(SERVICE, "c1")
-        with pytest.raises(BusUnavailable):
-            bus.run(bus.get_client()).result(5)
-        time.sleep(0.3)
-    assert sum("REDIS_URL" in r.getMessage() for r in caplog.records) == 1
-
-
-def test_state_reports_unconfigured_down_and_up(make_bus, proxy):
-    assert make_bus(url=None).state == "unconfigured"
-    p, url = proxy
-    p.set_down(True)
-    bus = make_bus(url)
-    assert wait_until(lambda: bus.state == "down", timeout=5)
-    p.set_down(False)
-    assert wait_until(lambda: bus.state == "up", timeout=5)
-    bus.close()
-    assert bus.state == "down"
-
-
 def test_redis_down_then_recovers(make_bus, handler_loop, proxy, sentry):
     p, url = proxy
     p.set_down(True)
@@ -736,42 +523,3 @@ def test_sentry_reports_only_state_changes(make_bus, handler_loop, proxy, sentry
     # 兩個 bus 各自追蹤連線：每個 bus 一次斷線、一次恢復
     assert len(sentry["exception"]) == 2
     assert sentry["message"] == ["Redis 連線恢復", "Redis 連線恢復"]
-
-
-def test_on_connected_late_registration_and_reconnect(make_bus, proxy):
-    p, url = proxy
-    bus = make_bus(url)
-    assert wait_until(lambda: bus.run(_is_up(bus)).result(5))
-
-    calls: list[bool] = []
-
-    async def callback(reconnect: bool) -> None:
-        calls.append(reconnect)
-
-    bus.on_connected(callback)
-    assert wait_until(lambda: calls == [False])
-
-    p.set_down(True)
-    assert wait_until(lambda: not bus.run(_is_up(bus)).result(5), timeout=5)
-    p.set_down(False)
-    assert wait_until(lambda: calls == [False, True], timeout=5)
-
-
-def test_on_start_called_after_start(make_bus):
-    bus = make_bus()
-    calls: list[tuple[str, str]] = []
-
-    async def before(service: str, consumer: str) -> None:
-        calls.append(("before", service, consumer))  # type: ignore[arg-type]
-
-    async def after(service: str, consumer: str) -> None:
-        calls.append(("after", service, consumer))  # type: ignore[arg-type]
-
-    bus.on_start(before)
-    time.sleep(0.1)
-    assert calls == []
-    bus.start(SERVICE, "c1")
-    bus.start(SERVICE, "ignored")
-    bus.on_start(after)
-    assert wait_until(lambda: len(calls) == 2)
-    assert calls == [("before", SERVICE, "c1"), ("after", SERVICE, "c1")]

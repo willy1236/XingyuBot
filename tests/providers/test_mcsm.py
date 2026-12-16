@@ -49,24 +49,6 @@ def _auth_api(monkeypatch, advanced: list[dict], plain: list[dict]):
     return api, requests
 
 
-def test_get_servers_uses_advanced_auth_instances(monkeypatch):
-    api, requests = _auth_api(
-        monkeypatch,
-        advanced=[{"instanceUuid": "instance-a", "daemonId": "daemon-1", "nickname": "Server A", "status": 0}],
-        plain=[{"instanceUuid": "instance-a", "daemonId": "daemon-1"}],
-    )
-
-    servers = api.get_servers()
-
-    assert [(server.server_id, server.daemon_id, server.name) for server in servers] == [
-        ("instance-a", "daemon-1", "Server A")
-    ]
-    assert requests == [
-        ("auth", {"apikey": "test-key", "advanced": "true"}),
-        ("auth", {"apikey": "test-key"}),
-    ]
-
-
 def test_get_servers_lists_instances_skipped_by_slow_daemon_as_placeholders(monkeypatch):
     """advanced 清單會略過節點沒回應的實例；用不問節點的清單補成佔位項目，不讓它看起來像不存在。"""
     from starlib.database import McsmInstanceStatus

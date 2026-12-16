@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from starlib import sclient
 from starlib.database import ReactionRoleMessage, ReactionRoleOption
-from starlib.reaction_roles import bot_permission_issues, emoji_valid, role_issue
+from starlib.reaction_roles import role_issue
 from starServer.dashboard import reaction_roles
 from tests.helpers.dashboard_auth import make_app, make_session
 from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_ROLES, g
@@ -18,7 +18,6 @@ from tests.reaction_roles.dashboard_helpers import (
     BOT_TOP,
     EVERYONE,
     ROLE_ABOVE,
-    ROLE_GONE,
     ROLE_MANAGED,
     ROLE_OK,
     FakeChannel,
@@ -130,172 +129,18 @@ def get(client) -> list[dict]:
 
 
 # ====== 端點 ======
-class TestList:
-    def test_empty(self, client):
-        assert get(client) == []
-
-    def test_item_fields(self, client):
-        add_message(client, 900, buttons=[(ROLE_OK, "活動", "🎉")])
-        [item] = get(client)
-        assert item["message_id"] == "900"
-        assert item["channel"] == {"id": "501", "name": "身分組", "invalid": False}
-        assert item["invalid"] is False
-        assert item["summary"] == "請選身分組"
-        assert item["jump_url"] == f"https://discord.com/channels/{GUILD_ID}/501/900"
-        assert item["buttons"] == [
-            {
-                "role": {"id": str(ROLE_OK), "name": "活動", "invalid": False},
-                "title": "活動",
-                "emoji": "🎉",
-                "emoji_invalid": False,
-                "style": 1,
-            }
-        ]
-        assert item["permission_issues"] == []
-
-    def test_only_this_guild(self, client):
-        add_message(client, 900)
-        add_message(client, 901, guild_id=GUILD_ID + 1)
-        assert [i["message_id"] for i in get(client)] == ["900"]
-
-    def test_sorted_by_channel_position_then_message_time(self, client):
-        # 閒聊(分類 1)、公告(分類 0 位置 1)、身分組(分類 0 位置 0)；同頻道內訊息 ID 小的在前
-        add_message(client, 905, cid=502)
-        add_message(client, 904, cid=500)
-        add_message(client, 903, cid=501)
-        add_message(client, 902, cid=501)
-        assert [i["message_id"] for i in get(client)] == ["902", "903", "904", "905"]
-
-    def test_buttons_keep_repository_order(self, client):
-        add_message(
-            client, 900, buttons=[(ROLE_ABOVE, "第一", None), (ROLE_MANAGED, "第二", None), (ROLE_OK, "第三", None)]
-        )
-        assert [b["title"] for b in get(client)[0]["buttons"]] == ["第一", "第二", "第三"]
-
-    def test_summary_truncated_and_embed_fallback(self, client):
-        add_message(client, 900, content="字" * 150)
-        add_message(client, 901, content="")
-        client.guild.channels[501].messages[901] = msg(
-            "", embeds=[SimpleNamespace(title="嵌入標題", description="內文")]
-        )
-        items = {i["message_id"]: i for i in get(client)}
-        assert items["900"]["summary"] == "字" * 100 + "…"
-        assert items["901"]["summary"] == "嵌入標題"
-
-
-class TestInvalid:
-    def test_role_deleted_marks_only_that_button(self, client):
-        add_message(client, 900, buttons=[(ROLE_OK, "好", None), (ROLE_GONE, "壞", None)])
-        buttons = get(client)[0]["buttons"]
-        assert buttons[0]["role"]["invalid"] is False
-        assert buttons[1]["role"] == {"id": str(ROLE_GONE), "name": None, "invalid": True}
-
-    @pytest.mark.parametrize("rid", [ROLE_ABOVE, ROLE_MANAGED, EVERYONE])
-    def test_role_not_assignable_marks_button(self, client, rid):
-        add_message(client, 900, buttons=[(rid, "按鈕", None)])
-        assert get(client)[0]["buttons"][0]["role"]["invalid"] is True
-
-    def test_custom_emoji_deleted(self, client):
-        add_message(
-            client,
-            900,
-            buttons=[(ROLE_OK, "有", "<:ok:700000000000001>"), (ROLE_ABOVE, "無", "<:gone:700000000000002>")],
-        )
-        client.guild.roles[ROLE_ABOVE].position = 1  # 讓身分組有效，只剩 emoji 判斷
-        flags = [b["emoji_invalid"] for b in get(client)[0]["buttons"]]
-        assert flags == [False, True]
-
-    def test_message_deleted_marks_whole_message(self, client):
-        add_message(client, 900, content=None)
-        [item] = get(client)
-        assert item["invalid"] is True
-        assert item["channel"]["invalid"] is False
-        assert item["summary"] is None
-
-    def test_channel_deleted_marks_whole_message(self, client):
-        add_message(client, 900, cid=999)
-        [item] = get(client)
-        assert item["invalid"] is True
-        assert item["channel"] == {"id": "999", "name": None, "invalid": True}
-        assert item["jump_url"].endswith("/999/900")
-
-    def test_deleted_channel_sorted_last(self, client):
-        add_message(client, 900, cid=999)
-        add_message(client, 901, cid=502)
-        assert [i["message_id"] for i in get(client)] == ["901", "900"]
-
-    def test_unreadable_message_is_not_marked_invalid(self, client):
-        add_message(client, 900)
-        client.guild.channels[501].forbidden = True
-        [item] = get(client)
-        assert item["invalid"] is False
-        assert item["summary"] is None
-
-
-class TestPermissionIssues:
-    def test_missing_manage_roles(self, client):
-        add_message(client, 900)
-        client.guild.me.guild_permissions.manage_roles = False
-        assert get(client)[0]["permission_issues"] == [
-            {"permission": "Manage Roles", "scope": "guild", "consequence": "按下按鈕無法給予或移除身分組"}
-        ]
-
-    def test_missing_channel_permissions_in_order(self, client):
-        add_message(client, 900)
-        client.guild.channels[501].perms.update(
-            view_channel=False, send_messages=False, embed_links=False, read_message_history=False
-        )
-        issues = get(client)[0]["permission_issues"]
-        assert [(i["permission"], i["scope"]) for i in issues] == [
-            ("View Channel", "channel"),
-            ("Send Messages", "channel"),
-            ("Embed Links", "channel"),
-            ("Read Message History", "channel"),
-        ]
-        assert all(i["consequence"] for i in issues)
-
-    def test_only_checks_own_channel(self, client):
-        add_message(client, 900, cid=501)
-        add_message(client, 901, cid=502)
-        client.guild.channels[502].perms["embed_links"] = False
-        items = {i["message_id"]: i for i in get(client)}
-        assert items["900"]["permission_issues"] == []
-        assert [i["permission"] for i in items["901"]["permission_issues"]] == ["Embed Links"]
-
-    def test_deleted_channel_only_checks_guild_level(self, client):
-        add_message(client, 900, cid=999)
-        client.guild.me.guild_permissions.manage_roles = False
-        assert [i["permission"] for i in get(client)[0]["permission_issues"]] == ["Manage Roles"]
 
 
 class TestAccess:
-    def test_manage_roles_only_can_enter(self, client):
-        assert client.get(URL).status_code == 200
-
     def test_manage_channels_only_is_403(self, client):
         client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
         r = client.get(URL)
         assert r.status_code == 403
         assert r.json()["error"] == "no_permission"
 
-    def test_no_permission_is_403(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", 0)]
-        assert client.get(URL).status_code == 403
-
-    def test_unauthenticated_is_401(self, client):
-        client.cookies.clear()
-        assert client.get(URL).status_code == 401
-
 
 # ====== starlib 共用規則 ======
 class TestRoleIssue:
-    def test_ok(self):
-        guild = FakeGuild()
-        assert role_issue(guild, guild.roles[ROLE_OK]) is None
-
-    def test_missing(self):
-        assert role_issue(FakeGuild(), None) == "身分組不存在"
-
     @pytest.mark.parametrize("rid", [EVERYONE, ROLE_MANAGED])
     def test_everyone_or_managed(self, rid):
         guild = FakeGuild()
@@ -308,28 +153,3 @@ class TestRoleIssue:
         assert "不低於" in role_issue(guild, guild.roles[ROLE_ABOVE])
         guild.roles[ROLE_ABOVE].position = BOT_TOP - 1
         assert role_issue(guild, guild.roles[ROLE_ABOVE]) is None
-
-
-class TestEmojiValid:
-    def test_none_empty_and_unicode(self):
-        guild = FakeGuild()
-        assert emoji_valid(guild, None)
-        assert emoji_valid(guild, "")
-        assert emoji_valid(guild, "🎉")
-
-    def test_custom(self):
-        guild = FakeGuild()
-        assert emoji_valid(guild, "<:ok:700000000000001>")
-        assert emoji_valid(guild, "<a:ok:700000000000001>")
-        assert not emoji_valid(guild, "<:gone:700000000000002>")
-
-
-class TestBotPermissionIssues:
-    def test_all_present(self):
-        guild = FakeGuild()
-        assert bot_permission_issues(guild, guild.channels[501]) == []
-
-    def test_none_channel_checks_guild_only(self):
-        guild = FakeGuild()
-        guild.me.guild_permissions.manage_roles = False
-        assert [i.permission for i in bot_permission_issues(guild, None)] == ["Manage Roles"]

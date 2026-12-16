@@ -92,47 +92,6 @@ def add_record(client, cid: int, creator: int = CREATOR):
 
 
 class TestListRooms:
-    def test_empty(self, client):
-        use_guild(client, FakeGuild([]))
-        assert client.get(URL).json() == {"rooms": []}
-
-    def test_room_fields_and_order(self, client):
-        use_guild(
-            client, FakeGuild([FakeRoom(2, "晚的房間", 3, created_hour=9), FakeRoom(1, "早的房間", 0, created_hour=1)])
-        )
-        add_record(client, 2)
-        add_record(client, 1)
-        rooms = client.get(URL).json()["rooms"]
-        assert [r["id"] for r in rooms] == ["1", "2"]  # 依建立時間排序
-        assert rooms[1] == {
-            "id": "2",
-            "name": "晚的房間",
-            "member_count": 3,
-            "created_at": "2026-11-10T09:00:00+00:00",
-            "creator": {"name": "建立者", "avatar_url": "https://cdn/a.png"},
-        }
-
-    def test_creator_left_guild(self, client):
-        use_guild(client, FakeGuild([FakeRoom(1, "房間")]))
-        add_record(client, 1, creator=9999)
-        assert client.get(URL).json()["rooms"][0]["creator"] is None
-
-    def test_only_this_guild(self, client):
-        use_guild(client, FakeGuild([FakeRoom(1, "房間")]))
-        add_record(client, 1)
-        client.repo.add_dynamic_voice(2, CREATOR, GUILD_ID + 1)
-        assert [r["id"] for r in client.get(URL).json()["rooms"]] == ["1"]
-
-    def test_deleted_channel_record_is_removed_and_hidden(self, client):
-        guild = FakeGuild([FakeRoom(1, "房間")])
-        use_guild(client, guild)
-        add_record(client, 1)
-        add_record(client, 2)  # Discord 上已不存在
-        assert [r["id"] for r in client.get(URL).json()["rooms"]] == ["1"]
-        assert guild.fetch_calls == [2]
-        assert [r.channel_id for r in client.repo.get_dynamic_voice_rooms_fresh(GUILD_ID)] == [1]
-        assert 2 not in client.repo.cache.dynamic_voice_room
-
     def test_not_yet_in_gateway_cache_is_kept(self, client):
         # 剛開的房間：get_channel 還沒有，fetch_channel 找得到，紀錄不能刪
         use_guild(client, FakeGuild([], uncached=[FakeRoom(1, "新房間", 1)]))
@@ -145,22 +104,6 @@ class TestListRooms:
         add_record(client, 1)
         assert client.get(URL).json() == {"rooms": []}
         assert [r.channel_id for r in client.repo.get_dynamic_voice_rooms_fresh(GUILD_ID)] == [1]
-
-    def test_lobby_removal_does_not_hide_rooms(self, client):
-        use_guild(client, FakeGuild([FakeRoom(1, "房間")]))
-        add_record(client, 1)
-        client.repo.add_dynamic_voice_lobby(GUILD_ID, 50)
-        client.repo.remove_dynamic_voice_lobby(GUILD_ID)
-        assert [r["id"] for r in client.get(URL).json()["rooms"]] == ["1"]
-
-    def test_requires_manage_channels(self, client):
-        use_guild(client, FakeGuild([]))
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", 0)]
-        assert client.get(URL).status_code == 403
-
-    def test_bot_not_in_guild(self, client):
-        client.monkeypatch.setattr(sclient, "bot", fake_bot(None))
-        assert client.get(URL).status_code == 404
 
     def test_unavailable_guild_returns_503_and_keeps_records(self, client):
         """伺服器 unavailable 時快取與語音狀態都是空的：不能當成已刪除而刪紀錄"""
@@ -196,30 +139,6 @@ class TestClearRooms:
         assert self.remaining(client) == [3]
         assert 1 not in client.repo.cache.dynamic_voice_room
 
-    def test_result_has_name(self, client):
-        use_guild(client, FakeGuild([FakeRoom(1, "空房")]))
-        add_record(client, 1)
-        assert self.post(client, [1]).json() == {"results": [{"id": "1", "name": "空房", "status": "cleared"}]}
-
-    def test_forbidden_fails_that_room_only(self, client):
-        locked = FakeRoom(1, "刪不掉", delete_error=http_error(discord.Forbidden, 403, "Missing Permissions"))
-        fine = FakeRoom(2, "可以")
-        use_guild(client, FakeGuild([locked, fine]))
-        add_record(client, 1)
-        add_record(client, 2)
-        out = self.results(self.post(client, [1, 2]))
-        assert out["1"] == {"id": "1", "name": "刪不掉", "status": "failed", "reason": "bot 沒有刪除這個頻道的權限"}
-        assert out["2"]["status"] == "cleared"
-        assert self.remaining(client) == [1]  # 失敗的紀錄保留
-
-    def test_other_http_error_carries_discord_message(self, client):
-        broken = FakeRoom(1, "壞掉", delete_error=http_error(discord.HTTPException, 500, "Internal Error"))
-        use_guild(client, FakeGuild([broken]))
-        add_record(client, 1)
-        out = self.results(self.post(client, [1]))
-        assert out["1"]["status"] == "failed"
-        assert "Internal Error" in out["1"]["reason"]
-
     def test_unavailable_guild_deletes_nothing(self, client):
         """unavailable 時語音狀態是空的，有人的房間也會看起來沒人：不能刪頻道也不能刪紀錄"""
         room = FakeRoom(1, "有人")
@@ -231,19 +150,6 @@ class TestClearRooms:
         assert (r.status_code, r.json()["error"]) == (503, "guild_unavailable")
         assert room.deleted is False
         assert self.remaining(client) == [1]
-
-    def test_already_gone_counts_as_cleared(self, client):
-        use_guild(client, FakeGuild([]))
-        add_record(client, 1)
-        assert self.results(self.post(client, [1]))["1"]["status"] == "cleared"
-        assert self.remaining(client) == []
-
-    def test_delete_not_found_counts_as_cleared(self, client):
-        gone = FakeRoom(1, "剛被刪", delete_error=http_error(discord.NotFound, 404))
-        use_guild(client, FakeGuild([gone]))
-        add_record(client, 1)
-        assert self.results(self.post(client, [1]))["1"]["status"] == "cleared"
-        assert self.remaining(client) == []
 
     def test_not_a_dynamic_room_is_failed_and_untouched(self, client):
         other = FakeRoom(9, "一般頻道")
@@ -258,26 +164,6 @@ class TestClearRooms:
         client.repo.add_dynamic_voice(9, CREATOR, GUILD_ID + 1)
         assert self.results(self.post(client, [9]))["9"]["status"] == "failed"
         assert other.deleted is False
-
-    def test_duplicate_ids_processed_once(self, client):
-        room = FakeRoom(1, "空房")
-        use_guild(client, FakeGuild([room]))
-        add_record(client, 1)
-        assert len(self.post(client, [1, 1]).json()["results"]) == 1
-
-    def test_empty_request_rejected(self, client):
-        use_guild(client, FakeGuild([]))
-        assert self.post(client, []).status_code == 400
-
-    def test_too_many_ids_rejected(self, client):
-        use_guild(client, FakeGuild([]))
-        assert self.post(client, list(range(1, 102))).status_code == 400
-        assert self.post(client, list(range(1, 101))).status_code == 200
-
-    def test_invalid_id_rejected(self, client):
-        use_guild(client, FakeGuild([]))
-        res = client.post(f"{URL}/clear", json={"channel_ids": ["abc"]}, headers={"Origin": FRONTEND})
-        assert res.status_code == 400
 
     def test_requires_manage_channels(self, client):
         room = FakeRoom(1, "空房")

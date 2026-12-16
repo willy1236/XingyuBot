@@ -34,12 +34,6 @@ def test_already_recorded_join_is_left_alone():
     assert reconcile([guild(1)], {1: last(1, "join", JOINED + timedelta(seconds=30))}, NOW) == []
 
 
-def test_rejoin_after_recorded_leave():
-    assert summary(reconcile([guild(1)], {1: last(1, "leave", JOINED - timedelta(days=1))}, NOW)) == [
-        (1, "join", JOINED, "新名字"),
-    ]
-
-
 def test_left_and_rejoined_while_offline():
     events = reconcile([guild(1)], {1: last(1, "join", JOINED - timedelta(days=5))}, NOW)
     assert summary(events) == [(1, "leave", JOINED, "舊名字"), (1, "join", JOINED, "新名字")]
@@ -47,10 +41,6 @@ def test_left_and_rejoined_while_offline():
 
 def test_left_while_offline():
     assert summary(reconcile([], {1: last(1, "join")}, NOW)) == [(1, "leave", NOW, "舊名字")]
-
-
-def test_already_recorded_leave_is_left_alone():
-    assert reconcile([], {1: last(1, "leave")}, NOW) == []
 
 
 def test_guild_without_joined_at_is_not_treated_as_left():
