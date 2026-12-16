@@ -25,6 +25,8 @@ class Ctx:
     session_id: str
     http: httpx.Client
     db: SQLRepository  # 暫時資料庫，給要改資料的情境
+    bot: Any = None  # fakes.FakeBot
+    moderators: Any = None  # tests.helpers.dashboard_setup.FakeModerators：Twitch mod 名單
     browser_context: Any = None  # playwright BrowserContext；API 情境不需要
     current_step: str = "（尚未開始）"
     last_request: str = ""

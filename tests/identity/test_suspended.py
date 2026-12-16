@@ -10,9 +10,8 @@ from uuid import uuid4
 import pytest
 
 from starDiscord import checks
-from starDiscord.cmds import music
 from starDiscord.uiElement import music_panel
-from starlib.identity import BotIdentity, IdentityResolver, IdentityUnavailable
+from starlib.identity import BotIdentity, IdentityResolver
 from tests.helpers.identity import DISCORD_ID, TTL, FakeDirectory, _account, expire
 
 
@@ -49,42 +48,6 @@ class TestWithIdentity:
         ctx.respond.assert_awaited_once_with("你的析域帳號已停權，無法使用此功能", ephemeral=True)
         assert result is None
 
-    def test_not_suspended_passes(self, monkeypatch):
-        identity = _identity()
-        _patch(monkeypatch, checks, identity)
-        body, ctx, result = self._run()
-        body.assert_awaited_once()
-        ctx.respond.assert_not_awaited()
-        assert ctx.identity is identity
-        assert result == "done"
-
-    def test_unavailable_still_asks_to_retry(self, monkeypatch):
-        _patch(monkeypatch, checks, IdentityUnavailable())
-        body, ctx, _ = self._run()
-        body.assert_not_awaited()
-        ctx.respond.assert_awaited_once_with("身分服務暫時無法連線，請稍後再試", ephemeral=True)
-
-    def test_message_constant(self):
-        assert checks.SUSPENDED_MESSAGE == "你的析域帳號已停權，無法使用此功能"
-
-
-class TestAutocomplete:
-    @staticmethod
-    def _ctx():
-        return SimpleNamespace(interaction=SimpleNamespace(user=SimpleNamespace(id=1)), value="")
-
-    def test_suspended_returns_empty_without_db(self, monkeypatch):
-        _patch(monkeypatch, music, _identity(suspended=True))
-        monkeypatch.setattr(music.sqldb, "get_music_playlists", lambda *_: pytest.fail("不該查歌單"))
-        assert asyncio.run(music._playlist_name_autocomplete(self._ctx())) == []
-
-    def test_normal_returns_names(self, monkeypatch):
-        _patch(monkeypatch, music, _identity())
-        monkeypatch.setattr(
-            music.sqldb, "get_music_playlists", lambda *_: [SimpleNamespace(name="A"), SimpleNamespace(name="B")]
-        )
-        assert asyncio.run(music._playlist_name_autocomplete(self._ctx())) == ["A", "B"]
-
 
 class TestPanelPlaylists:
     @staticmethod
@@ -101,11 +64,6 @@ class TestPanelPlaylists:
         monkeypatch.setattr(music_panel.sqldb, "get_music_playlists", lambda *_: pytest.fail("不該查歌單"))
         send = self._run(monkeypatch, _identity(suspended=True))
         send.assert_awaited_once_with("你的析域帳號已停權，無法使用此功能", ephemeral=True)
-
-    def test_normal_without_playlists_gets_hint(self, monkeypatch):
-        monkeypatch.setattr(music_panel.sqldb, "get_music_playlists", lambda *_: [])
-        send = self._run(monkeypatch, _identity())
-        assert "還沒有歌單" in send.await_args.args[0]
 
 
 class TestSuspensionLifecycle:

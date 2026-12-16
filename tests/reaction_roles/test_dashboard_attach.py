@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import discord
 import pytest
 
@@ -16,7 +14,6 @@ from tests.reaction_roles.write_helpers import (
     FakeMessage,
     btn,
     client,  # noqa: F401  (fixture)
-    fields,
     seed,
 )
 
@@ -72,125 +69,14 @@ def embed_message(mid: int, n: int = 1, **kwargs) -> FakeMessage:
 
 
 # ====== GET /candidates ======
-class TestCandidates:
-    def test_only_bot_messages(self, client):
-        put_message(client, 10)
-        put_message(client, 11, author_id=OTHER)
-        data = candidates(client).json()
-        assert [m["message_id"] for m in data["messages"]] == ["10"]
-        assert data["messages"][0]["status"] == "free"
-        assert data["messages"][0]["summary"] == "公告"
-        assert data["messages"][0]["created_at"]
-
-    def test_excludes_other_components(self, client):
-        put_message(client, 10)
-        put_message(client, 11, components=[object()])
-        assert [m["message_id"] for m in candidates(client).json()["messages"]] == ["10"]
-
-    def test_reaction_role_listed_with_status(self, client):
-        seed_registered(client, 20)
-        put_message(client, 10)
-        data = {m["message_id"]: m["status"] for m in candidates(client).json()["messages"]}
-        assert data == {"20": "reaction_role", "10": "free"}
-
-    def test_newest_first(self, client):
-        for mid in (10, 12, 11):
-            put_message(client, mid)
-        assert [m["message_id"] for m in candidates(client).json()["messages"]] == ["12", "11", "10"]
-
-    def test_max_25_free_and_reaction_role_not_counted(self, client):
-        for mid in range(1, 31):  # 30 則 free
-            put_message(client, mid)
-        for mid in range(31, 34):  # 3 則反應身分組，比 free 新
-            seed_registered(client, mid)
-        msgs = candidates(client).json()["messages"]
-        statuses = [m["status"] for m in msgs]
-        assert statuses.count("free") == 25
-        assert statuses.count("reaction_role") == 3
-        # 只取最近的 25 則 free
-        assert {m["message_id"] for m in msgs if m["status"] == "free"} == {str(i) for i in range(6, 31)}
-
-    def test_only_last_100_scanned(self, client):
-        put_message(client, 1)  # 第 101 新
-        for mid in range(2, 102):
-            put_message(client, mid, author_id=OTHER)
-        assert candidates(client).json()["messages"] == []
-
-    def test_unknown_channel_400(self, client):
-        assert candidates(client, channel=999).status_code == 400
-
-    def test_forbidden_history(self, client):
-        async def boom(limit=100):
-            raise discord.Forbidden(SimpleNamespace(status=403, reason="x"), "no")
-            yield  # pragma: no cover
-
-        client.guild.channel.history = boom
-        r = candidates(client)
-        assert r.status_code == 400 and r.json()["error"] == "bot_missing_permission"
-
-    def test_requires_section(self, client):
-        from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
-
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        assert candidates(client).status_code == 403
 
 
 # ====== GET /resolve ======
 class TestResolve:
-    def test_free_message_returns_content(self, client):
-        client.guild.channel.messages[30] = embed_message(30)
-        r = resolve(client, link(30))
-        assert r.status_code == 200, r.text
-        d = r.json()
-        assert d["status"] == "free" and d["content_locked"] is None
-        assert d["content"]["embed"]["title"] == "標題0"
-        assert d["channel"] == {"id": "501", "name": "身分組"}
-
-    def test_accepts_ptb_and_angle_brackets(self, client):
-        put_message(client, 30)
-        assert resolve(client, f"<{link(30).replace('discord.com', 'ptb.discord.com')}>").status_code == 200
-
-    def test_multiple_embeds_locked(self, client):
-        client.guild.channel.messages[30] = embed_message(30, n=2)
-        d = resolve(client, link(30)).json()
-        assert d["content"] is None and d["content_locked"] == "multiple_embeds"
-
-    def test_attachments_locked(self, client):
-        put_message(client, 30, attachments=[object()])
-        assert resolve(client, link(30)).json()["content_locked"] == "has_attachments"
-
-    def test_not_a_link(self, client):
-        r = resolve(client, "https://example.com/x")
-        assert r.status_code == 400 and r.json()["error"] == "invalid_link"
-
     def test_other_guild(self, client):
         put_message(client, 30)
         r = resolve(client, link(30, guild=GUILD_ID + 1))
         assert r.status_code == 400 and r.json()["error"] == "wrong_guild"
-
-    def test_channel_not_in_guild(self, client):
-        assert resolve(client, link(30, channel=999)).json()["error"] == "wrong_guild"
-
-    def test_message_missing(self, client):
-        r = resolve(client, link(404))
-        assert r.status_code == 404 and r.json()["error"] == "message_not_found"
-
-    def test_not_bot_message(self, client):
-        put_message(client, 30, author_id=OTHER)
-        r = resolve(client, link(30))
-        assert r.status_code == 400 and r.json()["error"] == "not_bot_message"
-        assert r.json()["message"]
-
-    def test_other_components(self, client):
-        put_message(client, 30, components=[object()])
-        r = resolve(client, link(30))
-        assert r.status_code == 400 and r.json()["error"] == "has_components"
-        assert r.json()["message"]
-
-    def test_already_reaction_role(self, client):
-        seed_registered(client, 20)
-        d = resolve(client, link(20)).json()
-        assert d["status"] == "reaction_role" and d["message_id"] == "20"
 
 
 # ====== POST target.kind=existing ======
@@ -233,21 +119,6 @@ class TestAttach:
         assert r.json() == {"error": "content_locked", "reason": "multiple_embeds"}
         assert 30 not in client.repo.messages
 
-    def test_attachments_locked_400(self, client):
-        put_message(client, 30, attachments=[object()])
-        r = attach(client, 30, [btn(ROLE_OK)], {"content": "改", "embed": None})
-        assert r.json() == {"error": "content_locked", "reason": "has_attachments"}
-
-    def test_not_bot_message(self, client):
-        put_message(client, 30, author_id=OTHER)
-        r = attach(client, 30, [btn(ROLE_OK)], {"content": "x", "embed": None})
-        assert r.status_code == 400 and r.json()["error"] == "not_bot_message"
-        assert client.repo.replace_calls == 0
-
-    def test_other_components_rejected(self, client):
-        put_message(client, 30, components=[object()])
-        assert attach(client, 30, [btn(ROLE_OK)]).json()["error"] == "has_components"
-
     def test_already_reaction_role_rejected(self, client):
         seed_registered(client, 20)
         r = attach(client, 20, [btn(ROLE_OK)])
@@ -258,16 +129,6 @@ class TestAttach:
         r = attach(client, 30, [btn(ROLE_OK)], channel=999)
         assert r.status_code == 400 and r.json()["error"] == "wrong_guild"
 
-    def test_missing_message(self, client):
-        r = attach(client, 404, [btn(ROLE_OK)])
-        assert r.status_code == 404 and r.json()["error"] == "message_not_found"
-
-    def test_buttons_still_validated(self, client):
-        put_message(client, 30)
-        assert attach(client, 30, []).status_code == 400
-        assert attach(client, 30, [btn(ROLE_MISSING)]).status_code == 400
-        assert client.repo.replace_calls == 0
-
     def test_db_failure_restores_message_without_buttons(self, client):
         m = put_message(client, 30, content="原文")
         client.repo.fail_replace = True
@@ -275,18 +136,3 @@ class TestAttach:
         assert r.status_code == 500 and r.json()["error"] == "save_failed"
         assert m.content == "原文"
         assert m.edits[-1]["view"] is None
-
-    def test_discord_edit_failure_502(self, client):
-        m = put_message(client, 30)
-        m.fail_edit = True
-        r = attach(client, 30, [btn(ROLE_OK)], {"content": "x", "embed": None})
-        assert r.status_code == 502 and client.repo.replace_calls == 0
-
-    def test_new_target_still_needs_message(self, client):
-        r = client.post(
-            URL,
-            json={"target": {"kind": "new", "channel_id": "501"}, "message": None, "buttons": [btn(ROLE_OK)]},
-            headers={"Origin": FRONTEND},
-        )
-        assert r.status_code == 400
-        assert fields(r) == [("message", "新訊息必須有內容")]

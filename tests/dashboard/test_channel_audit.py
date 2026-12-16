@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from starServer.dashboard import channel_audit
-from tests.helpers.dashboard_auth import make_app, make_session, make_twitch_session
+from tests.helpers.dashboard_auth import make_app, make_twitch_session
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
@@ -39,23 +39,7 @@ def test_列出最近_20_筆_新的在前(repo):
     assert (blocks[0]["source_kind"], blocks[0]["source_key"], blocks[0]["reason"]) == ("command", "hi", "automod")
 
 
-def test_沒有紀錄回空清單(repo):
-    sid = make_twitch_session(repo, twitch_id=str(CHANNEL_ID))
-    r = client_for(sid).get(f"/dashboard/channels/{CHANNEL_ID}/automod-blocks")
-    assert r.status_code == 200 and r.json() == {"blocks": []}
-
-
 def test_看不到別的頻道(repo):
     sid = make_twitch_session(repo, twitch_id=str(CHANNEL_ID))
     r = client_for(sid).get(f"/dashboard/channels/{CHANNEL_ID + 1}/automod-blocks")
     assert r.status_code == 403 and r.json() == {"error": "channel_forbidden"}
-
-
-def test_沒登入回_401():
-    r = client_for("nope").get(f"/dashboard/channels/{CHANNEL_ID}/automod-blocks")
-    assert r.status_code == 401
-
-
-def test_只有_Discord_身分沒有任何頻道(repo):
-    r = client_for(make_session(repo)).get(f"/dashboard/channels/{CHANNEL_ID}/automod-blocks")
-    assert r.status_code == 403

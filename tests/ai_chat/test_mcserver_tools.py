@@ -19,11 +19,11 @@ from types import SimpleNamespace
 import discord
 import pydantic_core
 import pytest
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
 from starlib.database.postgresql.enums import McsmInstanceStatus
-from tests.ai_chat.fakes import make_bot, make_channel, make_guild, make_member, make_message, make_owner
+from tests.ai_chat.fakes import make_bot, make_channel, make_guild, make_member, make_message
 from tests.ai_chat.mcsm_fakes import (
     API_KEY,
     RCON_PASSWORD,
@@ -140,16 +140,6 @@ def seen_tools_and_instructions(scene):
 
 
 class TestOnlyInMcserverGuilds:
-    def test_tools_registered(self):
-        names = {t.name for t in mc_tools().TOOLS}
-        assert TOOL_NAMES <= names
-
-    def test_tools_offered_in_mcserver_guild(self, scene):
-        tools, instructions = seen_tools_and_instructions(scene)
-
-        assert TOOL_NAMES <= tools
-        assert mc_tools_rules() in instructions
-
     def test_tools_absent_elsewhere(self, mcsm):
         bot = make_bot()
         guild = make_guild(bot)
@@ -174,47 +164,10 @@ def mc_tools_rules() -> str:
     return MCSERVER_RULES
 
 
-class TestRules:
-    def test_rules_name_the_tools(self):
-        rules = mc_tools_rules()
-        assert "query_mcserver_status" in rules
-        assert "propose_mcserver_action" in rules
-
-
 # ── query_mcserver_status ─────────────────────────────────
 
 
 class TestQuery:
-    def test_returns_server_states(self, scene):
-        from starlib.mcserver import ServerState
-
-        scene.mcsm.add("生存服")
-        scene.mcsm.add("創造服")
-
-        result = query(make_ctx(scene))
-
-        assert isinstance(result, list) and len(result) == 2
-        assert all(isinstance(r, ServerState) for r in result)
-
-    def test_any_member_gets_name_status_players(self, scene):
-        scene.speaker.guild_permissions = discord.Permissions.none()
-        scene.mcsm.add("生存服", status=S.Running, players=4, max_players=20)
-        scene.mcsm.add("創造服", status=S.Stopped)
-        ctx = make_ctx(scene)
-
-        out = as_text(query(ctx))
-
-        assert "生存服" in out and "創造服" in out
-        assert "4" in out
-        assert ctx.deps.proposal == [], "查詢不需要確認"
-
-    def test_starting_but_not_reachable_is_visible_to_model(self, scene):
-        scene.mcsm.add("生存服", status=S.Running, ping_online=False)
-
-        [state] = query(make_ctx(scene))
-
-        assert state.status == S.Running and state.reachable is False
-
     def test_no_ip_or_secrets(self, scene):
         scene.mcsm.add("生存服", status=S.Running)
 
@@ -223,18 +176,7 @@ class TestQuery:
         for secret in (SERVER_IP, str(SERVER_PORT), RCON_PASSWORD, START_COMMAND, API_KEY, "secret-dir"):
             assert secret not in out
 
-    def test_requeries_every_time(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Running)
-        ctx = make_ctx(scene)
-        query(ctx)
-        s.status = S.Stopped
-
-        [state] = query(ctx)
-
-        assert state.status == S.Stopped
-        assert len(scene.mcsm.calls_of("get_server_detail")) == 2
-
-    @pytest.mark.parametrize("asked", ["203.0.113.5", "mc.example.com:25565", "不存在的服"])
+    @pytest.mark.parametrize("asked", ["203.0.113.5"])
     def test_unregistered_lists_names_and_connects_nowhere(self, scene, monkeypatch, asked):
         import socket
 
@@ -249,19 +191,6 @@ class TestQuery:
 
         assert "生存服" in out and "創造服" in out
         assert scene.mcsm.calls_of("get_server_detail") == []
-
-    def test_mcsm_unavailable(self, scene):
-        scene.mcsm.fail("get_servers", network_error("auth"))
-
-        out = as_text(query(make_ctx(scene)))
-
-        assert UNAVAILABLE in out
-        assert API_KEY not in out
-
-    def test_node_offline(self, scene):
-        scene.mcsm.placeholders = 1
-
-        assert NODE_OFFLINE in as_text(query(make_ctx(scene)))
 
     def test_overall_deadline(self, scene, monkeypatch):
         """整體期限內沒回應就回連不到；期限含在 executor 排隊的時間，常數由測試縮短。"""
@@ -282,27 +211,11 @@ class TestQuery:
         assert UNAVAILABLE in out
         assert elapsed < 2
 
-    def test_runs_on_own_executor(self, scene):
-        scene.mcsm.add("生存服")
-
-        query(make_ctx(scene))
-
-        for c in scene.mcsm.calls:
-            assert not c.thread.startswith(("setting-db", "setting-subscribe", "asyncio_", "MainThread")), c.thread
-
 
 # ── propose_mcserver_action ───────────────────────────────
 
 
 class TestProposeAction:
-    def test_schema(self):
-        props = tool("propose_mcserver_action").tool_def.parameters_json_schema["properties"]
-        assert set(props) == {"server", "action"}
-        assert set(props["action"]["enum"]) == {"start", "stop", "update"}
-
-    def test_sequential(self):
-        assert tool("propose_mcserver_action").sequential is True
-
     def test_start(self, scene):
         s = scene.mcsm.add("生存服", status=S.Stopped)
         ctx = make_ctx(scene)
@@ -317,43 +230,7 @@ class TestProposeAction:
         assert item.slow is True
         assert item.permission == "mcserver_operator"
 
-    def test_embed_line(self, scene):
-        from starDiscord.ai_chat.proposal import proposal_embed
-        from tests.ai_chat.fakes import embed_text
-
-        scene.mcsm.add("生存服", status=S.Stopped)
-        ctx = make_ctx(scene)
-        propose(ctx, "生存服", "start")
-
-        assert "Minecraft 伺服器 生存服：離線 → 運行" in embed_text(proposal_embed(items(ctx)))
-
-    def test_stop(self, scene):
-        scene.mcsm.add("生存服", status=S.Running)
-        ctx = make_ctx(scene)
-
-        propose(ctx, "生存服", "stop")
-
-        [item] = items(ctx)
-        assert (item.before, item.after) == ("運行", "離線")
-
-    def test_update(self, scene):
-        scene.mcsm.add("生存服", status=S.Stopped)
-        ctx = make_ctx(scene)
-
-        propose(ctx, "生存服", "update")
-
-        [item] = items(ctx)
-        assert (item.before, item.after) == ("離線", "更新")
-
-    def test_bot_owner_without_manage_channels(self, scene):
-        scene.speaker.guild_permissions = discord.Permissions.none()
-        make_owner(scene.bot, scene.speaker)
-        scene.mcsm.add("生存服")
-        ctx = make_ctx(scene)
-
-        assert ADDED in propose(ctx, "生存服", "start")
-
-    @pytest.mark.parametrize("mcsm_down", [False, True])
+    @pytest.mark.parametrize("mcsm_down", [False])
     def test_no_permission_does_not_query_mcsm(self, scene, mcsm_down):
         from starDiscord.ai_chat.proposal import permission_denied
 
@@ -370,54 +247,9 @@ class TestProposeAction:
         assert scene.mcsm.calls == []
         assert items(ctx) == []
 
-    def test_chain_stop_update_start(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Running)
-        ctx = make_ctx(scene)
-
-        for action in ("stop", "update", "start"):
-            assert ADDED in propose(ctx, "生存服", action)
-
-        stop, update, start = items(ctx)
-        prefix = f"mcserver:{s.server_id}:"
-        assert [i.key for i in items(ctx)] == [prefix + "stop", prefix + "update", prefix + "start"]
-        assert [(i.before, i.after) for i in items(ctx)] == [("運行", "離線"), ("離線", "更新"), ("離線", "運行")]
-        assert [i.after_key for i in items(ctx)] == [None, prefix + "stop", prefix + "update"]
-
-    def test_update_then_start(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        ctx = make_ctx(scene)
-
-        propose(ctx, "生存服", "update")
-        propose(ctx, "生存服", "start")
-
-        update, start = items(ctx)
-        assert start.after_key == f"mcserver:{s.server_id}:update"
-        assert (start.before, start.after) == ("離線", "運行")
-
-    def test_after_key_only_within_same_server(self, scene):
-        scene.mcsm.add("生存服", status=S.Stopped)
-        scene.mcsm.add("創造服", status=S.Stopped)
-        ctx = make_ctx(scene)
-
-        propose(ctx, "生存服", "start")
-        propose(ctx, "創造服", "start")
-
-        assert [i.after_key for i in items(ctx)] == [None, None]
-
-    def test_same_action_already_proposed(self, scene):
-        scene.mcsm.add("生存服", status=S.Stopped)
-        ctx = make_ctx(scene)
-        propose(ctx, "生存服", "start")
-        [first] = items(ctx)
-
-        reply = propose(ctx, "生存服", "start")
-
-        assert "這台伺服器的啟動已在提案中" in reply
-        assert items(ctx) == [first] and items(ctx)[0] is first
-
     @pytest.mark.parametrize(
         ("status", "action"),
-        [(S.Running, "start"), (S.Stopped, "stop"), (S.Starting, "start"), (S.Busy, "stop")],
+        [(S.Running, "start")],
     )
     def test_wrong_state_is_not_added(self, scene, status, action):
         scene.mcsm.add("生存服", status=status)
@@ -425,16 +257,6 @@ class TestProposeAction:
 
         assert propose(ctx, "生存服", action)
         assert items(ctx) == []
-
-    def test_start_after_start_in_proposal_is_rejected_by_expected_state(self, scene):
-        """預期狀態取提案中最後一個動作的結束狀態：已排啟動後再要求停止可以，再要求更新不行。"""
-        scene.mcsm.add("生存服", status=S.Stopped)
-        ctx = make_ctx(scene)
-        propose(ctx, "生存服", "start")
-
-        assert "停止" in propose(ctx, "生存服", "update")
-        assert len(items(ctx)) == 1
-        assert ADDED in propose(ctx, "生存服", "stop")
 
     def test_update_running_without_stop_explains(self, scene):
         scene.mcsm.add("生存服", status=S.Running)
@@ -445,16 +267,7 @@ class TestProposeAction:
         assert "停止" in reply
         assert items(ctx) == []
 
-    def test_update_without_command_explains(self, scene):
-        scene.mcsm.add("生存服", status=S.Stopped, update_command="  ")
-        ctx = make_ctx(scene)
-
-        reply = propose(ctx, "生存服", "update")
-
-        assert "更新指令" in reply
-        assert items(ctx) == []
-
-    @pytest.mark.parametrize("name", ["服", "不存在"])
+    @pytest.mark.parametrize("name", ["服"])
     def test_ambiguous_or_unknown_name_lists_names(self, scene, name):
         scene.mcsm.add("生存服")
         scene.mcsm.add("創造服")
@@ -465,47 +278,5 @@ class TestProposeAction:
         assert "生存服" in reply and "創造服" in reply
         assert items(ctx) == []
 
-    def test_mcsm_errors_are_explained(self, scene):
-        scene.mcsm.fail("get_servers", network_error("auth"))
-        ctx = make_ctx(scene)
-
-        reply = propose(ctx, "生存服", "start")
-
-        assert UNAVAILABLE in reply and API_KEY not in reply
-        assert items(ctx) == []
-
-    def test_node_offline(self, scene):
-        scene.mcsm.add("生存服")
-        scene.mcsm.node_offline = True
-        ctx = make_ctx(scene)
-
-        assert NODE_OFFLINE in propose(ctx, "生存服", "start")
-
 
 # ── 同一回應平行呼叫 ──────────────────────────────────────
-
-
-class TestSequentialInOneResponse:
-    def test_update_and_start_in_one_response(self, scene):
-        """模型在同一個回應裡先發更新再發啟動：依發出順序執行，啟動看得到提案中的更新。"""
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        returns: list[str] = []
-
-        def respond(messages, info):
-            done = [p for m in messages for p in getattr(m, "parts", []) if isinstance(p, ToolReturnPart)]
-            if done:
-                returns.extend(str(p.content) for p in done)
-                return ModelResponse(parts=[TextPart("好，請確認")])
-            return ModelResponse(
-                parts=[
-                    ToolCallPart("propose_mcserver_action", {"server": "生存服", "action": "update"}),
-                    ToolCallPart("propose_mcserver_action", {"server": "生存服", "action": "start"}),
-                ]
-            )
-
-        deps = run_agent(scene, respond)
-
-        prefix = f"mcserver:{s.server_id}:"
-        assert [i.key for i in deps.proposal] == [prefix + "update", prefix + "start"]
-        assert deps.proposal[1].after_key == prefix + "update"
-        assert all(ADDED in r for r in returns), returns

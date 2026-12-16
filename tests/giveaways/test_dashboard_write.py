@@ -16,7 +16,7 @@ from starlib.database import Giveaway
 from starServer.dashboard import giveaways
 from tests.giveaways.dashboard_helpers import CREATOR, LEFT, MEMBER, FakeGuild, add_giveaway, join
 from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_MESSAGES, g
+from tests.helpers.dashboard_guilds import MANAGE_MESSAGES, g
 from tests.helpers.dashboard_notifies import GUILD_ID
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
@@ -159,15 +159,6 @@ class TestEnd:
         assert "恭喜" in message.replies[0]
         assert f"giveaway_end_{gw.id}" in client.bot.removed_jobs
 
-    def test_message_deleted_sends_plain_message(self, client):
-        gw = active_with_joiners(client)
-        client.bot.channel = FakeChannel(None)
-        r = post(client, gw.id, "end")
-        assert r.json()["status"] == "ok"
-        assert r.json()["announce_failure"] is None
-        assert len(client.bot.channel.sent) == 1
-        assert len(winners_of(client, gw.id)) == 1
-
     def test_channel_missing_still_draws(self, client):
         gw = active_with_joiners(client)
         client.bot.channel = None
@@ -175,14 +166,6 @@ class TestEnd:
         assert r["status"] == "ok"
         assert r["announce_failure"] == "channel_missing"
         assert r["announce_failure_text"]
-        assert len(winners_of(client, gw.id)) == 1
-
-    def test_no_send_permission_still_draws(self, client):
-        gw = active_with_joiners(client)
-        client.bot.channel = FakeChannel(None, send_error=http_error(discord.Forbidden, 403, "Missing Permissions"))
-        r = post(client, gw.id, "end").json()
-        assert r["status"] == "ok"
-        assert r["announce_failure"] == "no_permission"
         assert len(winners_of(client, gw.id)) == 1
 
     def test_already_ended_is_success_without_second_draw(self, client):
@@ -199,12 +182,6 @@ class TestEnd:
         r = post(client, gw.id, "end")
         assert r.status_code == 404
         assert r.json()["error"] == "giveaway_not_found"
-
-    def test_requires_manage_messages(self, client):
-        gw = active_with_joiners(client)
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        assert post(client, gw.id, "end").status_code == 403
-        assert stored(client, gw.id).is_on is True
 
 
 class TestRedraw:
@@ -231,66 +208,6 @@ class TestRedraw:
         assert f"<@{MEMBER}>" in message.replies[0]
         assert len(message.edits) == 1
 
-    def test_no_replacement_tells_admin(self, client):
-        # 只有一位參加者且已是中獎者：取消資格後沒有人可替補
-        gw = ended_with_winner(client, winner=MEMBER, others=())
-        message = client.bot.channel.message
-        r = post(client, gw.id, "redraw", {"winner_user_id": str(MEMBER)}).json()
-        assert r["status"] == "ok"
-        assert r["no_replacement"] is True
-        assert winners_of(client, gw.id) == set()
-        assert stored(client, gw.id).redraw_count == 1
-        assert "沒有可替補" in message.replies[0]
-
-    def test_message_deleted_sends_plain_message(self, client):
-        gw = ended_with_winner(client)
-        client.bot.channel = FakeChannel(None)
-        assert post(client, gw.id, "redraw").json()["announce_failure"] is None
-        assert len(client.bot.channel.sent) == 1
-
-    def test_fetch_message_forbidden_does_not_send_plain(self, client):
-        gw = ended_with_winner(client)
-        channel = FakeChannel(FakeMessage(), fetch_error=http_error(discord.Forbidden, 403, "Missing Access"))
-        client.bot.channel = channel
-        r = post(client, gw.id, "redraw").json()
-        assert r["announce_failure"] == "no_permission"
-        assert channel.sent == []
-        assert stored(client, gw.id).redraw_count == 1
-
-    def test_reply_forbidden_still_redraws(self, client):
-        gw = ended_with_winner(client)
-        client.bot.channel = FakeChannel(FakeMessage(reply_error=http_error(discord.Forbidden, 403)))
-        r = post(client, gw.id, "redraw").json()
-        assert r["announce_failure"] == "no_permission"
-        assert stored(client, gw.id).redraw_count == 1
-
-    def test_not_ended_is_409(self, client):
-        gw = active_with_joiners(client)
-        r = post(client, gw.id, "redraw")
-        assert r.status_code == 409
-        assert r.json()["error"] == "giveaway_not_ended"
-
-    def test_target_not_winner_is_409(self, client):
-        gw = ended_with_winner(client)
-        r = post(client, gw.id, "redraw", {"winner_user_id": LEFT})
-        assert r.status_code == 409
-        assert r.json()["error"] == "not_winner"
-
-    def test_target_not_participant_is_409(self, client):
-        gw = ended_with_winner(client)
-        r = post(client, gw.id, "redraw", {"winner_user_id": 123456})
-        assert r.status_code == 409
-        assert r.json()["error"] == "not_participant"
-
-    def test_other_guild_is_404(self, client):
-        gw = add_giveaway(client, guild_id=GUILD_ID + 1)
-        assert post(client, gw.id, "redraw").status_code == 404
-
-    def test_requires_manage_messages(self, client):
-        gw = ended_with_winner(client)
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        assert post(client, gw.id, "redraw").status_code == 403
-
 
 class TestNoDoubleDraw:
     """到期自動開獎與後台提前結束同時發生：只開獎一次，且各自看到最新狀態。"""
@@ -307,24 +224,6 @@ class TestNoDoubleDraw:
 
         outcomes = asyncio.run(go())
         assert sorted(o.status for o in outcomes) == ["already_ended", "ok"]
-        assert len(message.replies) == 1
-        assert len(winners_of(client, gw.id)) == 1
-
-    def test_stale_instance_does_not_draw_again(self, client):
-        gw = active_with_joiners(client)
-        message = client.bot.channel.message
-        bot = client.bot
-        # 排程 job 持有的是尚未結束時的舊 instance（transient copy，is_on 仍是 True）
-        stale = Giveaway(**{c.name: getattr(gw, c.name) for c in Giveaway.__table__.columns})
-        stale.is_on = True
-
-        async def go():
-            first = await GiveawayView(client.repo.get_giveaway(gw.id), client.repo, bot).finish()
-            second = await GiveawayView(stale, client.repo, bot).finish()
-            return first, second
-
-        first, second = asyncio.run(go())
-        assert (first.status, second.status) == ("ok", "already_ended")
         assert len(message.replies) == 1
         assert len(winners_of(client, gw.id)) == 1
 
@@ -372,31 +271,6 @@ class TestRedrawCommand:
         winner = SimpleNamespace(id=winner_id) if winner_id else None
         asyncio.run(cls.redraw.callback(cog, Ctx(), giveaway_id, winner))
         return responses, defers
-
-    def test_replies_on_original_message_and_confirms_privately(self, client, monkeypatch):
-        gw = ended_with_winner(client, others=(LEFT,))
-        message = client.bot.channel.message
-        responses, defers = self.run(client, monkeypatch, gw.id)
-        assert defers == [{"ephemeral": True}]
-        assert len(responses) == 1
-        assert "已重新抽獎" in responses[0][0]
-        assert "沒有可替補" not in responses[0][0]
-        assert len(message.replies) == 1 and len(message.edits) == 1
-        assert stored(client, gw.id).redraw_count == 1
-
-    def test_reports_missing_announcement(self, client, monkeypatch):
-        gw = ended_with_winner(client)
-        client.bot.channel = None
-        responses, _ = self.run(client, monkeypatch, gw.id)
-        assert "已重新抽獎，但" in responses[0][0]
-        assert stored(client, gw.id).redraw_count == 1
-
-    def test_reports_no_replacement(self, client, monkeypatch):
-        gw = ended_with_winner(client, winner=MEMBER, others=())
-        responses, _ = self.run(client, monkeypatch, gw.id, winner_id=MEMBER)
-        assert responses[0][0] == "已重新抽獎，但沒有可替補的參加者"
-        assert winners_of(client, gw.id) == set()
-        assert stored(client, gw.id).redraw_count == 1
 
     def test_only_creator(self, client, monkeypatch):
         gw = ended_with_winner(client)

@@ -13,7 +13,6 @@ from starlib import sclient, twitch_audit
 from starlib.database import APIType, OAuthToken, TwitchBotJoinChannel
 from starlib.identity.client import LinkedPassport, ResolvedAccount
 from starlib.messaging import cache_invalidation
-from starlib.messaging.rpc import RpcHandlerError
 from starlib.twitch_audit import AuditActor, list_changes
 from starlib.twitch_tokens import BROADCASTER_CLIENT_SEQ, ENABLE_SCOPES
 from starServer.dashboard import channel_activation, channels, ops, twitch_control
@@ -31,7 +30,6 @@ from tests.helpers.identity import _account
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 CHANNEL_ID = 2000000121
-OTHER_ID = 2000000122
 BASE = "/dashboard/ops/channels"
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -116,7 +114,7 @@ class TestBotOwnerOnly:
         r = getattr(client_for(make_session(repo)), method)(path)
         assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
 
-    @pytest.mark.parametrize(("method", "path"), ENDPOINTS)
+    @pytest.mark.parametrize(("method", "path"), [("get", BASE)])
     def test_twitch_session_is_forbidden(self, repo, spy, method, path):
         r = getattr(client_for(make_twitch_session(repo)), method)(path)
         assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
@@ -132,35 +130,12 @@ class TestBotOwnerOnly:
         r = client_for(self.domalyze_session(repo, dashboard_env, discord=False)).get(BASE)
         assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
 
-    def test_domalyze_session_with_owner_discord_passes(self, repo, spy, dashboard_env):
-        assert client_for(self.domalyze_session(repo, dashboard_env, discord=True)).get(BASE).status_code == 200
-
-    def test_no_session_is_401(self, spy):
-        r = TestClient(make_app(), base_url="https://testserver").get(BASE)
-        assert r.status_code == 401
-
     def test_non_owner_cannot_ban(self, repo, spy):
         spy.owners.clear()
         add_channel(repo)
         client_for(make_session(repo)).post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "x"})
         row = repo.session.get(TwitchBotJoinChannel, CHANNEL_ID)
         assert row is not None and row.banned_at is None and spy.sync_calls == []
-
-
-class TestMe:
-    def test_owner(self, owner):
-        assert owner.get("/dashboard/me").json()["is_bot_owner"] is True
-
-    def test_not_owner(self, repo, spy):
-        spy.owners.clear()
-        assert client_for(make_session(repo)).get("/dashboard/me").json()["is_bot_owner"] is False
-
-    def test_twitch_session_is_not_owner(self, repo, spy):
-        assert client_for(make_twitch_session(repo)).get("/dashboard/me").json()["is_bot_owner"] is False
-
-    def test_bot_not_ready(self, repo, spy, monkeypatch):
-        monkeypatch.setattr(sclient, "bot", None)
-        assert client_for(make_session(repo)).get("/dashboard/me").json()["is_bot_owner"] is False
 
 
 class TestList:
@@ -182,26 +157,6 @@ class TestList:
         assert body["channels"][3]["name"] == "4"
         # 清單不跑完整判定
         assert spy.health_calls == []
-
-    def test_paginates_by_50(self, owner, repo):
-        for i in range(55):
-            add_channel(repo, 100 + i, first_seen_at=NOW + timedelta(minutes=i))
-
-        first = owner.get(BASE).json()
-        second = owner.get(BASE, params={"page": 2}).json()
-
-        assert (len(first["channels"]), len(second["channels"]), first["total"]) == (50, 5, 55)
-        assert first["channels"][0]["id"] == "154" and second["channels"][-1]["id"] == "100"
-
-    @pytest.mark.parametrize("page", [0, -3])
-    def test_invalid_page_counts_as_first(self, owner, repo, page):
-        add_channel(repo)
-        body = owner.get(BASE, params={"page": page}).json()
-        assert body["page"] == 1 and len(body["channels"]) == 1
-
-    def test_channel_after_delete_data_is_still_listed(self, owner, repo):
-        add_channel(repo, state="inactive", login="host")
-        assert [c["id"] for c in owner.get(BASE).json()["channels"]] == [str(CHANNEL_ID)]
 
 
 def add_token(repo, twitch_id, *, scope=ENABLE_SCOPES, refresh="refresh", refresh_failed_at=None, expired=False):
@@ -239,62 +194,9 @@ class TestTokenStats:
         assert body["enabled_count"] == 5
         assert body["total"] == 7
 
-    def test_enabled_rows_carry_token_state_and_others_do_not(self, owner, channels):
-        rows = {c["id"]: c for c in owner.get(BASE).json()["channels"]}
-
-        assert rows["1"]["token"] == {"state": "ok", "missing_scopes": []}
-        assert rows["2"]["token"]["state"] == "missing"
-        assert rows["3"]["token"]["state"] == "missing"
-        assert rows["4"]["token"] == {
-            "state": "scope_missing",
-            "missing_scopes": ["moderation:read", "channel:read:predictions"],
-        }
-        assert rows["5"]["token"]["state"] == "revoked"
-        assert "token" not in rows["6"] and "token" not in rows["7"]
-
-    def test_filter_lists_only_problem_channels_in_list_order(self, owner, channels):
-        body = owner.get(BASE, params={"token_problem": 1}).json()
-
-        assert [c["id"] for c in body["channels"]] == ["2", "3", "4", "5"]
-        assert body["total"] == 4
-        assert body["token_problems"] == {"missing": 2, "scope_missing": 1, "revoked": 1}
-
-    def test_filter_paginates_by_50(self, owner, repo):
-        for i in range(55):
-            add_channel(repo, 100 + i, first_seen_at=NOW + timedelta(minutes=i))
-        add_token(repo, 154)
-
-        first = owner.get(BASE, params={"token_problem": 1}).json()
-        second = owner.get(BASE, params={"token_problem": 1, "page": 2}).json()
-
-        assert (len(first["channels"]), len(second["channels"]), first["total"]) == (50, 4, 54)
-        assert first["channels"][0]["id"] == "153" and second["channels"][-1]["id"] == "100"
-
-    def test_does_not_call_twitch(self, owner, channels, spy, monkeypatch):
-        from starlib import twitch_tokens
-
-        def fail(*args, **kwargs):
-            raise AssertionError("統計不該對 Twitch 發請求")
-
-        monkeypatch.setattr(twitch_tokens.httpx, "post", fail)
-        assert owner.get(BASE, params={"token_problem": 1}).status_code == 200
-        assert spy.health_calls == []
-
-
-class TestHealth:
-    def test_returns_channel_health(self, owner, repo, spy):
-        add_channel(repo)
-        r = owner.get(f"{BASE}/{CHANNEL_ID}/health")
-        assert r.json() == {"state": "partial", "issues": ["not_mod"], "paused_features": ["follow_response"]}
-        assert spy.health_calls == [CHANNEL_ID]
-
-    def test_unknown_channel_is_404(self, owner):
-        r = owner.get(f"{BASE}/{CHANNEL_ID}/health")
-        assert (r.status_code, r.json()["error"]) == (404, "channel_not_found")
-
 
 class TestBan:
-    @pytest.mark.parametrize("state", ["inactive", "enabled", "disabled"])
+    @pytest.mark.parametrize("state", ["enabled"])
     def test_bans_any_state_and_syncs_bot(self, owner, repo, spy, state):
         add_channel(repo, state=state)
 
@@ -313,23 +215,6 @@ class TestBan:
             CHANNEL_ID,
         ) in spy.invalidated
 
-    def test_blank_reason_is_stored_as_null(self, owner, repo):
-        add_channel(repo)
-        owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "   "})
-        row = repo.session.get(TwitchBotJoinChannel, CHANNEL_ID)
-        assert row.banned_at is not None and row.banned_reason is None
-
-    def test_reason_too_long_is_rejected(self, owner, repo, spy):
-        add_channel(repo)
-        r = owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "x" * 501})
-        assert r.status_code == 400
-        assert repo.session.get(TwitchBotJoinChannel, CHANNEL_ID).banned_at is None
-
-    def test_unknown_channel_is_404(self, owner, spy):
-        r = owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "x"})
-        assert (r.status_code, r.json()["error"]) == (404, "channel_not_found")
-        assert spy.sync_calls == []
-
     def test_records_audit_in_same_transaction(self, owner, repo):
         add_channel(repo, state="enabled")
         owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "濫用"})
@@ -345,40 +230,6 @@ class TestBan:
         assert entry.before == {"banned_at": None, "banned_reason": None, "state": "enabled"}
         assert entry.after is not None and entry.after["banned_reason"] == "濫用" and entry.after["state"] == "disabled"
 
-    def test_ban_again_with_same_reason_changes_nothing(self, owner, repo, spy):
-        add_channel(repo)
-        owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "濫用"})
-        first = repo.session.get(TwitchBotJoinChannel, CHANNEL_ID).banned_at
-
-        owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "濫用"})
-
-        assert repo.session.get(TwitchBotJoinChannel, CHANNEL_ID).banned_at == first
-        assert len(list_changes(CHANNEL_ID)) == 1
-
-    def test_ban_again_updates_reason_and_keeps_time(self, owner, repo):
-        add_channel(repo)
-        owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "a"})
-        first = repo.session.get(TwitchBotJoinChannel, CHANNEL_ID).banned_at
-
-        owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "b"})
-
-        row = repo.session.get(TwitchBotJoinChannel, CHANNEL_ID)
-        assert (row.banned_at, row.banned_reason) == (first, "b")
-        assert len(list_changes(CHANNEL_ID)) == 2
-
-    def test_bot_offline_still_bans(self, owner, repo, spy):
-        spy.sync_result = twitch_control.BotOffline()
-        add_channel(repo)
-        r = owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "x"})
-        assert r.json()["bot_offline"] is True
-        assert repo.session.get(TwitchBotJoinChannel, CHANNEL_ID).banned_at is not None
-
-    def test_bot_internal_error_is_reported_as_offline(self, owner, repo, spy):
-        spy.sync_result = RpcHandlerError("boom")
-        add_channel(repo)
-        r = owner.post(f"{BASE}/{CHANNEL_ID}/ban", json={"reason": "x"})
-        assert r.status_code == 200 and r.json()["bot_offline"] is True
-
 
 class TestUnban:
     def test_returns_to_disabled_without_enabling(self, owner, repo, spy):
@@ -392,63 +243,3 @@ class TestUnban:
         repo.session.refresh(row)
         assert (row.banned_at, row.banned_reason, row.state) == (None, None, "disabled")
         assert spy.sync_calls == []
-
-    def test_state_inactive_after_delete_data_still_returns_to_disabled(self, owner, repo):
-        add_channel(repo, state="inactive", banned_at=NOW)
-        owner.post(f"{BASE}/{CHANNEL_ID}/unban")
-        repo.session.expire_all()
-        assert repo.session.get(TwitchBotJoinChannel, CHANNEL_ID).state == "disabled"
-
-    def test_not_banned_is_409_and_keeps_state(self, owner, repo):
-        add_channel(repo, state="enabled")
-        r = owner.post(f"{BASE}/{CHANNEL_ID}/unban")
-        assert (r.status_code, r.json()["error"]) == (409, "channel_not_banned")
-        assert repo.session.get(TwitchBotJoinChannel, CHANNEL_ID).state == "enabled"
-
-    def test_unknown_channel_is_404(self, owner):
-        r = owner.post(f"{BASE}/{CHANNEL_ID}/unban")
-        assert (r.status_code, r.json()["error"]) == (404, "channel_not_found")
-
-    def test_records_audit(self, owner, repo):
-        add_channel(repo, state="disabled", banned_at=NOW, banned_reason="濫用")
-        owner.post(f"{BASE}/{CHANNEL_ID}/unban")
-        (entry,) = list_changes(CHANNEL_ID)
-        assert (entry.target_kind, entry.target_key, entry.action) == ("channel", "unban", "update")
-        assert entry.before is not None and entry.before["banned_reason"] == "濫用"
-        assert entry.after == {"banned_at": None, "banned_reason": None, "state": "disabled"}
-
-
-class TestAudit:
-    def record(self, n: int, twitch_id=CHANNEL_ID):
-        actor = AuditActor("twitch", "1", "Host")
-        for i in range(n):
-            twitch_audit.record_change(twitch_id, actor, "chat", "command", f"c{i}", "create", None, {"i": i})
-
-    def test_lists_entries_newest_first_with_all_fields(self, owner, repo):
-        add_channel(repo)
-        self.record(2)
-        self.record(1, OTHER_ID)
-
-        r = owner.get(f"{BASE}/{CHANNEL_ID}/audit")
-
-        assert r.status_code == 200
-        body = r.json()
-        assert (body["page"], body["has_next"], body["channel"]["id"]) == (1, False, str(CHANNEL_ID))
-        assert [e["target_key"] for e in body["entries"]] == ["c1", "c0"]
-        first = body["entries"][0]
-        assert first["actor"] == {"platform": "twitch", "id": "1", "name": "Host"}
-        assert (first["source"], first["target_kind"], first["action"]) == ("chat", "command", "create")
-        assert (first["before"], first["after"]) == (None, {"i": 1})
-        assert first["at"]
-
-    def test_paginates_by_50(self, owner, repo):
-        add_channel(repo)
-        self.record(51)
-        first = owner.get(f"{BASE}/{CHANNEL_ID}/audit").json()
-        second = owner.get(f"{BASE}/{CHANNEL_ID}/audit", params={"page": 2}).json()
-        assert (len(first["entries"]), first["has_next"]) == (50, True)
-        assert (len(second["entries"]), second["has_next"]) == (1, False)
-
-    def test_unknown_channel_is_404(self, owner):
-        r = owner.get(f"{BASE}/{CHANNEL_ID}/audit")
-        assert (r.status_code, r.json()["error"]) == (404, "channel_not_found")

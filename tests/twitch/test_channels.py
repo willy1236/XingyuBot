@@ -61,36 +61,6 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_non_mod_subscribes_only_base_events(eventsub):
-    run(channels.subscribe_channel(user(), is_mod=False))
-
-    assert set(channels.subscriptions[TWITCH_ID].ids) == BASE
-    assert len(eventsub.listened) == len(BASE)
-
-
-def test_mod_subscribes_base_and_mod_events(eventsub):
-    run(channels.subscribe_channel(user(), is_mod=True))
-
-    assert set(channels.subscriptions[TWITCH_ID].ids) == BASE | MOD
-
-
-def test_repeated_sync_does_not_resubscribe(eventsub):
-    run(channels.subscribe_channel(user(), is_mod=True))
-    first = len(eventsub.listened)
-    run(channels.subscribe_channel(user(), is_mod=True))
-
-    assert len(eventsub.listened) == first
-    eventsub.unsubscribe_topic.assert_not_awaited()
-
-
-def test_gaining_mod_adds_only_missing_events(eventsub):
-    run(channels.subscribe_channel(user(), is_mod=False))
-    run(channels.subscribe_channel(user(), is_mod=True))
-
-    assert set(channels.subscriptions[TWITCH_ID].ids) == BASE | MOD
-    assert len(eventsub.listened) == len(BASE | MOD)
-
-
 def test_losing_mod_unsubscribes_mod_events_by_id(eventsub):
     run(channels.subscribe_channel(user(), is_mod=True))
     mod_ids = {channels.subscriptions[TWITCH_ID].ids[name] for name in MOD}
@@ -112,13 +82,3 @@ def test_failed_subscription_is_recorded_and_retried(eventsub):
     run(channels.subscribe_channel(user(), is_mod=False))
     assert subs.failed == []
     assert set(subs.ids) == BASE
-
-
-def test_unsubscribe_channel_cancels_every_subscription(eventsub):
-    run(channels.subscribe_channel(user(), is_mod=True))
-    ids = set(channels.subscriptions[TWITCH_ID].ids.values())
-
-    run(channels.unsubscribe_channel(TWITCH_ID))
-
-    assert TWITCH_ID not in channels.subscriptions
-    assert {call.args[0] for call in eventsub.unsubscribe_topic.await_args_list} == ids

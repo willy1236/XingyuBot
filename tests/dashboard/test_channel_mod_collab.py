@@ -58,11 +58,6 @@ def mod(repo, twitch_mods) -> TestClient:
     return client_for(make_twitch_session(repo, twitch_id=A, session_id="mod", login="ann", name="Ann"))
 
 
-def test_detail_reports_switch_default_on(host, mod):
-    assert host.get(URL).json()["mod_collab_enabled"] is True
-    assert mod.get(URL).json()["mod_collab_enabled"] is True
-
-
 def test_turning_off_records_and_blocks_mod(host, mod, invalidated):
     assert mod.get(URL).status_code == 200
 
@@ -86,42 +81,9 @@ def test_turning_off_records_and_blocks_mod(host, mod, invalidated):
     assert host.get(URL).json()["mod_collab_enabled"] is False
 
 
-def test_turning_back_on_restores_mod(host, mod):
-    host.put(f"{URL}/mod-collab", json={"enabled": False})
-
-    host.put(f"{URL}/mod-collab", json={"enabled": True})
-
-    assert mod.get(URL).status_code == 200
-    assert [e.after for e in list_changes(B)] == [{"enabled": True}, {"enabled": False}]
-
-
-def test_same_value_writes_nothing(host, invalidated):
-    r = host.put(f"{URL}/mod-collab", json={"enabled": True})
-
-    assert r.status_code == 200
-    assert list_changes(B) == []
-    assert invalidated == []
-
-
 def test_mod_cannot_switch(repo, mod):
     r = mod.put(f"{URL}/mod-collab", json={"enabled": False})
 
     assert r.status_code == 403 and r.json() == {"error": "channel_owner_only"}
     assert repo.session.get(TwitchBotJoinChannel, B, populate_existing=True).mod_collab_enabled is True
     assert list_changes(B) == []
-
-
-def test_ops_does_not_show_switch(repo, host, monkeypatch):
-    async def owner(info):
-        return True
-
-    monkeypatch.setattr(ops, "is_bot_owner", owner)
-    host.put(f"{URL}/mod-collab", json={"enabled": False})
-
-    channels_page = host.get("/dashboard/ops/channels").json()["channels"]
-    audit = host.get(f"/dashboard/ops/channels/{B}/audit").json()
-
-    assert all("mod_collab_enabled" not in c for c in channels_page)
-    assert "mod_collab_enabled" not in audit["channel"]
-    # 開關紀錄營運入口也看得到
-    assert audit["entries"][0]["target_kind"] == "mod_collab"

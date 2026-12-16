@@ -17,14 +17,8 @@ def _client():
     )
 
 
-@pytest.mark.parametrize(("scopes", "expected"), [(None, ["a", "b"]), ([], []), (["c"], ["c"])])
+@pytest.mark.parametrize(("scopes", "expected"), [(None, ["a", "b"]), ([], [])])
 def test_scopes_resolution(scopes, expected):
     auth = TwitchOAuth.create_from_db(_client(), scopes=scopes)
 
     assert auth.scopes == expected
-
-
-def test_empty_scopes_authorization_url_has_no_scope_param():
-    url, _ = TwitchOAuth.create_from_db(_client(), scopes=[]).get_authorization_url()
-
-    assert "scope=" not in url

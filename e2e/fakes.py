@@ -8,7 +8,15 @@ from types import SimpleNamespace
 
 import discord
 
-from tests.helpers.dashboard_setup import ADMIN, USER_ID
+from tests.helpers.dashboard_setup import (
+    ADMIN,
+    KICK,
+    MANAGE_CHANNELS,
+    MANAGE_GUILD,
+    MANAGE_MESSAGES,
+    MANAGE_ROLES,
+    USER_ID,
+)
 
 GUILD_ID = 9100000000000001
 GUILD_NAME = "E2E 測試伺服器"
@@ -20,6 +28,24 @@ BOT_ID = 9100000000000100
 CHANNEL_GENERAL = 9100000000000201
 CHANNEL_ANNOUNCE = 9100000000000202
 ROLE_MEMBER = 9100000000000301
+
+#: 第二個伺服器：bot 在裡面，但 USER 不是成員
+OTHER_GUILD_ID = 9100000000001001
+OTHER_GUILD_NAME = "E2E 別的伺服器"
+OTHER_MEMBER = 9100000000001102
+OTHER_CHANNEL = 9100000000001201
+
+#: bot owner：不在任何伺服器內，`FakeBot.is_owner` 只認這個 ID
+BOT_OWNER = 9100000000000501
+
+#: GUILD_ID 裡「剛好只有一項權限」的成員，驗各區塊的權限不會互相通用
+SINGLE_PERMISSION_MEMBERS = {
+    "channels": (9100000000000401, MANAGE_CHANNELS),
+    "messages": (9100000000000402, MANAGE_MESSAGES),
+    "roles": (9100000000000403, MANAGE_ROLES),
+    "guild": (9100000000000404, MANAGE_GUILD),
+    "kick": (9100000000000405, KICK),
+}
 
 EVERYTHING = discord.Permissions.all()
 
@@ -66,23 +92,40 @@ def _role(rid: int, name: str, position: int, *, default: bool = False):
 
 
 class FakeGuild:
-    """使用者（USER）是管理員；FRIEND 在語音排行上，STRANGER 不在伺服器內。"""
+    """預設的伺服器：使用者（USER）是管理員；FRIEND 在語音排行上但沒有任何權限，STRANGER 不在伺服器內。"""
 
-    def __init__(self):
-        self.id = GUILD_ID
-        self.name = GUILD_NAME
+    def __init__(self, gid: int = GUILD_ID, name: str = GUILD_NAME, members=None, channels=None):
+        self.id = gid
+        self.name = name
         self.icon = None
         self.owner_id = 1
         self.unavailable = False
         self.me = FakeMember(BOT_ID, "星羽", bot=True, permissions=ADMIN)
-        self.members = {
-            m.id: m for m in (FakeMember(USER, "Some One", permissions=ADMIN), FakeMember(FRIEND, "Friend"))
-        }
-        self.channels = [
+        if members is None:
+            members = [
+                FakeMember(USER, "Some One", permissions=ADMIN),
+                FakeMember(FRIEND, "Friend"),
+                *(
+                    FakeMember(uid, f"只有 {key}", permissions=bits)
+                    for key, (uid, bits) in SINGLE_PERMISSION_MEMBERS.items()
+                ),
+            ]
+        self.members = {m.id: m for m in members}
+        self.channels = channels or [
             FakeChannel(CHANNEL_GENERAL, "一般", position=1),
             FakeChannel(CHANNEL_ANNOUNCE, "公告", discord.ChannelType.news, position=2),
         ]
-        self.roles = [_role(GUILD_ID, "@everyone", 0, default=True), _role(ROLE_MEMBER, "成員", 1)]
+        self.roles = [_role(gid, "@everyone", 0, default=True), _role(ROLE_MEMBER, "成員", 1)]
+
+    @classmethod
+    def other(cls) -> FakeGuild:
+        """USER 不是成員的伺服器。"""
+        return cls(
+            OTHER_GUILD_ID,
+            OTHER_GUILD_NAME,
+            members=[FakeMember(OTHER_MEMBER, "Other One", permissions=ADMIN)],
+            channels=[FakeChannel(OTHER_CHANNEL, "別處", position=1)],
+        )
 
     @property
     def text_channels(self):
@@ -126,7 +169,7 @@ class FakeBot:
         return None
 
     async def is_owner(self, user) -> bool:
-        return False
+        return user.id == BOT_OWNER
 
     def stop(self) -> None:
         self.loop.call_soon_threadsafe(self.loop.stop)

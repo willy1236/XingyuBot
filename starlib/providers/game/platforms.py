@@ -2,7 +2,6 @@ import time
 from datetime import date
 
 import pandas as pd
-from mwrogue.esports_client import EsportsClient
 
 from starlib.database import APIType, sqldb
 from starlib.settings import get_settings
@@ -238,6 +237,9 @@ class DBDInterface(SteamAPI):
 
 class LOLMediaWikiAPI:
     def __init__(self):
+        # mwclient 在 import 時會改全域 warning filter，只在真的要查 Leaguepedia 時才載入
+        from mwrogue.esports_client import EsportsClient
+
         self.site = EsportsClient("lol")
 
     def get_date_games(self, date: date):

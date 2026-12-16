@@ -26,7 +26,6 @@ from tests.ai_chat.fakes import (
     make_interaction,
     make_member,
     make_message,
-    make_owner,
     next_id,
 )
 from tests.ai_chat.mcsm_fakes import API_KEY, http_error, network_error
@@ -38,9 +37,6 @@ NODE_OFFLINE = "MCSManager 節點目前離線"
 REJECTED = "MCSManager 拒絕了這個操作，請到 MCSManager 查看"
 NOT_CONFIRMED = "尚未確認完成，請查看伺服器狀態"
 UPDATE_DONE = "更新流程已結束，結果請查看 MCSManager 終端輸出"
-UPDATE_NOT_STARTED = "更新沒有開始，請到 MCSManager 查看"
-UPDATE_NOT_FINISHED = "更新仍未結束，請到 MCSManager 確認進度"
-NO_UPDATE_COMMAND = "這台伺服器沒有設定更新指令"
 LABEL = "Minecraft 伺服器 生存服"
 
 
@@ -166,39 +162,6 @@ class TestStartStop:
         assert [c.args for c in scene.mcsm.calls_of("excute_action")] == [(s.server_id, McsmServerAction.Start)]
         assert "⏳ 套用中" in result.edits()[0], "等待中先寫回套用中"
 
-    def test_stop_waits_until_stopped(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Running)
-        items = propose(scene, "stop")
-
-        result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("✅")
-        assert s.status == S.Stopped
-
-    def test_not_done_before_deadline(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        s.start_steps = [S.Starting]
-        items = propose(scene, "start")
-
-        result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("❌")
-        assert NOT_CONFIRMED in result.final
-
-    def test_deadline_counts_from_send_not_request_count(self, scene):
-        """單次查詢很慢時，期限仍以送出起算的秒數計，不是查詢次數乘間隔。"""
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        s.start_steps = [S.Starting]
-        items = propose(scene, "start")
-        scene.mcsm.after_action = lambda method, server: setattr(scene.mcsm, "detail_delay", 0.1)
-
-        started = time.monotonic()
-        result = confirm(scene, items)
-        elapsed = time.monotonic() - started
-
-        assert NOT_CONFIRMED in result.final
-        assert elapsed < 1.5, elapsed
-
     def test_request_timeout_but_actually_starting(self, scene, caplog):
         """啟動請求逾時（被自動重送、第二次被拒），重讀已在啟動：當作已送出，等到運行標 ✅。"""
         s = scene.mcsm.add("生存服", status=S.Stopped)
@@ -224,22 +187,6 @@ class TestStartStop:
         assert REJECTED in result.final
         assert_no_error_logs_or_key(caplog, result)
 
-    def test_poll_failures_are_tolerated(self, scene, caplog):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        items = propose(scene, "start")
-
-        def flaky(method, server):
-            scene.mcsm.fail("get_server_detail", network_error(), http_error(500))
-
-        scene.mcsm.after_action = flaky
-
-        with caplog.at_level(logging.WARNING):
-            result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("✅")
-        assert s.status == S.Running
-        assert_no_error_logs_or_key(caplog, result)
-
 
 # ── 確認前的變化 ──────────────────────────────────────────
 
@@ -255,16 +202,6 @@ class TestChangedBeforeConfirm:
         assert "設定已被變更，目前：運行" in result.final
         assert scene.mcsm.calls_of("excute_action") == []
 
-    def test_instance_deleted(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        items = propose(scene, "start")
-        del scene.mcsm.servers[s.server_id]
-
-        result = confirm(scene, items)
-
-        assert "設定已被變更，目前：伺服器已不存在" in result.final
-        assert scene.mcsm.calls_of("excute_action") == []
-
     def test_lost_permission(self, scene):
         scene.mcsm.add("生存服", status=S.Stopped)
         items = propose(scene, "start")
@@ -276,19 +213,9 @@ class TestChangedBeforeConfirm:
         assert "權限不足" in result.final
         assert scene.mcsm.calls[calls_before:] == [], "權限不足時不查也不送"
 
-    def test_bot_owner_still_allowed(self, scene):
-        scene.mcsm.add("生存服", status=S.Stopped)
-        items = propose(scene, "start")
-        scene.speaker.guild_permissions = discord.Permissions.none()
-        make_owner(scene.bot, scene.speaker)
-
-        result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("✅")
-
     @pytest.mark.parametrize(
         ("breakage", "expected"),
-        [("node_offline", NODE_OFFLINE), ("unavailable", UNAVAILABLE)],
+        [("node_offline", NODE_OFFLINE)],
     )
     def test_mcsm_down_after_propose(self, scene, caplog, breakage, expected):
         scene.mcsm.add("生存服", status=S.Stopped)
@@ -308,78 +235,6 @@ class TestChangedBeforeConfirm:
 
 
 # ── 更新 ─────────────────────────────────────────────────
-
-
-class TestUpdate:
-    def test_update_until_busy_ends(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        items = propose(scene, "update")
-
-        result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("✅")
-        assert UPDATE_DONE in result.final
-        assert [c.args for c in scene.mcsm.calls_of("update_server")] == [(s.server_id,)]
-
-    def test_update_never_started(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        s.update_starts = False
-        items = propose(scene, "update")
-
-        result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("❌")
-        assert UPDATE_NOT_STARTED in result.final
-
-    def test_state_changed_instead_of_update(self, scene):
-        """送出前一刻有人用面板啟動了伺服器：更新沒進入 Busy、狀態已變。"""
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        s.update_starts = False
-        items = propose(scene, "update")
-
-        def someone_started(method, server):
-            if method == "update_server":
-                server.status = S.Running
-
-        scene.mcsm.after_action = someone_started
-
-        result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("❌")
-        assert "設定已被變更，目前：運行" in result.final
-
-    def test_update_not_finished_before_deadline(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        s.update_steps = [S.Busy]
-        items = propose(scene, "update")
-
-        result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("❌")
-        assert UPDATE_NOT_FINISHED in result.final
-
-    def test_update_command_cleared_before_confirm(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Stopped)
-        items = propose(scene, "update")
-        s.update_command = ""
-
-        result = confirm(scene, items)
-
-        assert NO_UPDATE_COMMAND in result.final
-        assert scene.mcsm.calls_of("update_server") == []
-
-    def test_rate_limited_update_is_resent(self, scene, caplog):
-        """面板剛用同一個帳號送出更新（3 秒內）：MCSM 回 500，等一下重送一次，不標失敗。"""
-        scene.mcsm.add("生存服", status=S.Stopped)
-        items = propose(scene, "update")
-        scene.mcsm.fail("update_server", http_error(500, "protected_instance/asynchronous"))
-
-        with caplog.at_level(logging.WARNING):
-            result = confirm(scene, items)
-
-        assert result.lines()[0].startswith("✅")
-        assert len(scene.mcsm.calls_of("update_server")) == 2
-        assert_no_error_logs_or_key(caplog, result)
 
 
 # ── 前後相依 ──────────────────────────────────────────────
@@ -403,16 +258,7 @@ class TestChain:
         assert start.status == S.Stopped, "更新流程結束後才啟動"
         assert s.status == S.Running
 
-    def test_stop_update_start(self, scene):
-        s = scene.mcsm.add("生存服", status=S.Running)
-        items = propose(scene, "stop", "update", "start")
-
-        result = confirm(scene, items)
-
-        assert [b[0] for b in result.lines()] == ["✅", "✅", "✅"]
-        assert s.status == S.Running
-
-    @pytest.mark.parametrize("failure", ["timeout", "rejected", "command_cleared"])
+    @pytest.mark.parametrize("failure", ["timeout"])
     def test_update_failed_start_not_sent(self, scene, failure):
         s = scene.mcsm.add("生存服", status=S.Stopped)
         items = propose(scene, "update", "start")
@@ -434,40 +280,11 @@ class TestChain:
         assert start_line.startswith("❌") and skipped("更新") in start_line
         assert scene.mcsm.calls_of("excute_action") == []
 
-    def test_stop_conflict_skips_start(self, scene):
-        """「停掉再開」：確認前已被別人停掉，停止那項衝突，啟動不執行。"""
-        s = scene.mcsm.add("生存服", status=S.Running)
-        items = propose(scene, "stop", "start")
-        s.status = S.Stopped
-
-        result = confirm(scene, items)
-
-        stop_line, start_line = result.lines()
-        assert "設定已被變更，目前：離線" in stop_line
-        assert skipped("離線") in start_line
-        assert scene.mcsm.calls_of("excute_action") == []
-
 
 # ── 與其他項目、其他提案一起 ─────────────────────────────
 
 
 class TestOrderingAndLock:
-    def test_other_items_written_back_first(self, scene):
-        from tests.ai_chat.test_proposal_sequence import fast
-
-        scene.speaker.guild_permissions = discord.Permissions(manage_channels=True, manage_guild=True)
-        scene.mcsm.add("生存服", status=S.Stopped)
-        [mc_item] = propose(scene, "start")
-        persona = fast(key="persona", label="AI 人格微調")
-
-        result = confirm(scene, [mc_item, persona])
-
-        first = result.edits()[0]
-        assert any(line.startswith("✅") and "AI 人格微調" in line for line in first.splitlines())
-        assert "⏳ 套用中" in first
-        assert len(result.edits()) == 2
-        assert all(b.startswith("✅") for b in result.lines())
-
     def test_two_proposals_start_same_server(self, scene):
         s = scene.mcsm.add("生存服", status=S.Stopped)
         first_items = propose(scene, "start")

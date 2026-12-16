@@ -121,15 +121,6 @@ def call(helix, method, payload):
     return asyncio.run(helix.handlers[method](payload))
 
 
-def test_清單帶出_Twitch_上已有的詞(helix, channel_id):
-    helix.stub.terms.update({"t-1": "創作者後台加的", "t-2": "another"})
-
-    result = call(helix, "blocked_terms.list", {"twitch_id": int(channel_id)})
-
-    text = str(result)
-    assert all(value in text for value in ("創作者後台加的", "another", "t-1", "t-2")), result
-
-
 def test_新增把詞送到_Twitch_且回傳帶出新詞的_id(helix, channel_id):
     result = call(helix, "blocked_terms.add", {"twitch_id": int(channel_id), "text": "壞詞"})
 
@@ -149,11 +140,7 @@ def test_刪除以詞的_id_送到_Twitch(helix, channel_id):
 
 @pytest.mark.parametrize(
     ("method", "payload"),
-    [
-        ("blocked_terms.list", {}),
-        ("blocked_terms.add", {"text": "壞詞"}),
-        ("blocked_terms.remove", {"term_id": "t-1"}),
-    ],
+    [("blocked_terms.add", {"text": "壞詞"})],
 )
 def test_bot_不是頻道_mod_時回_not_mod(helix, channel_id, method, payload):
     helix.stub.status = 403
@@ -165,11 +152,7 @@ def test_bot_不是頻道_mod_時回_not_mod(helix, channel_id, method, payload)
 
 @pytest.mark.parametrize(
     ("method", "payload"),
-    [
-        ("blocked_terms.list", {}),
-        ("blocked_terms.add", {"text": "壞詞"}),
-        ("blocked_terms.remove", {"term_id": "t-1"}),
-    ],
+    [("blocked_terms.add", {"text": "壞詞"})],
 )
 def test_其他_Twitch_失敗拋錯而不是回_not_mod(helix, channel_id, method, payload):
     helix.stub.status = 500

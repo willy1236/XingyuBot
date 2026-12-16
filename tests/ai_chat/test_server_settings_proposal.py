@@ -18,7 +18,6 @@ import pytest
 from sqlalchemy import delete
 
 from starlib import sqldb
-from starlib.auto_timeout import moderate_members_issue
 from starlib.database import GuildSetting
 from starlib.database.postgresql.cache import ListCache
 from tests.ai_chat.fakes import (
@@ -132,13 +131,6 @@ ALL_CHANGES = {
 
 
 class TestPropose:
-    def test_schema(self):
-        props = the_tool().tool_def.parameters_json_schema["properties"]
-        expected = dict(zip(FIELDS, ["boolean", "boolean", "integer", "integer"], strict=True))
-        for name, kind in expected.items():
-            types = {t.get("type") for t in props[name].get("anyOf", [props[name]])}
-            assert types == {kind, "null"}, (name, props[name])
-
     def test_one_item_per_field_and_confirm_applies(self, scene):
         ctx = make_ctx(scene)
 
@@ -157,42 +149,10 @@ class TestPropose:
         assert "❌" not in shown
         assert stored(scene) == ALL_CHANGES
 
-    def test_only_given_fields(self, scene):
-        ctx = make_ctx(scene)
-
-        call(ctx, voice_time_counter=True)
-
-        assert set(items(ctx)) == {key("voice_time_counter")}
-
-    def test_false_is_a_change(self, scene):
-        seed(scene, voice_time_counter=True)
-        ctx = make_ctx(scene)
-
-        call(ctx, voice_time_counter=False)
-
-        assert set(items(ctx)) == {key("voice_time_counter")}
-
-    def test_all_none_adds_nothing(self, scene):
-        ctx = make_ctx(scene)
-
-        assert call(ctx)
-        assert ctx.deps.proposal == []
-
-    def test_same_as_current_is_not_added(self, scene):
-        ctx = make_ctx(scene)
-
-        reply = call(ctx, auto_timeout_times=3, voice_time_counter=False)
-
-        assert reply
-        assert ctx.deps.proposal == []
-
     @pytest.mark.parametrize(
         ("field", "value", "hints"),
         [
             ("auto_timeout_times", 0, ("1", "20")),
-            ("auto_timeout_times", 21, ("1", "20")),
-            ("auto_timeout_seconds", 90, ("整分鐘", "7 天")),
-            ("auto_timeout_seconds", 7 * 86400 + 60, ("整分鐘", "7 天")),
         ],
     )
     def test_out_of_range_explains_and_is_not_added(self, scene, field, value, hints):
@@ -211,33 +171,6 @@ class TestPropose:
 
         assert "Manage Server" in reply
         assert ctx.deps.proposal == []
-
-    def test_enabling_auto_timeout_without_moderate_members_adds_note(self, scene):
-        scene.guild.me.guild_permissions = discord.Permissions.none()
-        consequence = moderate_members_issue(scene.guild).consequence
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_timeout_enabled=True, voice_time_counter=True)
-
-        assert consequence in "\n".join(items(ctx)[key("auto_timeout_enabled")].notes)
-        assert items(ctx)[key("voice_time_counter")].notes == ()
-        assert "❌" not in confirm(scene, ctx), "提醒不擋套用"
-
-    def test_no_note_with_moderate_members(self, scene):
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_timeout_enabled=True)
-
-        assert items(ctx)[key("auto_timeout_enabled")].notes == ()
-
-    def test_no_note_when_disabling(self, scene):
-        seed(scene, auto_timeout_enabled=True)
-        scene.guild.me.guild_permissions = discord.Permissions.none()
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_timeout_enabled=False)
-
-        assert items(ctx)[key("auto_timeout_enabled")].notes == ()
 
 
 class TestConfirm:

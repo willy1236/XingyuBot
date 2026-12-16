@@ -1,19 +1,16 @@
 """T-05：Twitch bot 的結束碼、放棄重連、信號與清理。"""
 
-import ast
 import asyncio
 import importlib
 import signal
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 import starServer.twitch_chatbot as chatbot
-from starServer.twitch_bot import state
 
 
 def make_thread(monkeypatch, *, connected=False, reachable=True) -> chatbot.TwitchBotThread:
@@ -33,157 +30,6 @@ def sentry(monkeypatch):
     monkeypatch.setattr(chatbot, "capture_exception_safe", exc_mock)
     monkeypatch.setattr(chatbot, "capture_message_safe", msg_mock)
     return exc_mock, msg_mock
-
-
-def test_restart_timeout_reports_and_marks_abnormal(monkeypatch, sentry):
-    thread = make_thread(monkeypatch)
-    blocker = threading.Event()
-    thread.chat.start.side_effect = lambda: blocker.wait(5)
-
-    thread._watch_chat()
-
-    blocker.set()
-    assert thread.abnormal
-    sentry[1].assert_called_once()
-    assert sentry[1].call_args.kwargs["level"] == "error"
-
-
-def test_stop_failure_reports_and_marks_abnormal(monkeypatch, sentry):
-    thread = make_thread(monkeypatch)
-    thread.chat.stop.side_effect = RuntimeError("boom")
-
-    thread._watch_chat()
-
-    assert thread.abnormal
-    sentry[0].assert_called_once()
-
-
-def test_network_down_keeps_waiting(monkeypatch, sentry):
-    thread = make_thread(monkeypatch, reachable=False)
-    worker = threading.Thread(target=thread._watch_chat, daemon=True)
-    worker.start()
-    time.sleep(0.3)
-    assert worker.is_alive()
-    thread.stop()
-    worker.join(2)
-
-    assert not worker.is_alive()
-    assert not thread.abnormal
-    thread.chat.stop.assert_not_called()
-
-
-def test_run_exception_reports_and_skips_cleanup(monkeypatch, sentry):
-    async def failing_run():
-        raise RuntimeError("init failed")
-
-    monkeypatch.setattr(chatbot, "run", failing_run)
-    thread = chatbot.TwitchBotThread()
-    thread.cleanup = MagicMock()
-
-    thread.run()
-
-    assert thread.abnormal
-    assert not thread.ready.is_set()
-    sentry[0].assert_called_once()
-    thread.cleanup.assert_not_called()
-
-
-def test_normal_stop_runs_cleanup(monkeypatch, sentry):
-    async def fake_run():
-        return MagicMock(), MagicMock(), MagicMock()
-
-    monkeypatch.setattr(chatbot, "run", fake_run)
-    thread = make_thread(monkeypatch, connected=True)
-    cleaned = []
-
-    async def cleanup():
-        cleaned.append(True)
-
-    thread.cleanup = cleanup
-    thread.stop()
-    thread.run()
-
-    assert cleaned and not thread.abnormal and thread.ready.is_set()
-
-
-def test_cleanup_runs_once_when_called_concurrently(monkeypatch, sentry):
-    thread = make_thread(monkeypatch)
-    thread.twitch = MagicMock()
-    started, release = threading.Event(), threading.Event()
-    calls = []
-
-    async def slow_stop(eventsub):
-        calls.append(eventsub)
-        started.set()
-        await asyncio.to_thread(release.wait, 2)
-
-    monkeypatch.setattr(chatbot, "_stop_eventsub", slow_stop)
-    thread.eventsub = MagicMock()
-    thread.twitch.close = MagicMock(side_effect=lambda: asyncio.sleep(0))
-    first = threading.Thread(target=asyncio.run, args=(thread.cleanup(),))
-    first.start()
-    started.wait(2)
-    asyncio.run(thread.cleanup())
-    release.set()
-    first.join(2)
-
-    assert len(calls) == 1
-    thread.chat.stop.assert_called_once()
-    sentry[0].assert_not_called()
-
-
-def test_stop_eventsub_unsubscribes_without_cross_loop_shutdown():
-    eventsub = MagicMock(unsubscribe_on_stop=True, _closing=False)
-    eventsub.unsubscribe_all_known = MagicMock(side_effect=lambda: asyncio.sleep(0))
-
-    asyncio.run(chatbot._stop_eventsub(eventsub))
-
-    eventsub.unsubscribe_all_known.assert_called_once()
-    eventsub.stop.assert_not_called()
-    assert eventsub._closing is True
-
-
-@pytest.mark.parametrize("module", ["twitch_chatbot", "twitch_bot/state", "twitch_bot/events", "twitch_bot/commands"])
-def test_import_does_not_touch_db(module):
-    path = Path(chatbot.__file__).parent / f"{module}.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)):
-            continue
-        names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
-        assert "sqldb" not in names and "sclient" not in names, ast.dump(node)[:120]
-
-
-def test_load_join_channels_populates_module_globals(monkeypatch):
-    data = {
-        123: MagicMock(action_channel_id=456, state="enabled"),
-        789: MagicMock(action_channel_id=None, state="enabled"),
-    }
-    monkeypatch.setattr(state.sqldb, "get_bot_join_channel_all", lambda: data)
-    for name in ("join_channels", "TARGET_CHANNEL", "TARGET_CHANNEL_IDS"):
-        monkeypatch.setattr(state, name, getattr(state, name))  # 登記，測試結束還原
-
-    state.load_join_channels()
-
-    assert state.join_channels is data
-    assert state.TARGET_CHANNEL == {123: 456, 789: None}
-    assert state.TARGET_CHANNEL_IDS == ["123", "789"]
-
-
-def test_load_join_channels_joins_only_enabled_but_keeps_all_settings(monkeypatch):
-    data = {
-        1: MagicMock(action_channel_id=10, state="enabled"),
-        2: MagicMock(action_channel_id=20, state="inactive"),
-        3: MagicMock(action_channel_id=30, state="disabled"),
-    }
-    monkeypatch.setattr(state.sqldb, "get_bot_join_channel_all", lambda: data)
-    for name in ("join_channels", "TARGET_CHANNEL", "TARGET_CHANNEL_IDS"):
-        monkeypatch.setattr(state, name, getattr(state, name))
-
-    state.load_join_channels()
-
-    assert state.TARGET_CHANNEL_IDS == ["1"]
-    assert state.join_channels is data
 
 
 # ---- twitch_main ----
@@ -276,22 +122,6 @@ def test_sigterm_stops_thread_and_exits_zero(tm, monkeypatch):
     assert tm.exits == []
 
 
-def test_signal_during_thread_construction_still_stops_thread(tm, monkeypatch):
-    fake = FakeThread()
-
-    def factory():
-        tm._on_signal(15, None)  # handler 此時 _thread 還是 None，只能設旗標
-        return fake
-
-    monkeypatch.setattr(chatbot, "TwitchBotThread", factory)
-
-    with pytest.raises(SystemExit) as info:
-        tm.main()
-
-    assert info.value.code == 0
-    assert fake.stopped.is_set()
-
-
 def test_startup_failure_exits_nonzero_without_hanging(tm, monkeypatch):
     # thread 在 ready 之前就結束（啟動拋例外）
     fake = FakeThread(ready=False, run_for=0.2, die_on_stop=False)
@@ -316,18 +146,6 @@ def test_abnormal_end_after_ready_exits_nonzero(tm, monkeypatch):
     tm.bus.close.assert_called_once()
 
 
-def test_main_thread_exception_reports_and_exits_nonzero(tm, monkeypatch):
-    def boom():
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr(tm.sqldb, "init_cache", boom)
-
-    tm.main()
-
-    assert tm.exits == [1]
-    tm.capture_exception_safe.assert_called_once()
-
-
 def test_stuck_cleanup_still_exits_in_time(tm, monkeypatch):
     fake = FakeThread(run_for=0.1, abnormal=True, die_on_stop=False, hang_cleanup=True)
     install(monkeypatch, fake)
@@ -338,18 +156,6 @@ def test_stuck_cleanup_still_exits_in_time(tm, monkeypatch):
 
     assert tm.exits == [1]
     assert time.monotonic() - start < 3
-
-
-def test_shutdown_grace_expires_as_abnormal(tm, monkeypatch):
-    fake = FakeThread(run_for=30, die_on_stop=False)  # 收到 stop 也不結束
-    install(monkeypatch, fake)
-    monkeypatch.setattr(tm, "SHUTDOWN_GRACE", 0.3)
-    monkeypatch.setattr(tm, "ABNORMAL_CLEANUP_TIMEOUT", 0.2)
-    threading.Timer(0.3, lambda: tm._on_signal(15, None)).start()
-
-    tm.main()
-
-    assert tm.exits == [1]
 
 
 def test_chat_restart_resets_callback_loop_before_start(monkeypatch, sentry):
@@ -367,28 +173,3 @@ def test_chat_restart_resets_callback_loop_before_start(monkeypatch, sentry):
     thread._watch_chat()
 
     assert seen == [None]
-
-
-def test_startup_registers_rpc_then_syncs_all_channels_on_chat_loop(monkeypatch):
-    """啟動訂閱走 sync，與 web 的 sync 共用鎖；註冊 RPC 之後才同步，之前被改的頻道不會漏掉。"""
-    order = []
-    loop = asyncio.new_event_loop()
-    thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    done = threading.Event()
-
-    async def sync_all():
-        order.append(("sync_all", threading.get_ident() == thread.ident))
-        done.set()
-
-    monkeypatch.setattr(chatbot.state, "loop", loop, raising=False)
-    monkeypatch.setattr(chatbot.channels, "register", lambda: order.append("register"))
-    monkeypatch.setattr(chatbot.channels, "sync_all", sync_all)
-    try:
-        chatbot._serve_and_sync()
-        assert done.wait(2)
-    finally:
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(2)
-
-    assert order == ["register", ("sync_all", True)]

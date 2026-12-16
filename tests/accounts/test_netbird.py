@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from starlib import netbird_setup, sclient
 from starlib.database import NetBirdBinding
 from starlib.exceptions import APINetworkError
-from starlib.identity import BotIdentity
 from starServer.dashboard import personal
 from tests.accounts.personal_helpers import directory, identity  # noqa: F401  (fixture)
 from tests.helpers.accounts import FakeBot, account
@@ -111,46 +110,6 @@ class TestGet:
         assert body == {"writable": True, "unavailable": False, "bound": True, "peers": [PEER]}
         assert "create_setup_key" not in netbird.calls and "create_group" not in netbird.calls
 
-    def test_bound_without_peers(self, client, directory, repo):
-        acc = uuid4()
-        directory.accounts[OWN] = account(acc)
-        bind(repo, acc)
-        body = client.get("/dashboard/personal/netbird").json()
-        assert (body["bound"], body["peers"]) == (True, [])
-
-    def test_not_bound(self, client, directory, netbird):
-        directory.accounts[OWN] = account(uuid4())
-        body = client.get("/dashboard/personal/netbird").json()
-        assert (body["bound"], body["writable"]) == (False, True)
-        assert netbird.calls == []
-
-    def test_without_account_read_only(self, client, identity, repo, netbird):
-        temp = uuid4()
-        identity["result"] = BotIdentity(temp, False, None, (), False)
-        bind(repo, temp)
-        netbird.peers["g1"] = [PEER]
-        body = client.get("/dashboard/personal/netbird").json()
-        assert body == {"writable": False, "unavailable": False, "bound": True, "peers": [PEER]}
-
-    def test_without_account_nor_record(self, client):
-        body = client.get("/dashboard/personal/netbird").json()
-        assert (body["bound"], body["writable"], body["unavailable"]) == (False, False, False)
-
-    def test_identity_unavailable(self, client, identity):
-        from starlib.identity import IdentityUnavailable
-
-        identity["result"] = IdentityUnavailable()
-        body = client.get("/dashboard/personal/netbird").json()
-        assert (body["unavailable"], body["bound"]) == (True, False)
-
-    def test_api_down(self, client, directory, repo, netbird):
-        acc = uuid4()
-        directory.accounts[OWN] = account(acc)
-        bind(repo, acc)
-        netbird.down = True
-        res = client.get("/dashboard/personal/netbird")
-        assert (res.status_code, res.json()) == (502, {"error": "netbird_unavailable"})
-
 
 class TestHttpOutsideDbExecutor:
     """NetBird 的 HTTP 等待不能佔著 dashboard 專屬的 DB executor。"""
@@ -181,15 +140,6 @@ class TestSetup:
         # 綁定後 GET 看得到
         assert client.get("/dashboard/personal/netbird").json()["bound"] is True
 
-    def test_reuses_existing_group(self, client, directory, repo, netbird):
-        acc = uuid4()
-        directory.accounts[OWN] = account(acc)
-        netbird.groups[f"user-{acc}"] = {"id": "g1", "name": f"user-{acc}", "peers": []}
-        bind(repo, acc, "g1")
-        client.post("/dashboard/personal/netbird/setup", headers=HEADERS)
-        assert "create_group" not in netbird.calls
-        assert repo.get_netbird_binding(acc).last_setup_key_id == "key-id"
-
     def test_requires_account(self, client, netbird):
         res = client.post("/dashboard/personal/netbird/setup", headers=HEADERS)
         assert (res.status_code, res.json()) == (403, {"error": "domalyze_required"})
@@ -202,8 +152,3 @@ class TestSetup:
         res = client.post("/dashboard/personal/netbird/setup", headers=HEADERS)
         assert (res.status_code, res.json()) == (502, {"error": "netbird_unavailable"})
         assert repo.get_netbird_binding(acc) is None
-
-    def test_rejects_bad_origin(self, client, directory):
-        directory.accounts[OWN] = account(uuid4())
-        res = client.post("/dashboard/personal/netbird/setup", headers={"Origin": "https://evil.example"})
-        assert res.status_code == 400

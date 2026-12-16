@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock
-from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import pytest
@@ -25,7 +23,6 @@ from tests.helpers.dashboard_auth import (
     USER_ID,
     make_app,
     make_domalyze_session,
-    make_session,
     make_twitch_session,
 )
 
@@ -117,79 +114,8 @@ class TestChannelList:
             (str(B), "mod", "enabled"),
         ]
 
-    def test_personal_overview_lists_mod_channels(self, repo, twitch_mods):
-        twitch_mods.set(B, (A, "Ann"))
-
-        body = twitch_client(repo).get("/dashboard/personal/overview").json()
-
-        assert [(c["id"], c["role"]) for c in body["channels"]] == [(A, "owner"), (str(B), "mod")]
-
-    def test_domalyze_lists_mod_channels_of_every_linked_twitch(self, repo, dashboard_env, twitch_mods):
-        repo.add(TwitchBotJoinChannel(twitch_id=C, state="enabled", login="alpha", display_name="Alpha"))
-        twitch_mods.set(B, (A, "Ann"))
-        twitch_mods.set(C, (A2, "Ann2"))
-
-        c = domalyze_client(repo, dashboard_env, (A, "Ann"), (A2, "Ann2"))
-        body = c.get("/dashboard/channels").json()
-
-        assert [(x["id"], x["role"]) for x in body["channels"]] == [
-            (A, "owner"),
-            (A2, "owner"),
-            (str(C), "mod"),
-            (str(B), "mod"),
-        ]
-
-    def test_discord_login_has_no_mod_channels(self, repo, twitch_mods):
-        twitch_mods.set(B, (USER_ID, "Some One"))
-
-        assert client_for(make_session(repo)).get("/dashboard/channels").json() == {"channels": []}
-        assert twitch_mods.calls == []
-
-    def test_inactive_channel_is_not_listed(self, repo, twitch_mods):
-        repo.add(TwitchBotJoinChannel(twitch_id=C, state="inactive", display_name="Alpha"))
-        twitch_mods.set(C, (A, "Ann"))
-
-        ids = [c["id"] for c in twitch_client(repo).get("/dashboard/channels").json()["channels"]]
-
-        assert ids == [A]
-
-    def test_banned_channel_is_listed_and_opens_as_banned(self, repo, twitch_mods):
-        repo.add(
-            TwitchBotJoinChannel(
-                twitch_id=C, state="disabled", display_name="Alpha", banned_at=datetime(2026, 1, 1, tzinfo=UTC)
-            )
-        )
-        twitch_mods.set(C, (A, "Ann"))
-        c = twitch_client(repo)
-
-        listed = {x["id"]: x["state"] for x in c.get("/dashboard/channels").json()["channels"]}
-        detail = c.get(f"/dashboard/channels/{C}")
-
-        assert listed[str(C)] == "banned"
-        assert detail.status_code == 200 and detail.json()["state"] == "banned"
-
-    def test_bot_account_has_no_mod_channels(self, repo, twitch_mods):
-        twitch_mods.set(B, (BOT_TWITCH_ID, "xingyu"))
-
-        body = twitch_client(repo, twitch_id=BOT_TWITCH_ID, name="xingyu").get("/dashboard/channels").json()
-
-        assert [c["role"] for c in body["channels"]] == ["owner"]
-
 
 class TestModAccess:
-    def test_channel_detail_has_mod_role_and_status(self, repo, twitch_mods):
-        twitch_mods.set(B, (A, "Ann"))
-
-        body = twitch_client(repo).get(f"/dashboard/channels/{B}").json()
-
-        assert (body["role"], body["forward_access"], body["state"]) == ("mod", "mod", "enabled")
-        assert body["health"]["paused_features"] == ["follow_response"]
-
-    def test_owner_detail_keeps_owner_role(self, repo):
-        body = twitch_client(repo).get(f"/dashboard/channels/{A}").json()
-
-        assert (body["role"], body["forward_access"]) == ("owner", "need_domalyze")
-
     def test_not_a_mod_is_forbidden(self, repo, twitch_mods):
         r = twitch_client(repo).get(f"/dashboard/channels/{B}")
 
@@ -203,42 +129,6 @@ class TestModAccess:
         assert r.status_code == 200
         (entry,) = list_changes(B)
         assert (entry.actor.platform, entry.actor.id, entry.actor.name) == ("twitch", A, "Ann")
-
-    def test_mod_writes_timers(self, repo, twitch_mods):
-        twitch_mods.set(B, (A, "Ann"))
-
-        r = twitch_client(repo).post(f"/dashboard/channels/{B}/timers", json={"message": "hi", "interval_minutes": 10})
-
-        assert r.status_code == 200
-        assert list_changes(B)[0].actor.id == A
-
-    def test_mod_writes_event_responses(self, repo, twitch_mods):
-        twitch_mods.set(B, (A, "Ann"))
-
-        default = {"enabled": False, "template": twitch_event_responses.DEFAULTS["follow"]}
-        r = twitch_client(repo).put(
-            f"/dashboard/channels/{B}/event-responses/follow",
-            json={"values": {"enabled": True, "template": "歡迎 {user}"}, "original": default},
-        )
-
-        assert r.status_code == 200, r.json()
-        assert list_changes(B)[0].actor.id == A
-
-    def test_domalyze_mod_is_recorded_as_smallest_linked_mod_account(self, repo, dashboard_env, twitch_mods):
-        twitch_mods.set(B, (A2, "Ann2"), (A, "Ann"))
-
-        c = domalyze_client(repo, dashboard_env, (A2, "Ann2"), (A, "Ann"))
-        assert c.post(f"/dashboard/channels/{B}/commands", json=command()).status_code == 200
-
-        assert (list_changes(B)[0].actor.platform, list_changes(B)[0].actor.id) == ("twitch", A)
-
-    def test_domalyze_owner_is_recorded_as_channel_twitch_account(self, repo, dashboard_env):
-        c = domalyze_client(repo, dashboard_env, (str(B), "Bravo"))
-
-        assert c.post(f"/dashboard/channels/{B}/commands", json=command()).status_code == 200
-
-        entry = list_changes(B)[0]
-        assert (entry.actor.platform, entry.actor.id, entry.actor.name) == ("twitch", str(B), "Bravo")
 
     def test_removed_mod_is_blocked_after_cache_expiry(self, repo, twitch_mods, monkeypatch):
         twitch_mods.set(B, (A, "Ann"))
@@ -265,8 +155,6 @@ class TestOwnerOnly:
         [
             ("POST", "disable", None),
             ("POST", "delete-data", {"confirm_login": "bravo"}),
-            ("PUT", "forward", {"guild_id": None, "channel_id": None}),
-            ("GET", "forward/options", None),
         ],
     )
     def test_rejected(self, repo, mod, sync, method, path, body):
@@ -277,25 +165,3 @@ class TestOwnerOnly:
         row = repo.session.get(TwitchBotJoinChannel, B, populate_existing=True)
         assert row is not None and row.state == "enabled"
         assert list_changes(B) == []
-
-    def test_forward_is_readable_but_not_editable(self, mod, bot_not_ready):
-        r = mod.get(f"/dashboard/channels/{B}/forward")
-
-        assert r.status_code == 200 and r.json()["editable"] is False
-
-    def test_enable_entry_redirects_back_with_owner_only(self, repo, twitch_mods, site):
-        twitch_mods.set(B, (A, "Ann"))
-        site.cookies.set("dashboard_session", make_twitch_session(repo, twitch_id=A, login="ann", name="Ann"))
-
-        response = site.get("/to/dashboard-twitch-enable", params={"channel": str(B), "origin": FRONTEND})
-
-        location = urlparse(response.headers["location"])
-        assert f"{location.scheme}://{location.netloc}{location.path}" == f"{FRONTEND}/dashboard/twitch/{B}"
-        assert parse_qs(location.query)["notice"] == ["owner_only"]
-
-
-@pytest.fixture
-def bot_not_ready(monkeypatch):
-    from starlib import sclient
-
-    monkeypatch.setattr(sclient, "bot", None)

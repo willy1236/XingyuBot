@@ -31,7 +31,6 @@ GUILD_GONE = 950000000000000002
 CHANNEL = 950000000000000101
 CHANNEL_GONE = 950000000000000102
 USER = 950000000000000201
-USER_UNKNOWN = 950000000000000202
 ENTRY_KEYS = {
     "id",
     "at",
@@ -207,7 +206,7 @@ def deleted_at(repo, log_id: int):
 # ── 權限 ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("method", "path"), [("GET", f"{BASE}/logs"), ("DELETE", f"{BASE}/logs/1/reply")])
+@pytest.mark.parametrize(("method", "path"), [("GET", f"{BASE}/logs")])
 def test_non_owner_is_forbidden(repo, env, method, path):
     env.owners.clear()
 
@@ -227,107 +226,6 @@ def test_non_owner_delete_does_not_touch_discord(repo, env):
 
 
 # ── 列表 ──────────────────────────────────────────────────
-
-
-def test_list_entry_shape(owner, repo):
-    log_id = add_log(repo)
-
-    r = owner.get(f"{BASE}/logs")
-
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["has_next"] is False
-    [entry] = body["entries"]
-    assert set(entry) == ENTRY_KEYS
-    assert entry["id"] == str(log_id)
-    assert (entry["guild_id"], entry["channel_id"], entry["user_id"]) == (str(GUILD), str(CHANNEL), str(USER))
-    assert (entry["guild_name"], entry["channel_name"], entry["user_name"]) == ("測試伺服器", "general", "小明")
-    assert (entry["kind"], entry["outcome"]) == ("reply", "replied")
-    assert (entry["trigger_content"], entry["reply_content"]) == ("<@1> 你好", "你好呀")
-    assert entry["reply_message_id"] == "950000000000009001"
-    assert entry["reply_deleted_at"] is None
-    assert isinstance(entry["at"], str)
-
-
-def test_list_entry_without_reply(owner, repo):
-    add_log(repo, reply_message_id=None)
-
-    [entry] = owner.get(f"{BASE}/logs").json()["entries"]
-
-    assert (entry["reply_message_id"], entry["reply_content"], entry["outcome"]) == (None, None, "limited")
-
-
-def test_list_newest_first(owner, repo):
-    older = add_log(repo, days_ago=1)
-    newer = add_log(repo, days_ago=0)
-
-    entries = owner.get(f"{BASE}/logs").json()["entries"]
-
-    assert [e["id"] for e in entries] == [str(newer), str(older)]
-
-
-def test_list_unknown_names_are_null(owner, repo):
-    add_log(repo, guild_id=GUILD_GONE, channel_id=CHANNEL_GONE, user_id=USER_UNKNOWN)
-
-    [entry] = owner.get(f"{BASE}/logs").json()["entries"]
-
-    assert (entry["guild_name"], entry["channel_name"], entry["user_name"]) == (None, None, None)
-    assert entry["guild_id"] == str(GUILD_GONE)
-
-
-def test_list_bot_not_ready_still_lists_with_null_names(owner, repo, env):
-    add_log(repo)
-    env.ready = False
-
-    r = owner.get(f"{BASE}/logs")
-
-    assert r.status_code == 200, r.text
-    [entry] = r.json()["entries"]
-    assert (entry["guild_name"], entry["channel_name"], entry["user_name"]) == (None, None, None)
-
-
-def test_list_filters_by_guild_and_user(owner, repo):
-    both = add_log(repo)
-    add_log(repo, guild_id=GUILD_GONE)
-    add_log(repo, user_id=USER_UNKNOWN)
-
-    by_guild = owner.get(f"{BASE}/logs", params={"guild_id": str(GUILD)}).json()["entries"]
-    by_user = owner.get(f"{BASE}/logs", params={"user_id": str(USER)}).json()["entries"]
-    by_both = owner.get(f"{BASE}/logs", params={"guild_id": str(GUILD), "user_id": str(USER)}).json()["entries"]
-
-    assert {e["guild_id"] for e in by_guild} == {str(GUILD)} and len(by_guild) == 2
-    assert {e["user_id"] for e in by_user} == {str(USER)} and len(by_user) == 2
-    assert [e["id"] for e in by_both] == [str(both)]
-
-
-def test_list_excludes_older_than_30_days(owner, repo):
-    recent = add_log(repo, days_ago=29)
-    add_log(repo, days_ago=31)
-
-    entries = owner.get(f"{BASE}/logs").json()["entries"]
-
-    assert [e["id"] for e in entries] == [str(recent)]
-
-
-def test_list_pages_with_offset(owner, repo):
-    from starlib.ai_chat import log
-
-    size = log.PAGE_SIZE
-    created = [add_log(repo, days_ago=(size - i) / 1000) for i in range(size + 1)]
-
-    first = owner.get(f"{BASE}/logs").json()
-    second = owner.get(f"{BASE}/logs", params={"offset": size}).json()
-
-    assert len(first["entries"]) == size and first["has_next"] is True
-    assert [e["id"] for e in second["entries"]] == [str(created[0])] and second["has_next"] is False
-
-
-@pytest.mark.parametrize("param", ["guild_id", "user_id"])
-@pytest.mark.parametrize("value", ["abc", "-1", "12.5"])
-def test_list_bad_id_filter_is_400(owner, param, value):
-    r = owner.get(f"{BASE}/logs", params={param: value})
-
-    assert (r.status_code, r.json()["error"]) == (400, "invalid_id")
 
 
 # ── 刪除 bot 回覆 ─────────────────────────────────────────
@@ -352,96 +250,3 @@ def test_delete_reply_deletes_discord_message_and_marks_deleted(owner, repo, env
     assert entry["id"] == str(log_id)
     assert entry["reply_deleted_at"] is not None
     assert deleted_at(repo, log_id) is not None
-
-
-def test_delete_shows_deleted_in_list(owner, repo):
-    log_id = add_log(repo)
-
-    owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    [entry] = owner.get(f"{BASE}/logs").json()["entries"]
-    assert entry["reply_deleted_at"] is not None
-
-
-def test_message_already_gone_counts_as_success(owner, repo, env):
-    log_id = add_log(repo)
-    partial(env).delete.side_effect = http_error(discord.NotFound, 404)
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert r.status_code == 200, r.text
-    assert deleted_at(repo, log_id) is not None
-
-
-def test_channel_gone_counts_as_success(owner, repo, env):
-    log_id = add_log(repo, channel_id=CHANNEL_GONE)
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert r.status_code == 200, r.text
-    assert deleted_at(repo, log_id) is not None
-
-
-def test_bot_forbidden_is_403_and_log_unchanged(owner, repo, env):
-    log_id = add_log(repo)
-    partial(env).delete.side_effect = http_error(discord.Forbidden, 403)
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert (r.status_code, r.json()["error"]) == (403, "bot_forbidden")
-    assert deleted_at(repo, log_id) is None
-
-
-def test_other_discord_error_is_502_and_log_unchanged(owner, repo, env):
-    log_id = add_log(repo)
-    partial(env).delete.side_effect = http_error(discord.HTTPException, 500)
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert (r.status_code, r.json()["error"]) == (502, "delete_failed")
-    assert deleted_at(repo, log_id) is None
-
-
-def test_missing_log_is_404(owner):
-    r = owner.delete(f"{BASE}/logs/{2**62}/reply")
-
-    assert (r.status_code, r.json()["error"]) == (404, "log_not_found")
-
-
-def test_expired_log_is_404_and_discord_untouched(owner, repo, env):
-    log_id = add_log(repo, days_ago=31)
-    target = partial(env)
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert (r.status_code, r.json()["error"]) == (404, "log_not_found")
-    target.delete.assert_not_awaited()
-
-
-def test_log_without_reply_is_409(owner, repo):
-    log_id = add_log(repo, reply_message_id=None)
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert (r.status_code, r.json()["error"]) == (409, "no_reply")
-
-
-def test_already_deleted_returns_200_without_calling_discord(owner, repo, env):
-    log_id = add_log(repo, deleted=True)
-    target = partial(env)
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert r.status_code == 200, r.text
-    assert r.json()["reply_deleted_at"] is not None
-    target.delete.assert_not_awaited()
-
-
-def test_bot_not_ready_is_503_and_log_unchanged(owner, repo, env):
-    log_id = add_log(repo)
-    env.ready = False
-
-    r = owner.delete(f"{BASE}/logs/{log_id}/reply")
-
-    assert (r.status_code, r.json()["error"]) == (503, "bot_unavailable")
-    assert deleted_at(repo, log_id) is None

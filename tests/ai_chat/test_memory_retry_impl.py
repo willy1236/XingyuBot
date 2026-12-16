@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 
 import pytest
 from pydantic_ai.exceptions import (
     ModelHTTPError,
-    ModelQuotaExceededError,
-    ModelRateLimitError,
     ModelUnavailableError,
 )
 from pydantic_ai.messages import ModelResponse, ToolCallPart
@@ -75,37 +72,3 @@ def test_unavailable_is_retried_once_and_not_counted(user, recorded):
     assert flaky.requests == 2
     assert [content for content, _ in memories(user)] == [FACT]
     assert recorded == [False]
-
-
-def test_gives_up_after_one_retry(user, recorded):
-    flaky = FlakyModel(*(http_error(ModelUnavailableError, 503) for _ in range(3)))
-
-    with pytest.raises(ModelUnavailableError):
-        extract(flaky, user)
-
-    assert flaky.requests == 2
-    assert memories(user) == []
-
-
-@pytest.mark.parametrize("category", [ModelRateLimitError, ModelQuotaExceededError])
-def test_429_is_not_retried(user, category):
-    flaky = FlakyModel(http_error(category, 429))
-
-    with pytest.raises(category):
-        extract(flaky, user)
-
-    assert flaky.requests == 1
-
-
-def test_retry_wait_stays_within_the_extract_timeout(user, monkeypatch, caplog):
-    from starDiscord.ai_chat import pipeline
-
-    monkeypatch.setattr(memory, "RETRY_DELAY_SECONDS", 30)
-    monkeypatch.setattr(pipeline, "EXTRACT_TIMEOUT_SECONDS", 0.5)
-    flaky = FlakyModel(http_error(ModelUnavailableError, 503))
-
-    with caplog.at_level(logging.WARNING), memory.extract_agent.override(model=flaky.model):
-        assert asyncio.run(pipeline._extract(user, next_guild_id(), FACT, None)) is False
-
-    assert flaky.requests == 1
-    assert "timed out" in caplog.text

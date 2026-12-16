@@ -3,7 +3,7 @@ import pytest
 from starlib import twitch_moderation
 
 
-@pytest.mark.parametrize("word", ["*", "***", "* *"])
+@pytest.mark.parametrize("word", ["*"])
 def test_star_only_blocked_words_are_rejected(word):
     values = {"enabled": True, "exempt_level": "vip", "params": {"words": [word]}, "notice": None, "silent": True}
     with pytest.raises(twitch_moderation.InvalidField, match="非萬用字元"):

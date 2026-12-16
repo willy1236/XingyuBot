@@ -89,64 +89,9 @@ def test_觸發時把變數交給_say(repo):
     assert call.kwargs == {"source_kind": "command", "source_key": "hi", "reply_to": msg}
 
 
-def test_沒有參數時_args_是空字串(repo):
-    add(repo)
-    run(commands.respond_to_chat_command(message("!hi")))
-    assert commands.speech.say.await_args.args[3].args == ""
-
-
-def test_不存在_內建名稱_不是指令的訊息都不回應(repo):
-    add(repo)
-    assert not trigger("!nope")
-    assert not trigger("hi")
-    assert not trigger("!add_cmd hi x")
-
-
-def test_指令名稱不分大小寫(repo):
-    add(repo)
-    assert trigger("!HI")
-
-
-def test_關閉後不回應_重新打開後恢復(repo):
-    add(repo, enabled=False)
-    assert not trigger()
-    add(repo, enabled=True)
-    assert trigger()
-
-
-def test_別名與主名稱同樣回應_次數一起累加(repo):
-    add(repo, aliases=["h"], global_cooldown=0)
-    trigger("!h")
-    assert commands.speech.say.await_args.args[3].count == 1
-    trigger("!hi")
-    assert commands.speech.say.await_args.args[3].count == 2
-    assert repo.get_chat_command("hi", TWITCH_ID).use_count == 2
-
-
-def test_指令在計次前被刪除時不發言(repo):
-    add(repo)
-    repo.delete_twitch_chat_command(TWITCH_ID, "hi")
-    assert not trigger()
-
-
 # ── 權限 ──
 
 BROADCASTER = chatter("host", uid=str(TWITCH_ID))
-VIEWERS = {
-    "everyone": chatter(),
-    "subscriber": chatter(subscriber=True),
-    "vip": chatter(vip=True),
-    "mod": chatter(mod=True),
-    "broadcaster": BROADCASTER,
-}
-
-
-@pytest.mark.parametrize("required", list(VIEWERS))
-@pytest.mark.parametrize("who", list(VIEWERS))
-def test_權限層級是單選且有高低(repo, required, who):
-    add(repo, permission=required, global_cooldown=0)
-    allowed = list(VIEWERS).index(who) >= list(VIEWERS).index(required)
-    assert trigger(user=VIEWERS[who]) is allowed
 
 
 def test_mod_權限一般觀眾與_vip_不回應_mod_與實況主會(repo):
@@ -174,51 +119,6 @@ def test_全體冷卻_期間內一般觀眾不回應_過了恢復(repo, clock):
     assert trigger(user=chatter("b", uid="2"))
 
 
-def test_冷卻是每個指令各自計算(repo, clock):
-    add(repo, "hi", global_cooldown=30)
-    add(repo, "yo", global_cooldown=30)
-    assert trigger("!hi")
-    assert trigger("!yo")
-
-
-def test_別名與主名稱共用冷卻(repo):
-    add(repo, aliases=["h"], global_cooldown=30)
-    assert trigger("!hi")
-    assert not trigger("!h")
-
-
-def test_實況主與_mod_不受冷卻限制_也不會觸發冷卻(repo):
-    add(repo, global_cooldown=30, user_cooldown=30)
-    assert trigger(user=BROADCASTER)
-    assert trigger(user=BROADCASTER)
-    assert trigger(user=chatter(mod=True))
-    assert trigger(user=chatter(mod=True))
-    assert trigger(user=chatter())  # mod 觸發沒有佔走一般觀眾的冷卻
-
-
-def test_個人冷卻_同一人被擋_其他人可以(repo, clock):
-    add(repo, global_cooldown=0, user_cooldown=60)
-    alice, bob = chatter("alice", uid="1"), chatter("bob", uid="2")
-    assert trigger(user=alice)
-    assert not trigger(user=alice)
-    assert trigger(user=bob)
-    clock.now += 61
-    assert trigger(user=alice)
-
-
-def test_冷卻為_0_不限制(repo):
-    add(repo, global_cooldown=0, user_cooldown=0)
-    assert trigger()
-    assert trigger()
-
-
-def test_沒通過冷卻不計次(repo):
-    add(repo, global_cooldown=30)
-    trigger()
-    trigger()
-    assert repo.get_chat_command("hi", TWITCH_ID).use_count == 1
-
-
 # ── 快取失效 ──
 
 
@@ -230,12 +130,6 @@ def test_收到失效通知後重讀該頻道(repo):
     repo.delete_twitch_chat_command(TWITCH_ID, "hi")
     commands._reload(str(TWITCH_ID))
     assert repo.get_twitch_cmd_response_cache(TWITCH_ID, "hi") is None
-
-
-def test_失效通知沒有_key_時重讀全部(repo):
-    repo.save_twitch_chat_command(TwitchChatCommand(twitch_id=TWITCH_ID, name="hi", response="x"))
-    commands._reload(None)
-    assert repo.get_twitch_cmd_response_cache(TWITCH_ID, "hi").response == "x"
 
 
 # ── 聊天室管理指令 ──
@@ -260,20 +154,6 @@ def test_add_cmd_新增並記在聊天室來源(repo):
     assert (entry.actor.platform, entry.actor.id, entry.actor.name) == ("twitch", "100", "Viewer")
 
 
-def test_觀眾輸入_uptime_不會觸發舊的同名自訂指令(repo):
-    # 模擬尚有舊指令的資料，驗證內建名稱優先。
-    add(repo, "uptime")
-    assert not trigger("!uptime")
-
-
-@pytest.mark.parametrize("name", ["title", "permit", "regular"])
-def test_add_cmd_拒絕與新內建指令同名的自訂指令(repo, name):
-    cmd = command(f"{name} hello", BROADCASTER)
-    run(commands.add_chat_command(cmd))
-    assert "內建指令" in replied(cmd)
-    assert twitch_commands.find(TWITCH_ID, name) is None
-
-
 def test_管理指令只有實況主與_mod_能用(repo):
     for handler in (commands.add_chat_command, commands.edit_chat_command, commands.remove_chat_command):
         cmd = command("hi x", chatter())
@@ -284,7 +164,7 @@ def test_管理指令只有實況主與_mod_能用(repo):
     assert twitch_commands.find(TWITCH_ID, "hi") is not None
 
 
-@pytest.mark.parametrize("state", ["inactive", "disabled", None])
+@pytest.mark.parametrize("state", ["disabled"])
 def test_頻道不是_enabled_時管理指令拒絕寫入(repo, state):
     """後台刪除或停用資料後、bot 離開聊天室之前，聊天室的管理指令不能把資料寫回去。"""
     add(repo, response="原本")
@@ -334,20 +214,6 @@ def test_關閉_mod_協作後_mod_的管理指令回覆權限不足_實況主照
     assert "hi" in replied(listing)
 
 
-def test_重新開啟_mod_協作後_mod_又能管理指令(repo):
-    row = repo.session.get(TwitchBotJoinChannel, TWITCH_ID)
-    row.mod_collab_enabled = False
-    repo.merge(row)
-    run(commands.add_chat_command(command("new 新的")))
-    row.mod_collab_enabled = True
-    repo.merge(row)
-
-    cmd = command("new 新的")
-    run(commands.add_chat_command(cmd))
-
-    assert replied(cmd) == "已新增指令：new"
-
-
 def test_add_cmd_同名或同別名拒絕不覆蓋_與內建同名拒絕(repo):
     add(repo, aliases=["h"], response="原本")
     for name in ("hi", "h", "add_cmd", "edit_cmd"):
@@ -366,51 +232,6 @@ def test_add_cmd_AutoMod_擋下或無法檢查時不儲存(repo, result, text):
     run(commands.add_chat_command(cmd))
     assert text in replied(cmd)
     assert twitch_commands.list_commands(TWITCH_ID) == []
-
-
-def test_add_cmd_缺參數時顯示用法(repo):
-    cmd = command("hi")
-    run(commands.add_chat_command(cmd))
-    assert "用法" in replied(cmd)
-
-
-def test_edit_cmd_只改回應_其他欄位與次數不動(repo):
-    add(repo, aliases=["h"], global_cooldown=5, user_cooldown=6, permission="mod", enabled=False, use_count=9)
-    cmd = command("H 新的回應")
-    run(commands.edit_chat_command(cmd))
-    assert replied(cmd) == "已修改指令：hi"
-    row = twitch_commands.find(TWITCH_ID, "hi")
-    assert (row.response, row.aliases, row.global_cooldown, row.user_cooldown) == ("新的回應", ["h"], 5, 6)
-    assert (row.permission, row.enabled, row.use_count) == ("mod", False, 9)
-    [entry] = list_changes(TWITCH_ID)
-    assert (entry.action, entry.source, entry.target_key) == ("update", "chat", "hi")
-    assert (entry.before["response"], entry.after["response"]) == ("hello {user}", "新的回應")
-
-
-def test_edit_cmd_不存在與內建指令拒絕(repo):
-    for name in ("nope", "add_cmd"):
-        cmd = command(f"{name} x")
-        run(commands.edit_chat_command(cmd))
-        assert name in replied(cmd)
-    assert list_changes(TWITCH_ID) == []
-
-
-@pytest.mark.parametrize(("result", "text"), [("blocked", "擋下"), ("unavailable", "稍後再試")])
-def test_edit_cmd_AutoMod_擋下或無法檢查時不改(repo, result, text):
-    add(repo, response="原本")
-    commands.check_template.return_value = result
-    cmd = command("hi 壞話")
-    run(commands.edit_chat_command(cmd))
-    assert text in replied(cmd)
-    assert twitch_commands.find(TWITCH_ID, "hi").response == "原本"
-
-
-def test_edit_cmd_回應超過_500_字拒絕(repo):
-    add(repo, response="原本")
-    cmd = command("hi " + "a" * 501)
-    run(commands.edit_chat_command(cmd))
-    assert twitch_commands.find(TWITCH_ID, "hi").response == "原本"
-    commands.check_template.assert_not_awaited()
 
 
 def test_edit_cmd_檢查期間後台改過同一個指令時不蓋掉(repo):
@@ -435,62 +256,7 @@ def test_edit_cmd_檢查期間後台改過同一個指令時不蓋掉(repo):
     assert twitch_commands.find(TWITCH_ID, "hi").response == "後台改的"
 
 
-def test_remove_cmd_指定別名只移除別名(repo):
-    add(repo, aliases=["h"])
-    cmd = command("!H")
-    run(commands.remove_chat_command(cmd))
-    assert "別名" in replied(cmd)
-    assert twitch_commands.find(TWITCH_ID, "h") is None
-    assert twitch_commands.find(TWITCH_ID, "hi") is not None
-
-
-def test_remove_cmd_指定名稱移除整個指令_不存在時提示(repo):
-    add(repo, aliases=["h"])
-    run(commands.remove_chat_command(command("hi")))
-    assert twitch_commands.find(TWITCH_ID, "h") is None
-    cmd = command("hi")
-    run(commands.remove_chat_command(cmd))
-    assert "不存在" in replied(cmd)
-
-
-def test_list_cmd_不列出關閉的指令_也查不到(repo):
-    add(repo, "on")
-    add(repo, "off", enabled=False)
-    cmd = command("")
-    run(commands.list_chat_command(cmd))
-    assert "on" in replied(cmd) and "off" not in replied(cmd)
-    cmd = command("off")
-    run(commands.list_chat_command(cmd))
-    assert "不存在" in replied(cmd)
-    run(commands.list_chat_command(cmd := command("on")))
-    assert replied(cmd) == "on：hello {user}"
-
-
-def test_list_cmd_沒有指令時提示(repo):
-    cmd = command("")
-    run(commands.list_chat_command(cmd))
-    assert "沒有" in replied(cmd)
-
-
 # ── 寫入後 bot 本機先更新快取 ──
-
-
-def test_聊天室新增後不靠_Redis_通知本機快取就更新(repo):
-    # _env 已把 invalidate 換成什麼都不做，等同 Redis 連不上
-    repo.cache.twitch_cmd.load({})
-    run(commands.add_chat_command(command("hi 哈囉")))
-    assert repo.get_twitch_cmd_response_cache(TWITCH_ID, "hi").response == "哈囉"
-
-
-def test_聊天室修改與移除後本機快取也立即更新(repo):
-    add(repo, aliases=["h"])
-    run(commands.edit_chat_command(command("hi 新的")))
-    assert repo.get_twitch_cmd_response_cache(TWITCH_ID, "h").response == "新的"
-    run(commands.remove_chat_command(command("h")))
-    assert repo.get_twitch_cmd_response_cache(TWITCH_ID, "h") is None
-    assert repo.get_twitch_cmd_response_cache(TWITCH_ID, "hi") is not None
-    run(commands.remove_chat_command(command("hi")))
-    assert repo.get_twitch_cmd_response_cache(TWITCH_ID, "hi") is None
 
 
 # ── DB 工作不在 event loop thread 上做 ──

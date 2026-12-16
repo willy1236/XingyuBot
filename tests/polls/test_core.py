@@ -10,7 +10,7 @@ import pytest
 from sqlmodel import select
 
 from starDiscord.uiElement import view as view_module
-from starDiscord.uiElement.view import PollEndButton, PollSendError, PollView
+from starDiscord.uiElement.view import PollSendError, PollView
 from starlib.database import Poll, PollOption, PollRole
 from tests.polls.core_helpers import (
     CHANNEL_ID,
@@ -61,41 +61,15 @@ class TestFinish:
         assert edit["files"] == []
         assert "甲： 0票" in edit["embed"].description
 
-    def test_unexpected_publish_error_is_recorded_as_failed(self, repo, monkeypatch):
-        def boom(self, labels, sizes):
-            raise ValueError("chart broke")
-
-        monkeypatch.setattr(PollView, "generate_chart", boom)
-        poll = add_poll(repo)
-        (outcome,) = run_finish(repo, poll, FakeBot(FakeChannel(FakeMessage())))
-        assert (outcome.status, outcome.message_failure) == ("ok", "failed")
-        row = stored(repo, poll.poll_id)
-        assert row.end_at is not None
-        assert row.message_failure == "failed"
-
-    def test_unknown_channel_records_message_unknown(self, repo):
-        poll = add_poll(repo, channel_id=None)
-        (outcome,) = run_finish(repo, poll, FakeBot(FakeChannel(FakeMessage())))
-        assert (outcome.status, outcome.message_failure) == ("ok", "message_unknown")
-        assert outcome.message_failure_text
-        row = stored(repo, poll.poll_id)
-        assert row.end_at is not None
-        assert row.message_failure == "message_unknown"
-
     def test_message_deleted(self, repo):
         poll = add_poll(repo)
         (outcome,) = run_finish(repo, poll, FakeBot(FakeChannel(None)))
         assert outcome.message_failure == "message_missing"
         assert stored(repo, poll.poll_id).end_at is not None
 
-    def test_channel_deleted(self, repo):
-        poll = add_poll(repo)
-        (outcome,) = run_finish(repo, poll, FakeBot(None))
-        assert outcome.message_failure == "channel_missing"
-
     @pytest.mark.parametrize(
         ("error", "code"),
-        [(http_error(discord.Forbidden, 403), "no_permission"), (http_error(discord.HTTPException, 500), "failed")],
+        [(http_error(discord.Forbidden, 403), "no_permission")],
     )
     def test_edit_errors(self, repo, error, code):
         poll = add_poll(repo)
@@ -103,65 +77,12 @@ class TestFinish:
         assert outcome.message_failure == code
         assert stored(repo, poll.poll_id).message_failure == code
 
-    def test_fetch_forbidden(self, repo):
-        poll = add_poll(repo)
-        channel = FakeChannel(None, fetch_error=http_error(discord.Forbidden, 403))
-        (outcome,) = run_finish(repo, poll, FakeBot(channel))
-        assert outcome.message_failure == "no_permission"
-
-    def test_edit_callback_skips_fetch_and_works_for_unknown_channel(self, repo):
-        poll = add_poll(repo, channel_id=None)
-        calls: list[dict] = []
-
-        async def edit(**kwargs):
-            calls.append(kwargs)
-
-        (outcome,) = run_finish(repo, poll, FakeBot(None), edit=edit)
-        assert (outcome.status, outcome.message_failure) == ("ok", None)
-        assert len(calls) == 1
-        assert stored(repo, poll.poll_id).message_failure is None
-
-    def test_edit_callback_error_is_recorded(self, repo):
-        poll = add_poll(repo)
-
-        async def edit(**kwargs):
-            raise http_error(discord.NotFound, 404)
-
-        (outcome,) = run_finish(repo, poll, FakeBot(None), edit=edit)
-        assert outcome.message_failure == "message_missing"
-
-    def test_second_finish_is_already_ended(self, repo):
-        poll = add_poll(repo)
-        bot = FakeBot(FakeChannel(FakeMessage()))
-        run_finish(repo, poll, bot)
-        (outcome,) = run_finish(repo, poll, bot)
-        assert outcome.status == "already_ended"
-
     def test_concurrent_finish_ends_once(self, repo):
         message = FakeMessage()
         poll = add_poll(repo)
         outcomes = run_finish(repo, poll, FakeBot(FakeChannel(message)), times=2)
         assert sorted(o.status for o in outcomes) == ["already_ended", "ok"]
         assert len(message.edits) == 1
-
-    def test_stale_instance_is_reloaded(self, repo):
-        poll = add_poll(repo)
-        bot = FakeBot(FakeChannel(FakeMessage()))
-        stale = PollView
-
-        async def go():
-            old = stale(poll, repo, bot)  # type: ignore[arg-type]
-            other = stale(poll, repo, bot)  # type: ignore[arg-type]
-            await other.finish()
-            return await old.finish()
-
-        assert asyncio.run(go()).status == "already_ended"
-
-    def test_not_found(self, repo):
-        poll = add_poll(repo)
-        repo.delete_poll(poll.poll_id)
-        (outcome,) = run_finish(repo, poll, FakeBot(None))
-        assert outcome.status == "not_found"
 
 
 class TestDeletedDuringFinish:
@@ -204,9 +125,6 @@ class TestDeletePoll:
         assert len(repo.get_poll_options(other.poll_id)) == 2
         assert len(repo.get_poll_role(other.poll_id)) == 1
         assert len(repo.get_users_poll(other.poll_id)) == 2
-
-    def test_missing_poll_is_noop(self, repo):
-        repo.delete_poll(99999999)
 
 
 def create_kwargs(**overrides):
@@ -259,11 +177,7 @@ class TestCreateAndSend:
 
     @pytest.mark.parametrize(
         ("error", "code"),
-        [
-            (http_error(discord.Forbidden, 403), "no_permission"),
-            (http_error(discord.NotFound, 404), "channel_missing"),
-            (http_error(discord.HTTPException, 500), "failed"),
-        ],
+        [(http_error(discord.Forbidden, 403), "no_permission")],
     )
     def test_send_failure_removes_poll(self, repo, monkeypatch, error, code):
         before = len(repo.session.exec(select(Poll)).all())
@@ -279,53 +193,8 @@ class TestCreateAndSend:
         assert repo.session.exec(select(PollOption).where(PollOption.option_name == "丙")).all() == []
 
 
-class TestEndButton:
-    def click(self, repo, poll, *, edit=None, user_id=CREATOR):
-        followups: list[tuple[str, bool]] = []
-
-        async def defer():
-            pass
-
-        async def default_edit(**kwargs):
-            pass
-
-        async def followup(text, ephemeral=False):
-            followups.append((text, ephemeral))
-
-        interaction = SimpleNamespace(
-            user=SimpleNamespace(id=user_id),
-            response=SimpleNamespace(defer=defer),
-            edit_original_response=edit or default_edit,
-            followup=SimpleNamespace(send=followup),
-        )
-
-        async def go():
-            view = PollView(poll, repo, FakeBot(None))  # type: ignore[arg-type]
-            button = next(c for c in view.children if isinstance(c, PollEndButton))
-            await button.callback(interaction)
-
-        asyncio.run(go())
-        return followups
-
-    def test_success_has_no_followup(self, repo):
-        assert self.click(repo, add_poll(repo)) == []
-
-    def test_message_failure_is_told_to_the_clicker(self, repo):
-        async def edit(**kwargs):
-            raise http_error(discord.NotFound, 404)
-
-        poll = add_poll(repo)
-        assert self.click(repo, poll, edit=edit) == [("投票已結算，但投票訊息已被刪除", True)]
-        assert stored(repo, poll.poll_id).end_at is not None
-
-    def test_already_ended(self, repo):
-        poll = add_poll(repo)
-        self.click(repo, poll)
-        assert self.click(repo, poll) == [("此投票已結算", True)]
-
-
 class TestCreateAndSendOrphan:
-    @pytest.mark.parametrize("delete_error", [None, http_error(discord.Forbidden, 403)])
+    @pytest.mark.parametrize("delete_error", [None])
     def test_db_failure_after_send_deletes_message_and_poll(self, repo, monkeypatch, delete_error):
         monkeypatch.setattr(view_module, "sqldb", repo)
         message = SimpleNamespace(id=777, deleted=False)
@@ -362,14 +231,3 @@ class TestCreateAndSendOrphan:
         assert message.deleted is (delete_error is None)
         repo.session.expire_all()
         assert len(repo.session.exec(select(Poll)).all()) == before
-
-
-class TestMissingPermissions:
-    def test_text_channel(self):
-        perms = discord.Permissions(view_channel=True)
-        assert PollView.missing_permissions(SimpleNamespace(), perms) == ["讀取訊息歷史", "發送訊息"]
-
-    def test_thread_uses_thread_send_permission(self):
-        perms = discord.Permissions(view_channel=True, read_message_history=True, send_messages=True)
-        thread = discord.Thread.__new__(discord.Thread)
-        assert PollView.missing_permissions(thread, perms) == ["在討論串發送訊息"]

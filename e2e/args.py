@@ -15,6 +15,7 @@ class Args:
     frontend_port: int
     only: tuple[str, ...]
     headed: bool
+    browser: bool = True
 
     @property
     def api_url(self) -> str:

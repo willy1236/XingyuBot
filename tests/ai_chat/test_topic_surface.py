@@ -22,7 +22,7 @@ from tests.ai_chat.analytics import (  # noqa: F401  pytest fixtures
     persona_file,
     run_pipeline,
 )
-from tests.ai_chat.fakes import call_rendered_text, next_id
+from tests.ai_chat.fakes import next_id
 from tests.ai_chat.test_memory_cmd import add_memory, command, make_ctx, new_user, run, user  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,49 +47,7 @@ def test_first_reply_shows_both_notices_once(chat, real_notices):
     assert LOG_NOTICE not in second and ANALYSIS_NOTICE not in second
 
 
-def test_member_who_saw_log_notice_still_gets_analysis_notice(chat, real_notices):
-    from starlib.ai_chat import notices
-
-    real_notices.append(chat.member.id)
-    notices.take_notices(chat.member.id, {"log_retention"})
-
-    first = reply_text(run_pipeline(chat))
-    second = reply_text(run_pipeline(chat))
-
-    assert ANALYSIS_NOTICE in first and LOG_NOTICE not in first
-    assert ANALYSIS_NOTICE not in second
-
-
-def test_notice_text():
-    from starlib.ai_chat import notices
-
-    assert notices.TEXTS["analysis_retention"] == ANALYSIS_NOTICE
-
-
 # ── /memory ──────────────────────────────────────────────
-
-
-@pytest.mark.usefixtures("real_memory")
-@pytest.mark.parametrize("has_memory", [True, False], ids=["with_memory", "empty"])
-def test_memory_view_shows_both_retention_notes(bot, user, has_memory):
-    if has_memory:
-        add_memory(user, 1, "喜歡貓")
-    ctx = make_ctx(bot, user)
-
-    run(bot, "view", ctx)
-
-    shown = "\n".join(call_rendered_text(c) for c in ctx.respond.await_args_list)
-    assert LOG_NOTICE in shown and ANALYSIS_NOTICE in shown
-
-
-@pytest.mark.usefixtures("real_memory")
-def test_memory_off_says_conversations_are_not_analyzed(bot, user):
-    ctx = make_ctx(bot, user)
-
-    run(bot, "off", ctx)
-
-    assert "對話也不納入分析" in call_rendered_text(ctx.respond.await_args)
-    assert "對話也不納入分析" in command("off").description
 
 
 # ── 排程 ──────────────────────────────────────────────────
@@ -119,34 +77,37 @@ def add_job_call(job: str) -> tuple[str, dict]:
     return ast.literal_eval(call.args[at + 1]), kwargs
 
 
+@pytest.mark.parametrize(
+    ("job", "module"),
+    [
+        ("purge_ai_message_log", "starlib.ai_chat.log"),
+        ("purge_ai_safety_event", "starlib.ai_chat.safety_events"),
+        ("purge_ai_topic", "starlib.ai_chat.topics"),
+    ],
+)
+def test_retention_purge_job_is_registered_and_calls_purge_expired(job, module, monkeypatch):
+    """保存期限只靠排程清除：沒登記或 job 沒呼叫 `purge_expired`，舊資料就不會被刪。"""
+    trigger, _ = add_job_call(job)
+    assert trigger == "cron"
+
+    target = importlib.import_module(module)
+    task = importlib.import_module("starDiscord.cmds.task")
+    calls = []
+    original = target.purge_expired
+    monkeypatch.setattr(target, "purge_expired", lambda: calls.append(1) or 0)
+    if getattr(task, "purge_expired", None) is original:
+        monkeypatch.setattr(task, "purge_expired", target.purge_expired)
+
+    asyncio.run(getattr(task, job)())
+
+    assert calls == [1]
+
+
 def test_analyze_job_every_3_minutes():
     trigger, kwargs = add_job_call("analyze_ai_topics")
 
     assert (trigger, kwargs.get("minutes")) == ("interval", 3) or (trigger, kwargs.get("minute")) == ("cron", "*/3")
     assert (kwargs["max_instances"], kwargs["coalesce"], kwargs["misfire_grace_time"]) == (1, True, 90)
-
-
-def test_purge_job_daily_0430():
-    trigger, kwargs = add_job_call("purge_ai_topic")
-
-    assert (trigger, kwargs["hour"], kwargs["minute"]) == ("cron", 4, 30)
-
-
-def test_purge_job_calls_purge_expired_and_swallows_errors(monkeypatch):
-    from starlib.ai_chat import topics
-
-    task = importlib.import_module("starDiscord.cmds.task")
-    calls = []
-
-    def boom():
-        calls.append(1)
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr(topics, "purge_expired", boom)
-
-    asyncio.run(task.purge_ai_topic())
-
-    assert calls == [1]
 
 
 def test_analyze_job_names_members_from_bot_cache(monkeypatch):

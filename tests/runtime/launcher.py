@@ -2,6 +2,7 @@
 
 只替換第三方套件（py-cord、twitchAPI）對外連線的那一層，產品程式碼照原樣執行。
 替身以逗號分隔；空字串代表完全不替換。除非 fake 含 `online`，一律擋掉本機以外的連線。
+環境變數 `LAUNCHER_DB_DEADLINE`、`LAUNCHER_DB_RETRY_INTERVAL` 縮短 `starlib.runtime` 的資料庫重試截止時間與間隔。
 """
 
 from __future__ import annotations
@@ -97,6 +98,19 @@ FAKES = {
 }
 
 
+def shorten_database_wait() -> None:
+    """測資料庫等待的測試用環境變數縮短截止時間與重試間隔（秒）；不設就是產品的真實值。"""
+    deadline, interval = os.environ.get("LAUNCHER_DB_DEADLINE"), os.environ.get("LAUNCHER_DB_RETRY_INTERVAL")
+    if deadline is None and interval is None:
+        return
+    from starlib import runtime
+
+    if deadline is not None:
+        runtime._DB_DEADLINE = float(deadline)
+    if interval is not None:
+        runtime._DB_RETRY_INTERVAL = float(interval)
+
+
 def main() -> None:
     fake, target, *args = sys.argv[1:]
     names = [n for n in fake.split(",") if n]
@@ -114,6 +128,7 @@ def main() -> None:
     for name in names:
         if name in FAKES:
             FAKES[name]()
+    shorten_database_wait()
 
     sys.argv = [target, *args]
     if target.endswith(".py"):

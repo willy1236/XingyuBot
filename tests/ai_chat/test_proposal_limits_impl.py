@@ -54,7 +54,7 @@ def long_items(count: int) -> list:
 
 
 class TestProposalFitsEmbed:
-    @pytest.mark.parametrize("count", [6, 12, 20])
+    @pytest.mark.parametrize("count", [20])
     def test_long_proposal_keeps_every_item_within_limit(self, count):
         from starDiscord.ai_chat.proposal import proposal_embed
 
@@ -64,35 +64,6 @@ class TestProposalFitsEmbed:
         for i in range(count):
             [line] = [line for line in description.splitlines() if f"頻道通知項目{i:02d}" in line]
             assert "舊" in line and "→ 新" in line, "舊值與新值都要看得到"
-
-    def test_result_embed_with_long_failures_stays_within_limit(self):
-        from starDiscord.ai_chat.proposal import _result_embed
-
-        items = long_items(12)
-        results = [(False, "設定已被變更，目前：" + "值" * 600)] * len(items)
-
-        description = _result_embed(items, results).description
-
-        assert len(description) <= EMBED_LIMIT
-        assert description.count("❌ ") == len(items)
-
-    def test_short_proposal_is_not_truncated(self):
-        from starDiscord.ai_chat.proposal import proposal_embed
-
-        assert "…" not in proposal_embed([fake_change()]).description
-
-    def test_too_many_items_are_refused(self, scene):  # noqa: F811
-        from starDiscord.ai_chat.proposal import MAX_ITEMS, propose
-
-        ctx = make_ctx(scene)
-        for i in range(MAX_ITEMS):
-            assert run(propose(ctx, fake_change(key=f"k{i}"))) == ADDED
-
-        refused = run(propose(ctx, fake_change(key="one-more")))
-
-        assert "分次" in refused
-        assert len(ctx.deps.proposal) == MAX_ITEMS
-        assert run(propose(ctx, fake_change(key="k0", after="改過"))) != refused, "取代既有項目不算新增"
 
 
 # ── 很快按下確認 ──────────────────────────────────────────

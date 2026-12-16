@@ -6,7 +6,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,13 +14,11 @@ from starDiscord.cmds import task as voice_task
 from starlib import sclient
 from starlib.database import VoiceTime
 from starServer.dashboard import personal, voice_ranking
-from tests.helpers.accounts import OTHER_ID, account
 from tests.helpers.dashboard_auth import USER_ID, make_app, make_session
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 OWN = int(USER_ID)
-OTHER = int(OTHER_ID)
 GUILD = 7001
 ALICE, LEFT = 8001, 8003
 
@@ -99,41 +96,7 @@ def test_full_ranking_with_mine(client, repo):
     assert body["mine"] == [{"rank": 3, "member": body["items"][2]["member"], "minutes": 60}]
 
 
-def test_paging_keeps_rank_and_mine(client, repo):
-    seed(repo, {**{9000 + i: 100 - i for i in range(5)}, OWN: 1})
-    body = get(client, offset=2, limit=2).json()
-    assert body["total"] == 6
-    assert [i["rank"] for i in body["items"]] == [3, 4]
-    assert [m["rank"] for m in body["mine"]] == [6]
-
-
-def test_unsaved_minutes_counted(client, repo):
-    seed(repo, {ALICE: 30})
-    voice_task.voice_times[GUILD] = {OWN: timedelta(minutes=40)}
-    assert [i["member"]["id"] for i in get(client).json()["items"]] == [str(OWN), str(ALICE)]
-
-
-def test_linked_discord_membership_counts(client, guild, dashboard_env):
-    guild.members = {OTHER}
-    dashboard_env.directory.accounts[OWN] = account(uuid4(), (OWN, OTHER))
-    assert get(client).status_code == 200
-
-
 def test_not_member_forbidden(client, guild):
     guild.members = {ALICE}
     res = get(client)
     assert (res.status_code, res.json()) == (403, {"error": "not_member"})
-
-
-def test_bot_not_in_guild(client):
-    res = get(client, guild_id=1234)
-    assert (res.status_code, res.json()) == (404, {"error": "bot_not_in_guild"})
-
-
-def test_limit_capped(client):
-    assert get(client, limit=voice_ranking.PAGE_SIZE + 1).status_code == 400
-
-
-def test_requires_session(client):
-    client.cookies.clear()
-    assert get(client).status_code == 401

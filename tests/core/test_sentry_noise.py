@@ -5,29 +5,10 @@ import logging
 from unittest.mock import MagicMock
 
 import pytest
-import requests
 
-from starlib.exceptions import APINetworkError, StarException
 from starlib.providers import base as providers_base
-from starlib.providers.game.models import ApexMapRotation
 from starlib.providers.social import platforms
 from starlib.providers.social.platforms import YoutubePush
-
-# ─── StarException ────────────────────────────────────────────────────────────
-
-
-def test_star_exception_does_not_log_on_creation(caplog):
-    with caplog.at_level(logging.DEBUG):
-        StarException("boom", original=ValueError("x"))
-    assert caplog.records == []
-
-
-def test_api_network_error_status_code():
-    response = MagicMock(status_code=503)
-    err = APINetworkError("x", original=requests.HTTPError("HTTP 503", response=response))
-    assert err.status_code == 503
-    assert APINetworkError("x", original=requests.ConnectionError("reset")).status_code is None
-
 
 # ─── YoutubePush.add_push ─────────────────────────────────────────────────────
 
@@ -64,30 +45,3 @@ def test_add_push_does_not_retry_client_error(push, monkeypatch):
     monkeypatch.setattr(providers_base._session, "request", request)
     assert push.add_push("UC1", "https://cb") is False
     assert request.call_count == 1
-
-
-# ─── ApexMapRotation ──────────────────────────────────────────────────────────
-
-
-def _map(name: str, start: int):
-    return {
-        "start": start,
-        "end": start + 3600,
-        "readableDate_start": "",
-        "readableDate_end": "",
-        "map": name,
-        "code": name.lower(),
-        "DurationInSecs": 3600,
-        "DurationInMinutes": 60,
-        "asset": "https://example.com/map.png",
-        "eventName": "Mixtape",
-    }
-
-
-def test_map_rotation_without_battle_royale():
-    now = 1_790_000_000
-    payload = {"ltm": {"current": _map("Kings Canyon", now), "next": _map("Olympus", now + 3600)}}
-    rotation = ApexMapRotation(**payload)
-    assert rotation.battle_royale is None
-    embeds = rotation.embeds()
-    assert len(embeds) == 1

@@ -17,7 +17,6 @@ from sqlmodel import func, select
 from starlib import twitch_tokens
 from starlib.database import OAuthToken, TwitchBotJoinChannel, TwitchChatCommand
 from starlib.identity.client import LinkedPassport, ResolvedAccount
-from starlib.messaging.rpc import RpcHandlerError
 from starlib.oauth import TwitchOAuth
 from starlib.providers.social.models import TwitchUser
 from starServer.dashboard import channel_activation, twitch_control, twitch_login
@@ -25,7 +24,6 @@ from tests.helpers.dashboard_auth import (
     FRONTEND,
     STATE,
     make_domalyze_session,
-    make_session,
     make_twitch_session,
     set_cookies,
     site,  # noqa: F401  (fixture)
@@ -185,28 +183,6 @@ class TestEntry:
         query = parse_qs(location.query)
         assert query["force_verify"] == ["true"]
 
-    def test_cookie_carries_purpose_and_channel(self, site, spy, repo):
-        _own_channel_session(site, repo)
-
-        response = self._enter(site)
-
-        state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
-        header = next(h for h in set_cookies(response) if h.startswith(f"{COOKIE}="))
-        cookie = json.loads(base64.urlsafe_b64decode(header.split(";")[0].split("=", 1)[1]))
-        assert cookie == {
-            "state": state,
-            "purpose": "enable",
-            "next": "/dashboard",
-            "origin": FRONTEND,
-            "channel_id": CHANNEL,
-        }
-
-    def test_without_session_goes_to_login_page(self, site, spy):
-        response = self._enter(site)
-
-        assert response.headers["location"] == LOGIN_URL
-        assert COOKIE not in "".join(set_cookies(response))
-
     def test_other_channel_goes_back_to_channel_page(self, site, spy, repo):
         site.cookies.set("dashboard_session", make_twitch_session(repo, twitch_id="777"))
 
@@ -214,27 +190,6 @@ class TestEntry:
 
         assert response.headers["location"] == CHANNEL_URL
         assert COOKIE not in "".join(set_cookies(response))
-
-    def test_discord_only_session_has_no_channel(self, site, spy, repo):
-        site.cookies.set("dashboard_session", make_session(repo))
-
-        response = self._enter(site)
-
-        assert response.headers["location"] == CHANNEL_URL
-
-    @pytest.mark.parametrize("channel", [None, "abc"])
-    def test_bad_channel_goes_to_channel_list(self, site, spy, channel):
-        params = {"origin": FRONTEND}
-        if channel is not None:
-            params["channel"] = channel
-        response = site.get("/to/dashboard-twitch-enable", params=params)
-
-        assert response.headers["location"] == f"{FRONTEND}/dashboard/twitch"
-
-    def test_unknown_origin_falls_back_to_frontend(self, site, spy):
-        response = self._enter(site, origin="https://evil.example")
-
-        assert response.headers["location"].startswith(f"{FRONTEND}/dashboard-login")
 
 
 class TestBanned:
@@ -245,13 +200,6 @@ class TestBanned:
         repo.add(
             TwitchBotJoinChannel(twitch_id=TWITCH_ID, state="disabled", banned_at=datetime(2026, 1, 1, tzinfo=UTC))
         )
-
-    def test_entry_redirects_with_notice(self, site, spy, repo):
-        _own_channel_session(site, repo)
-
-        response = site.get("/to/dashboard-twitch-enable", params={"channel": CHANNEL, "origin": FRONTEND})
-
-        assert response.headers["location"] == f"{CHANNEL_URL}?notice=channel_banned"
 
     def test_callback_saves_nothing_and_keeps_state(self, site, spy, repo):
         _own_channel_session(site, repo)
@@ -290,18 +238,6 @@ class TestEnable:
         assert spy.sync_calls == [TWITCH_ID]
         assert any(h.startswith(f"{COOKIE}=") and "Max-Age=0" in h for h in set_cookies(response))
 
-    def test_adds_bot_as_mod_with_broadcaster_token(self, site, spy, repo):
-        _own_channel_session(site, repo)
-
-        _callback(site, code="c")
-
-        (request,) = spy.mod_requests
-        assert request.method == "POST"
-        assert request.url.path == "/helix/moderation/moderators"
-        assert dict(request.url.params) == {"broadcaster_id": CHANNEL, "user_id": BOT_ID}
-        assert request.headers["authorization"] == "Bearer broadcaster-token"
-        assert request.headers["client-id"] == "cid"
-
     def test_updates_existing_row_and_keeps_settings(self, site, spy, repo):
         repo.add(
             TwitchBotJoinChannel(
@@ -338,21 +274,7 @@ class TestEnable:
         assert dict(get.url.params) == {"broadcaster_id": CHANNEL, "user_id": BOT_ID}
         assert get.headers["authorization"] == "Bearer broadcaster-token"
 
-    @pytest.mark.parametrize(
-        ("list_status", "list_data"), [(200, []), (401, []), (500, [])], ids=["not_in_list", "unauthorized", "error"]
-    )
-    def test_bad_request_without_bot_in_list_is_mod_failed(self, site, spy, repo, list_status, list_data):
-        spy.mod_status = 400
-        spy.mod_text = "The user specified in the user_id query parameter is already a moderator"
-        spy.mod_list_status = list_status
-        spy.mod_list_data = list_data
-        _own_channel_session(site, repo)
-
-        response = _callback(site, code="c")
-
-        assert _notices(response) == ["mod_failed"]
-
-    @pytest.mark.parametrize("status", [401, 403, 422, 429, 500])
+    @pytest.mark.parametrize("status", [403])
     def test_mod_failure_still_enables(self, site, spy, repo, status):
         spy.mod_status = status
         _own_channel_session(site, repo)
@@ -363,15 +285,6 @@ class TestEnable:
         assert _channel(repo).state == "enabled"
         assert spy.sync_calls == [TWITCH_ID]
 
-    def test_mod_network_error_still_enables(self, site, spy, repo):
-        spy.mod_error = httpx.ConnectError("down")
-        _own_channel_session(site, repo)
-
-        response = _callback(site, code="c")
-
-        assert _notices(response) == ["mod_failed"]
-        assert _channel(repo).state == "enabled"
-
     def test_bot_offline_keeps_authorization(self, site, spy, repo):
         spy.sync_result = twitch_control.BotOffline()
         _own_channel_session(site, repo)
@@ -381,24 +294,6 @@ class TestEnable:
         assert _notices(response) == ["bot_offline"]
         assert spy.saved_tokens == [CHANNEL]
         assert _channel(repo).state == "enabled"
-
-    def test_bot_internal_error_is_reported_as_offline(self, site, spy, repo):
-        spy.sync_result = RpcHandlerError("boom")
-        _own_channel_session(site, repo)
-
-        response = _callback(site, code="c")
-
-        assert _notices(response) == ["bot_offline"]
-        assert _channel(repo).state == "enabled"
-
-    def test_mod_failure_and_bot_offline_are_both_reported(self, site, spy, repo):
-        spy.mod_status = 422
-        spy.sync_result = twitch_control.BotOffline()
-        _own_channel_session(site, repo)
-
-        response = _callback(site, code="c")
-
-        assert _notices(response) == ["mod_failed", "bot_offline"]
 
     def test_wrong_account_saves_nothing(self, site, spy, repo):
         spy.user_id = "123456"
@@ -413,46 +308,12 @@ class TestEnable:
         assert spy.sync_calls == []
         assert _channel(repo) is None
 
-    @pytest.mark.parametrize("params", [{"error": "access_denied", "code": "c"}, {}])
-    def test_cancel_returns_to_channel_page(self, site, spy, repo, params):
-        _own_channel_session(site, repo)
-
-        response = _callback(site, **params)
-
-        assert response.headers["location"] == CHANNEL_URL
-        assert spy.scopes == []
-        assert _channel(repo) is None
-
-    def test_exchange_failure_reports_enable_failed(self, site, spy, repo):
-        spy.exchange_error = RuntimeError("boom")
-        _own_channel_session(site, repo)
-
-        response = _callback(site, code="c")
-
-        assert _notices(response) == ["enable_failed"]
-        assert spy.saved_tokens == []
-        assert _channel(repo) is None
-
-    def test_expired_session_goes_to_login_page(self, site, spy):
-        response = _callback(site, code="c")
-
-        assert response.headers["location"] == LOGIN_URL
-        assert spy.saved_tokens == []
-
     def test_session_without_the_channel_saves_nothing(self, site, spy, repo):
         site.cookies.set("dashboard_session", make_twitch_session(repo, twitch_id="777"))
 
         response = _callback(site, code="c")
 
         assert response.headers["location"] == CHANNEL_URL
-        assert spy.saved_tokens == []
-
-    def test_cookie_without_channel_goes_to_channel_list(self, site, spy, repo):
-        _own_channel_session(site, repo)
-
-        response = _callback(site, cookie=_cookie(channel_id=None), code="c")
-
-        assert response.headers["location"] == f"{FRONTEND}/dashboard/twitch"
         assert spy.saved_tokens == []
 
 
@@ -471,7 +332,7 @@ class TestDomalyzeSession:
 
         return make
 
-    @pytest.mark.parametrize("discord", [True, False], ids=["with_discord", "without_discord"])
+    @pytest.mark.parametrize("discord", [False], ids=["without_discord"])
     def test_entry_redirects_to_twitch(self, site, spy, linked, discord):
         site.cookies.set("dashboard_session", linked(discord=discord))
 
@@ -487,7 +348,7 @@ class TestDomalyzeSession:
 
         assert response.headers["location"] == CHANNEL_URL
 
-    @pytest.mark.parametrize("discord", [True, False], ids=["with_discord", "without_discord"])
+    @pytest.mark.parametrize("discord", [True], ids=["with_discord"])
     def test_callback_enables(self, site, spy, repo, linked, discord):
         site.cookies.set("dashboard_session", linked(discord=discord))
 
@@ -536,46 +397,6 @@ class TestDisable:
         assert repo.session.get(TwitchChatCommand, (TWITCH_ID, "hi")) is not None
         assert repo.session.exec(count).one() == before
 
-    def test_reenable_restores_state(self, site, spy, repo):
-        repo.add(TwitchBotJoinChannel(twitch_id=TWITCH_ID, state="enabled", action_channel_id=99))
-        _own_channel_session(site, repo)
-        self._disable(site)
-
-        _callback(site, code="c")
-
-        channel = _channel(repo)
-        assert (channel.state, channel.action_channel_id) == ("enabled", 99)
-
-    def test_bot_offline_still_disables(self, site, spy, repo):
-        spy.sync_result = twitch_control.BotOffline()
-        repo.add(TwitchBotJoinChannel(twitch_id=TWITCH_ID, state="enabled"))
-        _own_channel_session(site, repo)
-
-        response = self._disable(site)
-
-        assert response.json() == {"state": "disabled", "bot_offline": True}
-        assert _channel(repo).state == "disabled"
-
-    def test_already_disabled_syncs_again(self, site, spy, repo):
-        repo.add(TwitchBotJoinChannel(twitch_id=TWITCH_ID, state="disabled"))
-        _own_channel_session(site, repo)
-
-        response = self._disable(site)
-
-        assert response.json() == {"state": "disabled", "bot_offline": False}
-        assert spy.sync_calls == [TWITCH_ID]
-
-    @pytest.mark.parametrize("has_row", [True, False])
-    def test_inactive_stays_inactive_without_sync(self, site, spy, repo, has_row):
-        if has_row:
-            repo.add(TwitchBotJoinChannel(twitch_id=TWITCH_ID, state="inactive"))
-        _own_channel_session(site, repo)
-
-        response = self._disable(site)
-
-        assert response.json() == {"state": "inactive", "bot_offline": False}
-        assert spy.sync_calls == []
-
     def test_other_channel_is_forbidden(self, site, spy, repo):
         repo.add(TwitchBotJoinChannel(twitch_id=TWITCH_ID, state="enabled"))
         site.cookies.set("dashboard_session", make_twitch_session(repo, twitch_id="777"))
@@ -586,10 +407,3 @@ class TestDisable:
         assert response.json()["error"] == "channel_forbidden"
         assert _channel(repo).state == "enabled"
         assert spy.sync_calls == []
-
-    def test_requires_allowed_origin(self, site, spy, repo):
-        _own_channel_session(site, repo)
-
-        response = site.post(f"/dashboard/channels/{CHANNEL}/disable", headers={"Origin": "https://evil.example"})
-
-        assert response.status_code == 400

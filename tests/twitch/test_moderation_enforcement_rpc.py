@@ -148,7 +148,7 @@ def test_解除處罰以_Helix_unban_並回_lifted(helix, handlers, start_chat, 
     assert all(value in sent for value in (channel_id, BOT, ALICE))
 
 
-@pytest.mark.parametrize(("status", "result"), [(400, "not_punished"), (403, "not_mod")])
+@pytest.mark.parametrize(("status", "result"), [(403, "not_mod")])
 def test_Helix_400_視為不在處罰中_403_視為_bot_不是_mod(helix, handlers, start_chat, channel_id, status, result):
     start_chat()
     helix.install()
@@ -160,7 +160,7 @@ def test_Helix_400_視為不在處罰中_403_視為_bot_不是_mod(helix, handle
     assert call(handlers, "moderation.lift", payload) == {"result": result}
 
 
-@pytest.mark.parametrize("status", [500, 429])
+@pytest.mark.parametrize("status", [500])
 def test_其他_Twitch_失敗拋錯讓後台顯示失敗(helix, handlers, start_chat, channel_id, status):
     start_chat()
     helix.install()

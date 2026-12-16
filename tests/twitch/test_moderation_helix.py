@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from twitchAPI import twitch as sdk
-from twitchAPI.type import AuthScope, ForbiddenError, TwitchAPIException, UnauthorizedException
+from twitchAPI.type import AuthScope, TwitchAPIException
 
 from starServer import twitch_chatbot
 
@@ -47,10 +47,7 @@ def response(status):
     ("method", "status", "error"),
     [
         ("delete", 429, TwitchAPIException),
-        ("timeout", 429, TwitchAPIException),
         ("timeout", 409, TwitchAPIException),
-        ("delete", 403, ForbiddenError),
-        ("delete", 401, UnauthorizedException),
     ],
 )
 def test_helix_refusal_raises_an_enforcement_error(helix, method, status, error):

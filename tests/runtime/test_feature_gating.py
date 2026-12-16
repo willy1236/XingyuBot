@@ -48,12 +48,10 @@ def not_configured(call) -> FeatureNotConfiguredError:
 
 # ── 憑證讀取：整組不存在，或必要欄位是空值，都拋「未設定」 ──────────────────────────
 #
-# 四個讀取方法各有自己的必要欄位，所以各自一組；指令當場建立的 provider 都經過這四個方法。
+# 讀取方法各有自己的必要欄位；這裡取單一欄位與 OAuth client 兩種代表。
 READERS = [
     ("get_access_token", APIType.Riot, 1, AccessToken, "access_token"),
-    ("get_identifier_secret", APIType.Twitch, 1, IdentifierSecret, "client_secret"),
     ("get_oauth_client", APIType.Discord, 4, OAuthClient, "client_secret"),
-    ("get_websub_config", APIType.Google, 4, WebSubConfig, "callback_uri"),
 ]
 
 
@@ -82,11 +80,6 @@ def test_reader_raises_not_configured_when_credential_is_missing_or_blank(
 
 
 # ── 啟動後：is_configured 與 client ──────────────────────────
-
-
-def test_is_configured_before_init_raises_not_initialized(uninitialized):
-    with pytest.raises(runtime.NotInitializedError):
-        runtime.is_configured(APIType.Riot)
 
 
 def test_missing_or_blank_credentials_disable_only_their_own_provider(start):

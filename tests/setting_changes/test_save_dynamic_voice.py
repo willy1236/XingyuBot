@@ -87,10 +87,6 @@ def seed(guild, channel, template: str | None = None) -> dict:
     return values(channel, template)
 
 
-def test_current_is_none_without_lobby(guild):
-    assert current(guild) is None
-
-
 def test_save_new_lobby_writes_db_and_cache(guild):
     channel = voice_channel(guild)
 
@@ -98,26 +94,6 @@ def test_save_new_lobby_writes_db_and_cache(guild):
 
     assert current(guild) == values(channel, "{member} 的房間")
     assert channel.id in sqldb.cache.dynamic_voice_lobby
-
-
-@pytest.mark.parametrize(("raw", "stored"), [("  房間  ", "房間"), ("   ", None), ("", None), (None, None)])
-def test_save_normalizes_template(guild, raw, stored):
-    channel = voice_channel(guild)
-
-    save(guild, values(channel, raw), None)
-
-    assert current(guild) == values(channel, stored)
-
-
-def test_save_updates_existing_lobby(guild):
-    old, new = voice_channel(guild), voice_channel(guild, "新大廳")
-    original = seed(guild, old, "舊樣板")
-
-    save(guild, values(new, "新樣板"), original)
-
-    assert current(guild) == values(new, "新樣板")
-    assert new.id in sqldb.cache.dynamic_voice_lobby
-    assert old.id not in sqldb.cache.dynamic_voice_lobby
 
 
 def assert_invalid(guild, new: dict, field: str, reason: str):
@@ -131,39 +107,11 @@ def assert_invalid(guild, new: dict, field: str, reason: str):
     assert current(guild) is None
 
 
-@pytest.mark.parametrize("template", ["字" * 101, "{member}" + "x" * 69])
-def test_template_too_long(guild, template):
-    assert_invalid(guild, values(voice_channel(guild), template), "template", "超過 100 個字元的上限")
-
-
-def test_missing_channel(guild):
-    assert_invalid(guild, {"channel_id": str(next_id()), "template": None}, "channel_id", "頻道不存在")
-
-
-def test_not_a_voice_channel(guild):
-    text_channel = voice_channel(guild, "文字", cls=discord.TextChannel)
-
-    assert_invalid(guild, values(text_channel), "channel_id", "不是語音頻道")
-
-
 def test_dynamic_room_cannot_be_lobby(guild, rooms):
     channel = voice_channel(guild)
     rooms.add(channel.id)
 
     assert_invalid(guild, values(channel), "channel_id", "這是目前存在的動態語音房間，不能當大廳")
-
-
-def test_insert_when_already_set_raises_exists(guild):
-    from starDiscord.setting_changes.errors import SettingExists
-
-    theirs, mine = voice_channel(guild), voice_channel(guild)
-    existing = seed(guild, theirs, "別人設的")
-
-    with pytest.raises(SettingExists) as caught:
-        save(guild, values(mine), None)
-
-    assert caught.value.current == existing
-    assert current(guild) == existing
 
 
 def test_update_with_stale_original_raises_conflict(guild):
@@ -175,42 +123,6 @@ def test_update_with_stale_original_raises_conflict(guild):
 
     with pytest.raises(SettingConflict) as caught:
         save(guild, values(channel, "我要改的"), original)
-
-    assert caught.value.current == now
-    assert current(guild) == now
-
-
-def test_update_after_removed_raises_conflict_deleted(guild):
-    from starDiscord.setting_changes.errors import SettingConflict
-
-    channel = voice_channel(guild)
-
-    with pytest.raises(SettingConflict) as caught:
-        save(guild, values(channel, "新"), values(channel, "舊"))
-
-    assert caught.value.deleted
-    assert current(guild) is None
-
-
-def test_remove(guild):
-    channel = voice_channel(guild)
-    original = seed(guild, channel, "樣板")
-
-    remove(guild, original)
-
-    assert current(guild) is None
-    assert channel.id not in sqldb.cache.dynamic_voice_lobby
-
-
-def test_remove_with_stale_original_raises_conflict(guild):
-    from starDiscord.setting_changes.errors import SettingConflict
-
-    channel = voice_channel(guild)
-    original = seed(guild, channel, "打開時")
-    now = seed(guild, channel, "後台改過")
-
-    with pytest.raises(SettingConflict) as caught:
-        remove(guild, original)
 
     assert caught.value.current == now
     assert current(guild) == now

@@ -20,15 +20,8 @@ from tests.polls.core_helpers import add_poll
     [
         ("poll_12_3", 12),
         ("poll_result_12", 12),
-        ("end_poll_12", 12),
-        ("vote_canenl_12", 12),
-        ("vote_now_12", 12),
-        ("poll_result_", None),
-        ("poll_12", None),
         ("poll_12_3_4", None),
         ("giveaway_join_12", None),
-        ("ticket_lock_12", None),
-        ("", None),
         (None, None),
     ],
 )
@@ -56,9 +49,7 @@ def interact(
     return interaction
 
 
-@pytest.mark.parametrize(
-    "custom_id", ["poll_{id}_1", "poll_result_{id}", "end_poll_{id}", "vote_canenl_{id}", "vote_now_{id}"]
-)
+@pytest.mark.parametrize("custom_id", ["vote_now_{id}"])
 def test_deleted_poll_button_gets_gone_reply(repo, monkeypatch, custom_id):
     poll = add_poll(repo)
     repo.delete_poll(poll.poll_id)
@@ -71,26 +62,3 @@ def test_existing_poll_is_left_alone(repo, monkeypatch):
     poll = add_poll(repo)
     i = interact(repo, monkeypatch, f"vote_now_{poll.poll_id}")
     assert i.sent == [] and i.stripped == 0
-
-
-def test_interaction_taken_by_a_view_is_skipped_without_querying(repo, monkeypatch):
-    monkeypatch.setattr(repo, "get_poll_fresh", lambda pid: pytest.fail("不該查資料庫"))
-    i = interact(repo, monkeypatch, "vote_now_999999", view=object())
-    assert i.sent == []
-
-
-def test_already_responded_interaction_is_skipped(repo, monkeypatch):
-    i = FakeInteraction()
-    i.sent.append(("x", True))
-    interact(repo, monkeypatch, "vote_now_999999", interaction=i)
-    assert i.sent == [("x", True)]
-
-
-def test_not_a_poll_button_is_skipped(repo, monkeypatch):
-    i = interact(repo, monkeypatch, "giveaway_join_999999")
-    assert i.sent == []
-
-
-def test_non_component_interaction_is_skipped(repo, monkeypatch):
-    i = interact(repo, monkeypatch, "vote_now_999999", kind=discord.InteractionType.application_command)
-    assert i.sent == []

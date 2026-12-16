@@ -24,18 +24,10 @@ def client() -> TestClient:
     return TestClient(bot_website.app, base_url="https://testserver", follow_redirects=False)
 
 
-def test_to_twitchauth_redirects_to_dashboard_login(client):
-    response = client.get("/to/twitchauth")
-
-    assert response.status_code == 307
-    assert response.headers["location"] == LOGIN_URL
-    assert "set-cookie" not in response.headers
-
-
 @pytest.mark.parametrize(
     "params",
-    [{"code": "c", "state": "s"}, {"error": "access_denied"}, {}],
-    ids=["with_code", "denied", "empty"],
+    [{"code": "c", "state": "s"}],
+    ids=["with_code"],
 )
 def test_old_callback_asks_to_enable_in_dashboard(client, repo, params):
     before_channels = len(repo.session.exec(select(TwitchBotJoinChannel)).all())

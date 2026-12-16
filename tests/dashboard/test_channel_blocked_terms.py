@@ -57,24 +57,7 @@ def audit_entries(host, kind="blocked_term"):
     return [entry for entry in host.get("audit").json()["entries"] if entry["target_kind"] == kind]
 
 
-def term_id_of(twitch, text):
-    (term_id,) = (key for key, value in twitch.terms.items() if value == text)
-    return term_id
-
-
 # ---- 查看 ----
-
-
-def test_在_Twitch_創作者後台新增的詞重新載入後台就看得到(host, bot, twitch):
-    twitch.terms["t-1"] = "創作者後台加的"
-
-    response = host.get("blocked-terms")
-
-    assert response.status_code == 200, response.text
-    assert "創作者後台加的" in str(response.json())
-
-    twitch.terms["t-2"] = "之後又加的"
-    assert "之後又加的" in str(host.get("blocked-terms").json())
 
 
 # ---- 新增與刪除 ----
@@ -105,60 +88,10 @@ def test_在後台刪除後_Twitch_清單不再有該詞並記修改紀錄(host,
     assert "要刪" in str(entry["before"])
 
 
-def test_新增與刪除都留在修改紀錄(host, bot, twitch):
-    assert host.post("blocked-terms", json={"text": "壞詞"}).is_success
-    assert host.delete(f"blocked-terms/{term_id_of(twitch, '壞詞')}").is_success
-    assert [entry["action"] for entry in audit_entries(host)] == ["delete", "create"]
-
-
 # ---- bot 不是 mod ----
 
 
-def test_bot_不是頻道_mod_時查看回_409_不給清單(host, bot, twitch):
-    twitch.terms["t-1"] = "不該露出"
-    twitch.status = 403
-
-    response = host.get("blocked-terms")
-
-    assert (response.status_code, response.json()["error"]) == (409, "bot_not_mod")
-    assert "不該露出" not in response.text
-
-
-def test_bot_不是頻道_mod_時新增與刪除回_409_且不寫修改紀錄(host, bot, twitch):
-    twitch.status = 403
-
-    added = host.post("blocked-terms", json={"text": "壞詞"})
-    deleted = host.delete("blocked-terms/t-1")
-
-    assert [(r.status_code, r.json()["error"]) for r in (added, deleted)] == [(409, "bot_not_mod")] * 2
-    assert audit_entries(host) == []
-
-
 # ---- bot 離線 ----
-
-
-def test_bot_離線時查看回_503_恢復後重試成功(host, bot, twitch):
-    twitch.terms["t-1"] = "壞詞"
-    bot.online = False
-
-    response = host.get("blocked-terms")
-    assert (response.status_code, response.json()["error"]) == (503, "bot_offline")
-
-    bot.online = True
-    retry = host.get("blocked-terms")
-    assert retry.status_code == 200 and "壞詞" in str(retry.json())
-
-
-def test_bot_離線時新增與刪除回_503_且不寫修改紀錄(host, bot, twitch):
-    twitch.terms["t-1"] = "留著"
-    bot.online = False
-
-    added = host.post("blocked-terms", json={"text": "壞詞"})
-    deleted = host.delete("blocked-terms/t-1")
-
-    assert [(r.status_code, r.json()["error"]) for r in (added, deleted)] == [(503, "bot_offline")] * 2
-    assert audit_entries(host) == []
-    assert twitch.terms == {"t-1": "留著"}
 
 
 # ---- 權限 ----

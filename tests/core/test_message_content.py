@@ -38,18 +38,6 @@ def with_embed(**kw) -> MessageContent:
     return MessageContent(embed=EmbedContent(**kw))
 
 
-def test_empty_needs_something():
-    assert paths(MessageContent()) == ["content"]
-    assert paths(MessageContent(content="   ")) == ["content"]
-    assert paths(MessageContent(content="hi")) == []
-    assert paths(with_embed(title="t")) == []
-
-
-def test_only_color_or_timestamp_counts_as_empty():
-    assert paths(with_embed(color=5, extra={"timestamp": "now"})) == ["content"]
-    assert paths(MessageContent(content="hi", embed=EmbedContent(color=5))) == []
-
-
 @pytest.mark.parametrize(
     ("make", "path", "limit"),
     [
@@ -80,50 +68,6 @@ def test_total_limit():
     assert 256 + 4096 + 1700 > EMBED_TOTAL_MAX
     assert paths(c) == ["embed"]
     assert paths(with_embed(title="t" * 256, description="d" * 4096, footer=EmbedFooter(text="f" * 1648))) == []
-
-
-def test_urls_and_color_and_extra():
-    c = with_embed(
-        title="t",
-        url="javascript:alert(1)",
-        image_url="ftp://x/y.png",
-        thumbnail_url="https://ok/y.png",
-        color=0x1000000,
-        extra={"timestamp": "bad", "other": 1},
-    )
-    assert sorted(paths(c)) == sorted(
-        ["embed.url", "embed.image_url", "embed.color", "embed.extra.timestamp", "embed.extra.other"]
-    )
-    assert paths(with_embed(title="t", color=0xFFFFFF, extra={"timestamp": "2026-01-01T00:00:00+00:00"})) == []
-
-
-def test_to_send_kwargs_drops_empty_embed():
-    assert to_send_kwargs(MessageContent(content="hi", embed=EmbedContent(color=5))) == {"content": "hi", "embeds": []}
-    assert to_send_kwargs(with_embed(title="t"))["content"] is None
-
-
-def test_to_send_kwargs_builds_embed():
-    c = with_embed(
-        title="t",
-        url="https://a.b",
-        color=0x123456,
-        fields=[EmbedField(name="n", value="v", inline=True)],
-        image_url="https://a.b/i.png",
-        footer=EmbedFooter(text="f"),
-    )
-    d = to_send_kwargs(c)["embeds"][0].to_dict()
-    assert d["title"] == "t" and d["url"] == "https://a.b" and d["color"] == 0x123456
-    assert d["fields"] == [{"name": "n", "value": "v", "inline": True}]
-    assert d["image"]["url"] == "https://a.b/i.png" and d["footer"]["text"] == "f"
-    assert "timestamp" not in d
-
-
-def test_timestamp_now_and_fixed():
-    before = datetime.now(UTC)
-    now_embed = to_send_kwargs(with_embed(title="t", extra={"timestamp": "now"}))["embeds"][0]
-    assert now_embed.timestamp is not None and now_embed.timestamp >= before
-    fixed = to_send_kwargs(with_embed(title="t", extra={"timestamp": "2026-01-01T00:00:00+00:00"}))["embeds"][0]
-    assert fixed.timestamp == datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def fake_message(content="", embeds=(), attachments=()):

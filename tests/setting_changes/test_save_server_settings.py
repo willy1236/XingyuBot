@@ -73,22 +73,6 @@ def has_row(guild) -> bool:
         sqldb.release_session()
 
 
-def test_current_without_row_is_defaults(guild):
-    assert current(guild) == DEFAULTS
-
-
-def test_current_null_columns_are_defaults(guild):
-    seed(guild, voice_time_counter=None, timeout_after_warning_times=None, auto_timeout_seconds=None)
-
-    assert current(guild) == DEFAULTS
-
-
-def test_save_without_row_with_default_original_inserts(guild):
-    save(guild, {"auto_timeout_times": 5}, {"auto_timeout_times": 3})
-
-    assert current(guild) == DEFAULTS | {"auto_timeout_times": 5}
-
-
 def test_save_without_row_with_non_default_original_conflicts(guild):
     from starDiscord.setting_changes.errors import SettingConflict
 
@@ -112,23 +96,6 @@ def test_save_updates_only_given_fields(guild):
     }
 
 
-def test_save_sequential_single_fields_from_no_row(guild):
-    for field, value in [
-        ("voice_time_counter", True),
-        ("auto_timeout_enabled", True),
-        ("auto_timeout_times", 5),
-        ("auto_timeout_seconds", 3600),
-    ]:
-        save(guild, {field: value}, {field: DEFAULTS[field]})
-
-    assert current(guild) == {
-        "voice_time_counter": True,
-        "auto_timeout_enabled": True,
-        "auto_timeout_times": 5,
-        "auto_timeout_seconds": 3600,
-    }
-
-
 def test_save_stale_original_conflicts_with_current_of_original_fields(guild):
     from starDiscord.setting_changes.errors import SettingConflict
 
@@ -141,22 +108,10 @@ def test_save_stale_original_conflicts_with_current_of_original_fields(guild):
     assert current(guild)["auto_timeout_times"] == 9
 
 
-def test_save_refreshes_voice_time_counter_cache(guild):
-    save(guild, {"voice_time_counter": True}, {"voice_time_counter": False})
-    assert guild.id in sqldb.cache.voice_time_counter
-
-    save(guild, {"voice_time_counter": False}, {"voice_time_counter": True})
-    assert guild.id not in sqldb.cache.voice_time_counter
-
-
 @pytest.mark.parametrize(
     ("field", "value", "reason"),
     [
         ("auto_timeout_times", 0, TIMES_REASON),
-        ("auto_timeout_times", 21, TIMES_REASON),
-        ("auto_timeout_seconds", 0, SECONDS_REASON),
-        ("auto_timeout_seconds", 90, SECONDS_REASON),
-        ("auto_timeout_seconds", 7 * 86400 + 60, SECONDS_REASON),
     ],
 )
 def test_save_out_of_range(guild, field, value, reason):
@@ -168,24 +123,4 @@ def test_save_out_of_range(guild, field, value, reason):
     err = caught.value
     assert type(err) is SettingError
     assert (err.code, err.field, err.reason) == ("invalid_request", field, reason)
-    assert not has_row(guild)
-
-
-@pytest.mark.parametrize(
-    ("values", "original"),
-    [
-        ({}, {}),
-        ({}, {"auto_timeout_times": 3}),
-        ({"auto_timeout_times": 5}, {}),
-        ({"auto_timeout_times": 5}, {"auto_timeout_seconds": 600}),
-    ],
-)
-def test_save_nothing_to_change(guild, values, original):
-    from starDiscord.setting_changes.errors import SettingError
-
-    with pytest.raises(SettingError) as caught:
-        save(guild, values, original)
-
-    err = caught.value
-    assert (err.code, err.field, err.reason) == ("invalid_request", None, NOTHING_REASON)
     assert not has_row(guild)

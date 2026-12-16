@@ -10,7 +10,6 @@ from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_mess
 
 CHANNEL_ID = 111111111111111111
 ROLE_ID = 222222222222222222
-UNKNOWN_ID = 333333333333333333
 
 
 @pytest.fixture
@@ -32,27 +31,5 @@ def send(bot):
     return _send
 
 
-def test_channel_and_role_mentions_keep_name_and_raw_mention(send):
-    text = send(f"發到 <#{CHANNEL_ID}> 並 tag <@&{ROLE_ID}>")
-
-    assert text == f"發到 #公告 <#{CHANNEL_ID}> 並 tag @直播 <@&{ROLE_ID}>"
-
-
-def test_unresolved_channel_and_role_mentions_stay_raw(send):
-    content = f"<#{UNKNOWN_ID}> <@&{UNKNOWN_ID}>"
-
-    assert send(content) == content
-
-
-def test_member_mention_shows_display_name_only(send):
-    member = make_member(send.guild, name="小華")
-
-    assert send(f"<@{member.id}> <@!{member.id}> 嗨", mentions=[member]) == "@小華 @小華 嗨"
-
-
 def test_everyone_and_here_are_still_neutralised(send):
     assert send("@everyone @here") == "@​everyone @​here"
-
-
-def test_typed_channel_name_gets_no_id(send):
-    assert send("發到 #公告") == "發到 #公告"

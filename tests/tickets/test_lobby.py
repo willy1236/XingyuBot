@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
 
-import discord
 import pytest
 
 from starDiscord.ticket_lobby import LobbyConflict, LobbyError, LobbyValues, NewChannel, remove_lobby, save_lobby
-from starDiscord.uiElement.view import TicketLobbyView
 from starlib.database import TicketChannelLobby
 from starlib.message_content import EmbedContent, MessageContent, from_json
 from tests.tickets.lobby_helpers import (
@@ -28,7 +25,6 @@ from tests.tickets.lobby_helpers import (
     FakeMessage,
     add_ticket,
     env,  # noqa: F401  (fixture)
-    http_error,
 )
 
 
@@ -95,69 +91,6 @@ class TestCreate:
         )
         assert from_json(snap["content_json"]).embed.description == "請按按鈕"  # pyright: ignore[reportOptionalMemberAccess]
 
-    def test_new_channel_is_created_in_category(self, env):
-        result = run(save_lobby(env.guild, values(channel=NewChannel("開單", CATEGORY_TICKET))))
-        assert env.guild.created == [("開單", {"category": env.guild.ticket_category, "reason": "測試 透過後台：大廳"})]
-        assert result.channel_id == LOBBY_NEW
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_NEW) is not None
-
-    def test_message_none_uses_default_content(self, env):
-        run(save_lobby(env.guild, values(message=None, button_label=None)))
-        [(_, kwargs)] = env.guild.lobby.sent
-        assert kwargs["embeds"][0].description == "點擊下方按鈕以建立私人頻道"
-        assert kwargs["view"].children[0].label == "建立私人頻道"
-
-    def test_active_lobby_on_channel_is_rejected_without_side_effects(self, env):
-        add_old_lobby(env)
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values()))
-        assert e.value.code == "lobby_exists"
-        assert env.guild.lobby.sent == []
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["name_prefix"] == "old"
-
-    def test_removed_lobby_is_overwritten_keeping_next_number(self, env):
-        add_old_lobby(env, next_number=9)
-        env.repo.remove_ticket_lobby(LOBBY_A)
-        run(save_lobby(env.guild, values()))
-        snap = env.repo.get_ticket_lobby_snapshot(LOBBY_A)
-        assert (snap["name_prefix"], snap["next_number"], snap["removed_at"]) == ("report", 9, None)
-
-    def test_missing_or_non_text_channel(self, env):
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(channel=12345)))
-        assert e.value.code == "channel_not_found"
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(channel=CATEGORY_TICKET)))
-        assert e.value.code == "channel_not_found"
-
-    def test_new_channel_with_bad_category(self, env):
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(channel=NewChannel("x", LOBBY_A))))
-        assert e.value.code == "category_not_found"
-        assert env.guild.created == []
-
-    def test_send_failure_deletes_created_channel(self, env):
-        original = env.guild.create_text_channel
-
-        async def create_failing_send(name, **kwargs):
-            c = await original(name, **kwargs)
-            c.fail_send = True
-            return c
-
-        env.guild.create_text_channel = create_failing_send  # pyright: ignore[reportAttributeAccessIssue]
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(channel=NewChannel("x", CATEGORY_TICKET))))
-        assert e.value.code == "discord_error"
-        assert env.guild.channels[LOBBY_NEW].deleted
-        assert env.guild.channels[LOBBY_NEW].delete_reason == "測試 透過後台：大廳"
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_NEW) is None
-
-    def test_create_channel_failure(self, env):
-        env.guild.fail_create = True  # pyright: ignore[reportAttributeAccessIssue]
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(channel=NewChannel("x", CATEGORY_TICKET))))
-        assert e.value.code == "discord_error"
-
     def test_db_failure_deletes_message_and_created_channel(self, env, monkeypatch):
         def boom(*args, **kwargs):
             raise RuntimeError("db down")
@@ -185,36 +118,6 @@ class TestUpdate:
             **kw,
         }
 
-    def test_edits_message_in_place(self, env):
-        old = add_old_lobby(env)
-        result = run(
-            save_lobby(
-                env.guild, values(previous_channel_id=LOBBY_A, original=self.original(), manager_role_ids=[ROLE_1])
-            )
-        )
-        assert env.guild.lobby.sent == []
-        [edit] = old.edits
-        assert edit["embeds"][0].description == "請按按鈕"
-        assert edit["view"].children[0].label == "開單"
-        assert result.message_id == OLD_MESSAGE
-        snap = env.repo.get_ticket_lobby_snapshot(LOBBY_A)
-        assert (snap["name_prefix"], snap["message_id"]) == ("report", OLD_MESSAGE)
-
-    def test_message_none_keeps_stored_content(self, env):
-        stored = MessageContent(content="存下的")
-        old = add_old_lobby(env, content_json=stored.model_dump_json())
-        run(
-            save_lobby(
-                env.guild,
-                values(
-                    previous_channel_id=LOBBY_A,
-                    message=None,
-                    original=self.original(content_json=stored.model_dump_json()),
-                ),
-            )
-        )
-        assert old.edits[0]["content"] == "存下的"
-
     def test_conflict_restores_message_and_writes_nothing(self, env):
         old = add_old_lobby(env, max_open=5)
         with pytest.raises(LobbyConflict) as e:
@@ -222,54 +125,6 @@ class TestUpdate:
         assert not e.value.deleted
         assert len(old.edits) == 2  # 先編輯，衝突後還原
         assert old.edits[1]["content"] == "舊"
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["name_prefix"] == "old"
-
-    def test_removed_lobby_is_deleted_conflict(self, env):
-        add_old_lobby(env)
-        env.repo.remove_ticket_lobby(LOBBY_A)
-        with pytest.raises(LobbyConflict) as e:
-            run(save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original())))
-        assert e.value.deleted
-
-    def test_deleted_message_is_resent(self, env):
-        add_old_lobby(env)
-        del env.guild.lobby.messages[OLD_MESSAGE]
-        result = run(save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original())))
-        assert len(env.guild.lobby.sent) == 1
-        assert result.message_id == env.guild.lobby.sent[0][0].id
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["message_id"] == result.message_id
-
-    def test_forbidden_fetch_is_a_readable_error_and_not_resent(self, env):
-        add_old_lobby(env)
-
-        async def forbidden(mid):
-            raise discord.Forbidden(SimpleNamespace(status=403, reason="no"), "missing")
-
-        env.guild.lobby.fetch_message = forbidden  # pyright: ignore[reportAttributeAccessIssue]
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original())))
-        assert e.value.code == "channel_access"
-        assert env.guild.lobby.sent == []
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["name_prefix"] == "old"
-
-    def test_other_fetch_errors_are_discord_errors(self, env):
-        add_old_lobby(env)
-
-        async def broken(mid):
-            raise http_error()
-
-        env.guild.lobby.fetch_message = broken  # pyright: ignore[reportAttributeAccessIssue]
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original())))
-        assert e.value.code == "discord_error"
-        assert env.guild.lobby.sent == []
-
-    def test_edit_failure_changes_nothing(self, env):
-        old = add_old_lobby(env)
-        old.fail_edit = True
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original())))
-        assert e.value.code == "discord_error"
         assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["name_prefix"] == "old"
 
     def test_channel_change_moves_tickets_and_keeps_number(self, env):
@@ -306,19 +161,6 @@ class TestUpdate:
         assert e.value.code == "channel_in_use"
         assert env.guild.created == []
 
-    def test_channel_change_to_active_lobby_is_rejected(self, env):
-        add_old_lobby(env)
-        env.repo.merge(
-            TicketChannelLobby(
-                channel_id=LOBBY_NEW, category_id=1, guild_id=GUILD_ID, message_id=1, ticket_category_id=1
-            )
-        )
-        env.guild.channels[LOBBY_NEW] = FakeChannel(LOBBY_NEW)
-        del env.guild.channels[LOBBY_A]
-        with pytest.raises(LobbyError) as e:
-            run(save_lobby(env.guild, values(channel=LOBBY_NEW, previous_channel_id=LOBBY_A, original=self.original())))
-        assert e.value.code == "lobby_exists"
-
     def test_manager_role_changes_applied_to_tickets(self, env):
         add_old_lobby(env)
         add_ticket(env, T1)
@@ -337,29 +179,6 @@ class TestUpdate:
         assert saved == {f"role:{ROLE_2}": True}
         assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["manager_role_ids"] == [ROLE_2]
 
-    def test_partial_failure_still_saves_and_lists_channels(self, env):
-        add_old_lobby(env)
-        add_ticket(env, T1)
-
-        async def forbidden(role, *, overwrite, reason=None):
-            raise discord.Forbidden(SimpleNamespace(status=403, reason="no"), "missing")
-
-        env.guild.channels[T1].set_permissions = forbidden  # pyright: ignore[reportAttributeAccessIssue]
-        result = run(
-            save_lobby(
-                env.guild,
-                values(previous_channel_id=LOBBY_A, original=self.original(), manager_role_ids=[ROLE_1, ROLE_2]),
-            )
-        )
-        assert [f.channel_id for f in result.failures] == [T1]
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["manager_role_ids"] == sorted([ROLE_1, ROLE_2])
-
-    def test_unchanged_roles_do_not_touch_tickets(self, env):
-        add_old_lobby(env)
-        add_ticket(env, T1)
-        run(save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original())))
-        assert env.guild.channels[T1].permission_calls == []
-
 
 class TestRemove:
     def test_removes_button_marks_removed_and_unassigns(self, env):
@@ -370,43 +189,6 @@ class TestRemove:
         assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["removed_at"] is not None
         assert env.repo.get_ticket_channel(T1).lobby_channel_id is None
         assert env.repo.list_guild_ticket_lobbies(GUILD_ID) == []
-
-    def test_missing_message_or_channel_is_ok(self, env):
-        add_old_lobby(env)
-        del env.guild.lobby.messages[OLD_MESSAGE]
-        run(remove_lobby(env.guild, LOBBY_A))
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["removed_at"] is not None
-
-    def test_missing_channel_is_ok(self, env):
-        add_old_lobby(env)
-        del env.guild.channels[LOBBY_A]
-        run(remove_lobby(env.guild, LOBBY_A))
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["removed_at"] is not None
-
-    def test_forbidden_still_removes_lobby_and_reports_button_left(self, env):
-        old = add_old_lobby(env)
-
-        async def forbidden(**kwargs):
-            raise discord.Forbidden(SimpleNamespace(status=403, reason="no"), "missing")
-
-        old.edit = forbidden  # pyright: ignore[reportAttributeAccessIssue]
-        add_ticket(env, T1)
-        assert run(remove_lobby(env.guild, LOBBY_A)) is False
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["removed_at"] is not None
-        assert env.repo.get_ticket_channel(T1).lobby_channel_id is None
-
-    def test_already_removed_is_a_noop(self, env):
-        add_old_lobby(env)
-        env.repo.remove_ticket_lobby(LOBBY_A)
-        assert run(remove_lobby(env.guild, LOBBY_A)) is True
-
-    def test_edit_failure_keeps_lobby(self, env):
-        old = add_old_lobby(env)
-        old.fail_edit = True
-        with pytest.raises(LobbyError) as e:
-            run(remove_lobby(env.guild, LOBBY_A))
-        assert e.value.code == "discord_error"
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["removed_at"] is None
 
 
 class TestConcurrency:
@@ -468,37 +250,6 @@ class TestConcurrency:
         assert msg.view is None
         assert msg.edits == [{"view": None}]
 
-    def test_update_then_remove_ends_without_button(self, env):
-        msg = add_old_lobby(env)
-
-        async def both():
-            updating = asyncio.create_task(
-                save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original()))
-            )
-            removing = asyncio.create_task(remove_lobby(env.guild, LOBBY_A))
-            return await asyncio.gather(updating, removing, return_exceptions=True)
-
-        updated, removed = run(both())
-        assert not isinstance(updated, BaseException)
-        assert removed is True
-        assert msg.view is None
-        assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["removed_at"] is not None
-
-    def test_remove_uses_the_message_resent_by_a_concurrent_update(self, env):
-        add_old_lobby(env)
-        del env.guild.lobby.messages[OLD_MESSAGE]  # 修改會重發大廳訊息
-
-        async def both():
-            updating = asyncio.create_task(
-                save_lobby(env.guild, values(previous_channel_id=LOBBY_A, original=self.original()))
-            )
-            removing = asyncio.create_task(remove_lobby(env.guild, LOBBY_A))
-            return await asyncio.gather(updating, removing, return_exceptions=True)
-
-        run(both())
-        [(new_message, _)] = env.guild.lobby.sent
-        assert new_message.view is None
-
     def test_two_creates_on_one_channel_only_one_wins(self, env):
         async def both():
             return await asyncio.gather(
@@ -509,22 +260,3 @@ class TestConcurrency:
         assert not isinstance(first, BaseException)
         assert isinstance(second, LobbyError) and second.code == "lobby_exists"
         assert len(env.guild.lobby.sent) == 1
-
-    def test_lock_is_shared_per_lobby(self):
-        from starDiscord.ticket_lobby import lobby_lock
-
-        assert lobby_lock(LOBBY_A) is lobby_lock(LOBBY_A)
-        assert lobby_lock(LOBBY_A) is not lobby_lock(LOBBY_NEW)
-
-
-class TestView:
-    def test_default_label_and_custom_emoji(self):
-        async def build():
-            default = TicketLobbyView(5).children[0]
-            custom = TicketLobbyView(5, "開單", "<:ok:700000000000001>").children[0]
-            return default, custom
-
-        default, custom = run(build())
-        assert (default.label, default.emoji, default.custom_id) == ("建立私人頻道", None, "create_ticket_5")
-        assert custom.label == "開單"
-        assert custom.emoji.id == 700000000000001

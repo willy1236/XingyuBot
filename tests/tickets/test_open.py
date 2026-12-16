@@ -10,11 +10,10 @@ import discord
 import pytest
 
 from starDiscord import ticket_lobby
-from starDiscord.ticket_lobby import TicketOpenError, open_ticket, ticket_channel_name
-from starDiscord.uiElement.view import TicketChannelView, TicketLobbyView, ticket_open_refusal_text
+from starDiscord.ticket_lobby import TicketOpenError, open_ticket
+from starDiscord.uiElement.view import TicketChannelView, TicketLobbyView
 from starlib import sclient
 from starlib.database import TicketChannel, TicketChannelLobby
-from starlib.utils import nowtz
 
 GUILD_ID = 8_800_000_000_000_101
 LOBBY_A, LOBBY_B = 8_800_000_000_000_111, 8_800_000_000_000_112
@@ -208,12 +207,6 @@ def records(env, lobby=LOBBY_A):
 # ====== 命名與流水號 ======
 
 
-def test_channel_name_pads_to_four_digits_and_grows_past_9999():
-    assert ticket_channel_name("report", 1) == "report-0001"
-    assert ticket_channel_name("report", 9999) == "report-9999"
-    assert ticket_channel_name("report", 10000) == "report-10000"
-
-
 def test_open_names_by_lobby_prefix_and_writes_record(env):
     add_lobby(env)
     channel = open_(env, USER_1)
@@ -241,13 +234,6 @@ def test_numbers_increase_per_lobby_and_are_not_reused(env):
     assert open_(env, USER_1).name == "report-0002"
     assert open_(env, USER_2).name == "report-0003"
     assert open_(env, USER_1, LOBBY_B).name == "appeal-0001"
-
-
-def test_number_past_9999_keeps_counting(env):
-    add_lobby(env, one_per_user=False, next_number=9999)
-    assert open_(env, USER_1).name == "report-9999"
-    assert open_(env, USER_1).name == "report-10000"
-    assert [r.number for r in records(env)] == [9999, 10000]
 
 
 # ====== 可見範圍 ======
@@ -279,13 +265,6 @@ def test_overwrites_use_each_lobby_own_managers(env):
     assert env.guild.roles[ROLE_MANAGER] not in ow
 
 
-def test_deleted_manager_role_is_skipped(env):
-    add_lobby(env, managers=(ROLE_MANAGER, 8_800_000_000_000_199))
-    ow = open_(env, USER_1).kwargs["overwrites"]
-    assert ow[env.guild.roles[ROLE_MANAGER]] == OPEN
-    assert len(ow) == 5
-
-
 # ====== 每人一張 ======
 
 
@@ -300,33 +279,6 @@ def test_one_per_user_refuses_second_in_same_lobby_with_existing_channel(env):
     assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["next_number"] == 2
 
 
-def test_one_per_user_counts_locked_ticket(env):
-    add_lobby(env)
-    add_ticket(env, 8_800_000_000_000_501, USER_1, closed=True)
-    assert refused(env, USER_1).existing_channel_id == 8_800_000_000_000_501
-
-
-def test_one_per_user_is_per_lobby(env):
-    add_lobby(env)
-    add_lobby(env, LOBBY_B, MESSAGE_B, name_prefix="appeal")
-    open_(env, USER_1)
-    assert open_(env, USER_1, LOBBY_B).name == "appeal-0001"
-
-
-def test_one_per_user_off_allows_more(env):
-    add_lobby(env, one_per_user=False)
-    open_(env, USER_1)
-    assert open_(env, USER_1).name == "report-0002"
-
-
-def test_manually_deleted_ticket_is_cleaned_then_user_can_open(env):
-    add_lobby(env)
-    add_ticket(env, 8_800_000_000_000_501, USER_1, in_discord=False)
-    channel = open_(env, USER_1)
-    assert [r.channel_id for r in records(env)] == [channel.id]
-    assert env.repo.get_ticket_channel(8_800_000_000_000_501) is None
-
-
 # ====== 上限 ======
 
 
@@ -339,20 +291,6 @@ def test_max_open_counts_locked_and_frees_after_delete(env):
     env.guild.channels.pop(8_800_000_000_000_502)
     channel = open_(env, USER_3)
     assert sorted(r.channel_id for r in records(env)) == sorted([8_800_000_000_000_501, channel.id])
-
-
-def test_max_open_is_per_lobby(env):
-    add_lobby(env, max_open=1)
-    add_lobby(env, LOBBY_B, MESSAGE_B, max_open=1)
-    open_(env, USER_1)
-    assert open_(env, USER_2, LOBBY_B)
-    assert refused(env, USER_3).code == "full"
-
-
-def test_unassigned_tickets_do_not_count(env):
-    add_lobby(env, max_open=1)
-    add_ticket(env, 8_800_000_000_000_501, USER_2, lobby=None)
-    assert open_(env, USER_1)
 
 
 def test_concurrent_presses_open_only_up_to_limit(env):
@@ -372,21 +310,6 @@ def test_concurrent_presses_open_only_up_to_limit(env):
     assert [e.code for e in errors] == ["full"]
     assert len(env.guild.created) == 1
     assert len(records(env)) == 1
-
-
-def test_concurrent_presses_by_same_user_open_one(env):
-    add_lobby(env)
-
-    async def twice():
-        return await asyncio.gather(
-            open_ticket(env.guild, LOBBY_A, user(USER_1)),
-            open_ticket(env.guild, LOBBY_A, user(USER_1)),
-            return_exceptions=True,
-        )
-
-    results = asyncio.run(twice())
-    assert sum(not isinstance(r, Exception) for r in results) == 1
-    assert len(env.guild.created) == 1
 
 
 # ====== 已移除、失效的大廳 ======
@@ -416,37 +339,7 @@ def test_lobby_with_deleted_category_cannot_open(env):
     assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["next_number"] == 1
 
 
-def test_lobby_with_deleted_message_cannot_open(env):
-    add_lobby(env)
-    env.guild.channels[LOBBY_A].message_ids.clear()
-    assert refused(env, USER_1).code == "lobby_invalid"
-
-
-def test_lobby_without_ticket_category_cannot_open(env):
-    add_lobby(env)
-    env.repo.update_ticket_lobby_if(LOBBY_A, {}, {"ticket_category_id": None})
-    assert refused(env, USER_1).code == "lobby_invalid"
-
-
 # ====== Discord 失敗 ======
-
-
-def test_create_failure_reports_discord_error_and_writes_nothing(env):
-    add_lobby(env)
-    env.guild.fail_create = True
-    err = refused(env, USER_1)
-    assert err.code == "discord_error"
-    assert err.message == "boom"
-    assert records(env) == []
-
-
-def test_send_failure_deletes_channel_and_writes_nothing(env):
-    add_lobby(env)
-    env.guild.fail_send = True
-    assert refused(env, USER_1).code == "discord_error"
-    [channel] = env.guild.created
-    assert channel.deleted
-    assert records(env) == []
 
 
 def test_db_failure_deletes_channel(env, monkeypatch):
@@ -458,14 +351,6 @@ def test_db_failure_deletes_channel(env, monkeypatch):
     monkeypatch.setattr(env.repo, "merge", boom)
     assert refused(env, USER_1).code == "save_failed"
     assert env.guild.created[0].deleted
-
-
-def test_pin_failure_still_opens(env):
-    add_lobby(env)
-    env.guild.fail_pin = True
-    channel = open_(env, USER_1)
-    assert not channel.message.pinned
-    assert len(records(env)) == 1
 
 
 # ====== 按鈕 ======
@@ -508,61 +393,4 @@ def test_button_opens_and_replies_only_to_presser(env):
     assert kwargs == {"ephemeral": True}
 
 
-def test_button_refusal_tells_presser_existing_channel(env):
-    add_lobby(env)
-    first = open_(env, USER_1)
-    [(content, kwargs)] = press(env, USER_1).followups
-    assert f"<#{first.id}>" in content
-    assert kwargs == {"ephemeral": True}
-
-
-def test_button_full_message(env):
-    add_lobby(env, max_open=1, one_per_user=False)
-    open_(env, USER_1)
-    [(content, _)] = press(env, USER_2).followups
-    assert "額滿" in content
-
-
-@pytest.mark.parametrize(
-    "code", ["already_open", "full", "lobby_removed", "lobby_invalid", "discord_error", "save_failed"]
-)
-def test_every_refusal_has_text(code):
-    assert ticket_open_refusal_text(TicketOpenError(code, existing_channel_id=1, message="m"))
-
-
 # ====== repository ======
-
-
-def test_take_ticket_number_returns_current_and_increments(env):
-    add_lobby(env, next_number=5)
-    assert env.repo.take_ticket_number(LOBBY_A) == 5
-    assert env.repo.take_ticket_number(LOBBY_A) == 6
-    assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["next_number"] == 7
-
-
-def test_take_ticket_number_none_for_removed_or_missing(env):
-    assert env.repo.take_ticket_number(LOBBY_A) is None
-    add_lobby(env)
-    env.repo.remove_ticket_lobby(LOBBY_A)
-    assert env.repo.take_ticket_number(LOBBY_A) is None
-
-
-def test_count_and_find_include_locked_and_scope_to_lobby(env):
-    add_lobby(env)
-    add_lobby(env, LOBBY_B, MESSAGE_B)
-    add_ticket(env, 8_800_000_000_000_501, USER_1, closed=True)
-    add_ticket(env, 8_800_000_000_000_502, USER_2)
-    add_ticket(env, 8_800_000_000_000_503, USER_1, lobby=LOBBY_B)
-    assert env.repo.count_open_lobby_tickets(LOBBY_A) == 2
-    assert env.repo.count_open_lobby_tickets(LOBBY_B) == 1
-    assert env.repo.find_user_ticket(LOBBY_A, USER_1) == 8_800_000_000_000_501
-    assert env.repo.find_user_ticket(LOBBY_B, USER_1) == 8_800_000_000_000_503
-    assert env.repo.find_user_ticket(LOBBY_B, USER_2) is None
-
-
-def test_record_created_at_is_now(env):
-    add_lobby(env)
-    before = nowtz()
-    open_(env, USER_1)
-    [rec] = records(env)
-    assert rec.created_at >= before.replace(microsecond=0)

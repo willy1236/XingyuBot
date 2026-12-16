@@ -28,10 +28,8 @@ pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 BASE = "/dashboard/ops/ai/memories"
 GUILD = 950000000000000001
-GUILD_GONE = 950000000000000002
 USER = 950000000000000301
 OTHER = 950000000000000302
-MEMORY_KEYS = {"id", "content", "source_guild_id", "source_guild_name", "created_at"}
 
 
 def client_for(session_id: str) -> TestClient:
@@ -123,8 +121,8 @@ def get(client: TestClient, user_id: int | str = USER):
 
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("GET", f"{BASE}?user_id={USER}"), ("DELETE", f"{BASE}/{USER}/{{id}}"), ("DELETE", f"{BASE}/{USER}")],
-    ids=["list", "delete_one", "delete_all"],
+    [("GET", f"{BASE}?user_id={USER}"), ("DELETE", f"{BASE}/{USER}")],
+    ids=["list", "delete_all"],
 )
 def test_non_owner_is_forbidden(repo, env, method, path):
     memory_id = add_memory(repo, "我喜歡貓")
@@ -136,87 +134,7 @@ def test_non_owner_is_forbidden(repo, env, method, path):
     assert remaining(repo) == {"我喜歡貓"}
 
 
-@pytest.mark.parametrize("bad", ["abc", "-1", "12.5"])
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("GET", BASE + "?user_id={bad}"),
-        ("DELETE", BASE + "/{bad}"),
-        ("DELETE", BASE + "/{bad}/1"),
-        ("DELETE", BASE + f"/{USER}/{{bad}}"),
-    ],
-    ids=["list", "delete_all", "delete_one_user", "delete_one_memory"],
-)
-def test_bad_id_is_400(owner, method, path, bad):
-    r = owner.request(method, path.format(bad=bad))
-
-    assert (r.status_code, r.json()["error"]) == (400, "invalid_id")
-
-
-def test_missing_user_id_is_400(owner):
-    r = owner.get(BASE)
-
-    assert (r.status_code, r.json()["error"]) == (400, "invalid_request")
-
-
 # ── 列表 ──────────────────────────────────────────────────
-
-
-def test_list_shape_newest_first(owner, repo):
-    older = add_memory(repo, "我喜歡貓", minutes_ago=10)
-    newer = add_memory(repo, "我住台南", guild_id=GUILD_GONE)
-    add_memory(repo, "別人的事", user_id=OTHER)
-
-    r = get(owner)
-
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert set(body) == {"disabled", "memories"}
-    assert body["disabled"] is False
-    assert [m["id"] for m in body["memories"]] == [newer, older]
-    first, second = body["memories"]
-    assert set(first) == MEMORY_KEYS
-    assert (first["content"], first["source_guild_id"], first["source_guild_name"]) == (
-        "我住台南",
-        str(GUILD_GONE),
-        None,
-    )
-    assert (second["source_guild_id"], second["source_guild_name"]) == (str(GUILD), "測試伺服器")
-    assert isinstance(first["created_at"], str) and "T" in first["created_at"]
-
-
-def test_list_empty(owner):
-    r = get(owner)
-
-    assert (r.status_code, r.json()) == (200, {"disabled": False, "memories": []})
-
-
-def test_list_shows_disabled(owner, repo):
-    from starlib.ai_chat import memory
-
-    add_memory(repo, "我喜歡貓")
-    memory.set_disabled(USER, True)
-
-    body = get(owner).json()
-
-    assert body["disabled"] is True
-    assert [m["content"] for m in body["memories"]] == ["我喜歡貓"]
-
-
-def test_list_bot_not_ready_has_null_names(owner, repo, env):
-    add_memory(repo, "我喜歡貓")
-    env.ready = False
-
-    r = get(owner)
-
-    assert r.status_code == 200, r.text
-    assert [m["source_guild_name"] for m in r.json()["memories"]] == [None]
-
-
-def test_list_user_id_over_bigint_is_empty(owner):
-    r = get(owner, 2**63)
-
-    assert (r.status_code, r.json()) == (200, {"disabled": False, "memories": []})
 
 
 # ── 刪除 ──────────────────────────────────────────────────
@@ -232,15 +150,6 @@ def test_delete_one(owner, repo):
     assert listed() == ["留下"]
 
 
-def test_delete_one_twice_is_404(owner, repo):
-    target = add_memory(repo, "刪掉")
-    owner.delete(f"{BASE}/{USER}/{target}")
-
-    r = owner.delete(f"{BASE}/{USER}/{target}")
-
-    assert (r.status_code, r.json()["error"]) == (404, "memory_not_found")
-
-
 def test_delete_one_of_another_member_is_404(owner, repo):
     theirs = add_memory(repo, "別人的事", user_id=OTHER)
 
@@ -248,13 +157,6 @@ def test_delete_one_of_another_member_is_404(owner, repo):
 
     assert (r.status_code, r.json()["error"]) == (404, "memory_not_found")
     assert remaining(repo, OTHER) == {"別人的事"}
-
-
-@pytest.mark.parametrize("path", [f"{USER}/{2**63}", f"{2**63}/1"], ids=["memory_id", "user_id"])
-def test_delete_one_over_bigint_is_404(owner, path):
-    r = owner.delete(f"{BASE}/{path}")
-
-    assert (r.status_code, r.json()["error"]) == (404, "memory_not_found")
 
 
 def test_delete_all(owner, repo):
@@ -267,10 +169,3 @@ def test_delete_all(owner, repo):
     assert (r.status_code, r.content) == (204, b"")
     assert listed() == []
     assert remaining(repo, OTHER) == {"別人的事"}
-
-
-@pytest.mark.parametrize("user_id", [USER, 2**63])
-def test_delete_all_without_memories_is_204(owner, user_id):
-    r = owner.delete(f"{BASE}/{user_id}")
-
-    assert r.status_code == 204

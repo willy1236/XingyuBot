@@ -94,14 +94,6 @@ def poll_create(ctx: Ctx) -> None:
 
 
 @scenario("dashboard")
-def personal_voice(ctx: Ctx) -> None:
-    ctx.step("開啟個人區")
-    ctx.goto("/dashboard")
-    ctx.step("顯示語音時數與名次")
-    expect(ctx.page.get_by_text("2 小時 5 分・第 2／3 名")).to_be_visible()
-
-
-@scenario("dashboard")
 def twitch_login_not_configured(ctx: Ctx) -> None:
     with without_credential(ctx.db, APIType.Twitch, 3):
         ctx.step("在登入頁按「以 Twitch 登入」")

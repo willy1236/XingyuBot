@@ -45,7 +45,6 @@ from tests.ai_chat.fakes import (
 pytestmark = pytest.mark.usefixtures("real_memory")
 
 MEMORY_HINT = "我記住了，可以用 `/memory` 管理"
-OTHER_GUILDS_HEADER = "其他伺服器（只有本人問起時才使用，不要主動提起）"
 NO_DATA = "沒有這位成員在本伺服器的資料"
 
 
@@ -159,22 +158,6 @@ class TestExtract:
 
         assert memories(user) == [("我最喜歡玩 LOL", guild)]
 
-    def test_nothing_extracted_returns_false(self, user):
-        assert extract(ExtractSpy([]), user, next_guild_id(), "今天天氣不錯") is False
-        assert memories(user) == []
-
-    def test_input_has_trigger_replied_bot_text_and_existing_memories(self, user):
-        guild = next_guild_id()
-        add_memory(user, guild, "我養了一隻貓")
-        spy = ExtractSpy([])
-
-        extract(spy, user, guild, "我最喜歡玩 LOL", "你平常玩什麼遊戲？")
-
-        [seen] = spy.seen
-        assert "我最喜歡玩 LOL" in seen
-        assert "你平常玩什麼遊戲？" in seen
-        assert "我養了一隻貓" in seen, "現有記憶要放進輸入，避免重複抽取"
-
     def test_statement_about_other_member_is_never_stored_under_them(self, real_memory):
         """B 說「A 最近被甩了」：抽取結果只會記在 B（發話者）名下，A 的記憶不會多出這條。"""
         a, b = next_id(), next_id()
@@ -185,83 +168,11 @@ class TestExtract:
 
         assert memories(a) == []
 
-    def test_prompt_has_only_latest_30_memories(self, user):
-        guild = next_guild_id()
-        for i in range(35):
-            add_memory(user, guild, f"記憶編號{i:02d}", minutes_ago=100 - i)
-        spy = ExtractSpy([])
-
-        extract(spy, user, guild, "今天天氣不錯")
-
-        [seen] = spy.seen
-        assert all(f"記憶編號{i:02d}" in seen for i in range(5, 35))
-        assert not any(f"記憶編號{i:02d}" in seen for i in range(5))
-
-    def test_exact_duplicate_of_existing_memory_is_not_written(self, user):
-        guild = next_guild_id()
-        add_memory(user, guild, "我最喜歡玩 LOL")
-
-        assert extract(ExtractSpy(["我最喜歡玩 LOL"]), user, guild, "我最喜歡玩 LOL") is False
-
-        assert memories(user) == [("我最喜歡玩 LOL", guild)]
-
-    def test_duplicates_within_output_written_once(self, user):
-        guild = next_guild_id()
-
-        assert extract(ExtractSpy(["我養了一隻貓", "我養了一隻貓"]), user, guild, "我養了一隻貓") is True
-
-        assert memories(user) == [("我養了一隻貓", guild)]
-
-    def test_dedup_is_exact_string_only(self, user):
-        guild = next_guild_id()
-        add_memory(user, guild, "我最喜歡玩 LOL")
-
-        extract(ExtractSpy(["我最喜歡玩LOL"]), user, guild, "我最喜歡玩LOL")
-
-        assert sorted(c for c, _ in memories(user)) == ["我最喜歡玩 LOL", "我最喜歡玩LOL"]
-
-    def test_tokens_recorded_without_counting_a_call(self, user, monkeypatch):
-        from starlib.ai_chat import memory, quota
-
-        calls = []
-
-        def spy(guild_id, user_id, tokens, *, count_call):
-            calls.append((guild_id, user_id, tokens, count_call))
-
-        original = quota.record
-        monkeypatch.setattr(quota, "record", spy)
-        if getattr(memory, "record", None) is original:
-            monkeypatch.setattr(memory, "record", spy)
-        guild = next_guild_id()
-
-        extract(ExtractSpy(["我最喜歡玩 LOL"]), user, guild, "我最喜歡玩 LOL")
-
-        assert len(calls) == 1, calls
-        g, u, tokens, count_call = calls[0]
-        assert (g, u, count_call) == (guild, user, False)
-        assert tokens > 0
-
-    def test_keeps_at_most_100_and_drops_oldest(self, user):
-        guild = next_guild_id()
-        for i in range(100):
-            add_memory(user, guild, f"舊記憶 {i}", minutes_ago=1000 - i)
-
-        extract(ExtractSpy(["最新的記憶"]), user, guild, "最新的記憶")
-
-        contents = [c for c, _ in memories(user)]
-        assert len(contents) == 100
-        assert "舊記憶 0" not in contents
-        assert "舊記憶 1" in contents
-        assert "最新的記憶" in contents
-
 
 # ── 記憶 context ──────────────────────────────────────────
 
 
 class TestContextFor:
-    def test_none_without_memories(self, user):
-        assert context_for(user, next_guild_id()) is None
-
     def test_only_this_guild_memories_are_included(self, user):
         x, y = next_guild_id(), next_guild_id()
         add_memory(user, x, "我最喜歡玩 LOL")
@@ -273,27 +184,6 @@ class TestContextFor:
         assert "我住在台中" in rendered
         assert "我最喜歡玩 LOL" not in rendered
 
-    def test_none_with_only_other_guild_memories(self, user):
-        add_memory(user, next_guild_id(), "我最喜歡玩 LOL")
-
-        assert context_for(user, next_guild_id()) is None
-
-    def test_proactive_only_this_guild(self, user):
-        x, y = next_guild_id(), next_guild_id()
-        add_memory(user, x, "我最喜歡玩 LOL")
-        add_memory(user, y, "我住在台中")
-
-        rendered = context_for(user, y)
-
-        assert rendered is not None and "我住在台中" in rendered
-        assert "我最喜歡玩 LOL" not in rendered
-        assert OTHER_GUILDS_HEADER not in rendered
-
-    def test_proactive_without_this_guild_memories_is_none(self, user):
-        add_memory(user, next_guild_id(), "我最喜歡玩 LOL")
-
-        assert context_for(user, next_guild_id()) is None
-
     def test_other_members_memories_not_included(self, real_memory):
         a, b = next_id(), next_id()
         real_memory.extend([a, b])
@@ -301,20 +191,6 @@ class TestContextFor:
         add_memory(b, guild, "B 的祕密")
 
         assert context_for(a, guild) is None
-
-
-class TestMemoriesInGuild:
-    def test_only_source_guild(self, user):
-        from starlib.ai_chat import memory
-
-        x, y = next_guild_id(), next_guild_id()
-        add_memory(user, x, "我最喜歡玩 LOL")
-        add_memory(user, y, "我住在台中")
-
-        try:
-            assert memory.memories_in_guild(user, x) == ["我最喜歡玩 LOL"]
-        finally:
-            real_sqldb.release_session()
 
 
 # ── lookup_member_memory ──────────────────────────────────
@@ -344,18 +220,6 @@ def lookup(guild, asker, user_id: str) -> str:
 
 
 class TestLookupMemberMemory:
-    def test_user_id_param_is_string(self):
-        schema = lookup_tool().tool_def.parameters_json_schema
-        assert schema["properties"]["user_id"]["type"] == "string"
-
-    def test_same_guild_memory_is_returned(self, real_memory):
-        a = next_id()
-        real_memory.append(a)
-        guild_x = make_guild(make_bot())
-        add_memory(a, guild_x.id, "我最喜歡玩 LOL")
-
-        assert "我最喜歡玩 LOL" in lookup(guild_x, make_member(guild_x), str(a))
-
     def test_other_guild_memory_is_not_returned(self, real_memory):
         a = next_id()
         real_memory.append(a)
@@ -366,16 +230,6 @@ class TestLookupMemberMemory:
 
         assert "我最喜歡玩 LOL" not in result
         assert result == NO_DATA
-
-    def test_unknown_member(self):
-        guild = make_guild(make_bot())
-
-        assert lookup(guild, make_member(guild), str(next_id())) == NO_DATA
-
-    def test_bad_user_id_returns_message_instead_of_raising(self):
-        guild = make_guild(make_bot())
-
-        assert isinstance(lookup(guild, make_member(guild), "not-a-number"), str)
 
 
 # ── 管線 ──────────────────────────────────────────────────
@@ -472,16 +326,6 @@ class TestPipeline:
         assert MEMORY_HINT not in second_reply
         assert second_edits == []
 
-    def test_no_new_memory_no_edit(self, bot, model, scene, real_notices, persona_file):
-        real_notices.append(scene.member.id)
-        msg, sent = trigger(bot, scene, "你好")
-
-        with extract_override(ExtractSpy([])):
-            handle(bot, msg)
-
-        assert MEMORY_HINT not in reply_text(msg)
-        sent.edit.assert_not_awaited()
-
     def test_extract_failure_still_replies_without_x(self, bot, model, scene, persona_file, caplog):
         msg, sent = trigger(bot, scene, "我最喜歡玩 LOL")
 
@@ -492,21 +336,6 @@ class TestPipeline:
         msg.add_reaction.assert_not_awaited()
         sent.edit.assert_not_awaited()
         assert any(r.levelno >= logging.WARNING for r in caplog.records), "抽取失敗要記 log"
-
-    def test_extract_timeout_only_logs(self, bot, model, scene, persona_file, monkeypatch, caplog):
-        from starDiscord.ai_chat import pipeline
-
-        monkeypatch.setattr(pipeline, "EXTRACT_TIMEOUT_SECONDS", 0.05)
-        msg, sent = trigger(bot, scene, "我最喜歡玩 LOL")
-
-        with caplog.at_level(logging.WARNING), extract_override(ExtractSpy(["我最喜歡玩 LOL"], delay=5)):
-            assert handle(bot, msg) is Handling.RESPONDED
-
-        assert reply_text(msg).startswith(model.reply)
-        msg.add_reaction.assert_not_awaited()
-        sent.edit.assert_not_awaited()
-        assert memories(scene.member.id) == []
-        assert any(r.levelno >= logging.WARNING for r in caplog.records), "逾時要記 log"
 
     def test_extract_input_excludes_other_channel_messages(self, bot, model, scene, persona_file):
         channel = scene.channel

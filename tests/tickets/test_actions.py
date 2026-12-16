@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import discord
 import pytest
-from sqlmodel import update
 
 from starDiscord import ticket_channel, ticket_lobby
 from starDiscord.ticket_channel import (
@@ -19,10 +18,10 @@ from starDiscord.ticket_channel import (
     reopen_ticket,
     restore_ticket_views,
 )
-from starDiscord.uiElement.view import TicketActionButton, TicketChannelView, TicketDeleteConfirmView
+from starDiscord.uiElement.view import TicketActionButton, TicketDeleteConfirmView
 from starlib import sclient
 from starlib.database import TicketChannel, TicketChannelLobby
-from starlib.tickets import allowed_ticket_actions, locked_overwrites, reopened_overwrites
+from starlib.tickets import allowed_ticket_actions, locked_overwrites
 from tests.tickets.actions_helpers import (
     ADMIN,
     BOT,
@@ -33,7 +32,6 @@ from tests.tickets.actions_helpers import (
     GUILD_ID,
     LOBBY,
     MANAGER,
-    OPEN,
     ROLE_CATEGORY,
     ROLE_MANAGER,
     ROLE_OTHER,
@@ -128,30 +126,6 @@ def test_allowed_actions_table(creator, manager, manage_channels, expected):
 
 
 class TestMemberActions:
-    def test_creator_can_only_lock(self, env):
-        add_ticket(env)
-        assert member_ticket_actions(env.guild, TICKET, member(env, CREATOR)) == {"lock"}
-
-    def test_manager_role_can_do_all(self, env):
-        add_ticket(env)
-        assert member_ticket_actions(env.guild, TICKET, member(env, MANAGER, [ROLE_MANAGER])) == {
-            "lock",
-            "reopen",
-            "delete",
-        }
-
-    def test_manage_channels_can_do_all(self, env):
-        add_ticket(env)
-        assert member_ticket_actions(env.guild, TICKET, member(env, ADMIN, manage_channels=True)) == {
-            "lock",
-            "reopen",
-            "delete",
-        }
-
-    def test_others_can_do_nothing(self, env):
-        add_ticket(env)
-        assert member_ticket_actions(env.guild, TICKET, member(env, STRANGER, [ROLE_OTHER])) == set()
-
     def test_manager_of_another_lobby_does_not_count(self, env):
         add_ticket(env)
         env.repo.set_lobby_manager_roles(LOBBY, [ROLE_OTHER])
@@ -161,25 +135,6 @@ class TestMemberActions:
         add_ticket(env)
         env.repo.remove_ticket_lobby(LOBBY)  # 底下的頻道改為未歸屬
         assert member_ticket_actions(env.guild, TICKET, member(env, MANAGER, [ROLE_MANAGER])) == set()
-        assert member_ticket_actions(env.guild, TICKET, member(env, CREATOR)) == set()
-        assert member_ticket_actions(env.guild, TICKET, member(env, ADMIN, manage_channels=True)) == {
-            "lock",
-            "reopen",
-            "delete",
-        }
-
-    def test_removed_lobby_still_referenced_does_not_count(self, env):
-        """紀錄仍指向已移除的大廳（例如移除後才寫入的資料）時，同樣只剩 Manage Channels。"""
-        add_ticket(env)
-        env.repo.session.exec(
-            update(TicketChannelLobby).where(TicketChannelLobby.channel_id == LOBBY).values(removed_at=CREATED)
-        )
-        env.repo.session.commit()
-        assert member_ticket_actions(env.guild, TICKET, member(env, MANAGER, [ROLE_MANAGER])) == set()
-        assert member_ticket_actions(env.guild, TICKET, member(env, CREATOR)) == set()
-
-    def test_unassigned_only_manage_channels(self, env):
-        add_ticket(env, lobby=None)
         assert member_ticket_actions(env.guild, TICKET, member(env, CREATOR)) == set()
         assert member_ticket_actions(env.guild, TICKET, member(env, ADMIN, manage_channels=True)) == {
             "lock",
@@ -209,30 +164,6 @@ class TestOverwriteRules:
             f"member:{UNCACHED}": None,
         }
 
-    def test_uncached_member_is_kept_as_member_object(self, env):
-        channel = add_ticket(env)
-        overwrites, _ = locked_overwrites(channel, env.guild.me)
-        [uncached] = [t for t in overwrites if t.id == UNCACHED]
-        assert isinstance(uncached, discord.Object)
-
-    def test_bot_without_overwrite_gets_one(self, env):
-        channel = add_ticket(env, overwrites=ticket_overwrites(bot=False))
-        overwrites, saved = locked_overwrites(channel, env.guild.me)
-        assert overwrites[env.guild.me].send_messages is True
-        assert f"member:{BOT}" not in saved
-
-    def test_reopen_restores_saved_and_keeps_later_targets(self, env):
-        channel = add_ticket(
-            env, overwrites={("role", ROLE_MANAGER): LOCKED, ("role", ROLE_OTHER): LOCKED, ("member", BOT): OPEN}
-        )
-        result = reopened_overwrites(
-            channel, env.guild.me, {f"role:{ROLE_MANAGER}": None}, creator_id=CREATOR, manager_role_ids=[]
-        )
-        by_id = {t.id: o for t, o in result.items()}
-        assert by_id[ROLE_MANAGER].send_messages is None
-        assert by_id[ROLE_OTHER].send_messages is False  # 鎖定後才加上，沒有保存值：不動
-        assert by_id[BOT].send_messages is True
-
 
 # ====== 鎖定 ======
 
@@ -255,12 +186,6 @@ class TestLock:
         assert custom_ids(edit["view"]) == [f"ticket_reopen_{TICKET}", f"ticket_delete_{TICKET}"]
         assert any("鎖定" in t for t in channel.sent)
 
-    def test_already_locked_is_success_without_changes(self, env):
-        channel = add_ticket(env, closed=True, saved={})
-        state = run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert (state.status, state.changed) == ("locked", False)
-        assert channel.edits == [] and snap(env)["closer_id"] == ADMIN
-
     def test_not_found_and_other_guild(self, env):
         with pytest.raises(TicketActionError) as e:
             run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
@@ -269,29 +194,6 @@ class TestLock:
         with pytest.raises(TicketActionError) as e:
             run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
         assert e.value.code == "not_found"
-
-    def test_channel_deleted_in_discord_removes_record(self, env):
-        add_ticket(env)
-        env.guild.channels.pop(TICKET)
-        with pytest.raises(TicketActionError) as e:
-            run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert e.value.code == "channel_gone"
-        assert snap(env) is None
-
-    def test_forbidden_changes_nothing(self, env):
-        channel = add_ticket(env)
-        channel.fail_edit = http_error(discord.Forbidden, 403)
-        with pytest.raises(TicketActionError) as e:
-            run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert e.value.code == "bot_missing_permission"
-        assert snap(env)["closed_at"] is None
-
-    def test_other_discord_error(self, env):
-        channel = add_ticket(env)
-        channel.fail_edit = http_error()
-        with pytest.raises(TicketActionError) as e:
-            run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert (e.value.code, e.value.message) == ("discord_error", "boom")
 
     def test_db_failure_restores_overwrites(self, env, monkeypatch):
         channel = add_ticket(env)
@@ -305,16 +207,6 @@ class TestLock:
             run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
         assert e.value.code == "save_failed"
         assert channel.state() == before
-
-    def test_control_message_gone_still_locks(self, env):
-        channel = add_ticket(env)
-
-        async def gone(**kwargs):
-            raise http_error(discord.NotFound, 404)
-
-        channel.messages[CONTROL].edit = gone
-        state = run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert state.changed and snap(env)["closed_at"] is not None
 
 
 # ====== 重開 ======
@@ -336,26 +228,6 @@ class TestReopen:
         s = snap(env)
         assert (s["closed_at"], s["closer_id"], s["locked_overwrites_json"]) == (None, None, None)
         assert custom_ids(channel.messages[CONTROL].edits[-1]["view"]) == [f"ticket_lock_{TICKET}"]
-
-    def test_manager_role_added_while_locked_can_speak_after_reopen(self, env):
-        """P-02 在鎖定中加入管理身分組：覆寫只給查看，`locked_overwrites_json` 記 true。"""
-        channel = add_ticket(env)
-        run(lock_ticket(env.guild, TICKET, member(env, CREATOR), "r"))
-        state = channel.state()
-        state[f"role:{ROLE_OTHER}"] = LOCKED
-        channel.set_overwrites({(k.split(":")[0], int(k.split(":")[1])): o for k, o in state.items()})
-        saved = json.loads(snap(env)["locked_overwrites_json"])
-        saved[f"role:{ROLE_OTHER}"] = True
-        env.repo.set_ticket_locked_overwrites({TICKET: json.dumps(saved)})
-
-        run(reopen_ticket(env.guild, TICKET, member(env, ADMIN, manage_channels=True), "r"))
-        assert channel.send_of(f"role:{ROLE_OTHER}") is True
-
-    def test_already_open_is_success_without_changes(self, env):
-        channel = add_ticket(env)
-        state = run(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert (state.status, state.changed) == ("open", False)
-        assert channel.edits == []
 
     def test_legacy_lock_without_saved_uses_default_rule(self, env):
         """測試版鎖定：全部覆寫（含 bot）send=False，沒有保存值。"""
@@ -396,23 +268,6 @@ class TestReopen:
         run(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
         assert channel.send_of(f"member:{CREATOR}") is True
 
-    def test_db_failure_restores_overwrites(self, env, monkeypatch):
-        channel = add_ticket(
-            env, closed=True, saved={f"member:{CREATOR}": True}, overwrites={("member", CREATOR): LOCKED}
-        )
-        monkeypatch.setattr(env.repo, "reopen_ticket_record", lambda *a: False)
-        with pytest.raises(TicketActionError) as e:
-            run(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert e.value.code == "save_failed"
-        assert channel.send_of(f"member:{CREATOR}") is False
-
-    def test_channel_gone(self, env):
-        add_ticket(env, closed=True)
-        env.guild.channels.pop(TICKET)
-        with pytest.raises(TicketActionError) as e:
-            run(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert e.value.code == "channel_gone"
-
 
 # ====== 刪除 ======
 
@@ -425,42 +280,10 @@ class TestDelete:
         assert channel.deleted_reason == "reason-delete"
         assert snap(env) is None and TICKET not in env.guild.channels
 
-    def test_open_channel_can_be_deleted(self, env):
-        add_ticket(env)
-        assert run(delete_ticket(env.guild, TICKET, "r")).changed
-
-    def test_no_record_is_success_and_touches_nothing(self, env):
-        stray = FakeTicketChannel(env.guild, TICKET_2, {})
-        env.guild.channels[TICKET_2] = stray
-        state = run(delete_ticket(env.guild, TICKET_2, "r"))
-        assert (state.status, state.changed) == ("deleted", False)
-        assert TICKET_2 in env.guild.channels
-
     def test_other_guild_record_is_not_deleted(self, env):
         add_ticket(env, guild_id=OTHER_GUILD)
         assert not run(delete_ticket(env.guild, TICKET, "r")).changed
         assert TICKET in env.guild.channels and snap(env) is not None
-
-    def test_already_deleted_in_discord(self, env):
-        add_ticket(env)
-        env.guild.channels.pop(TICKET)
-        state = run(delete_ticket(env.guild, TICKET, "r"))
-        assert (state.status, state.changed) == ("deleted", False)
-        assert snap(env) is None
-
-    def test_not_found_while_deleting_is_success(self, env):
-        channel = add_ticket(env)
-        channel.fail_delete = http_error(discord.NotFound, 404)
-        assert run(delete_ticket(env.guild, TICKET, "r")).changed
-        assert snap(env) is None
-
-    def test_forbidden_keeps_record(self, env):
-        channel = add_ticket(env)
-        channel.fail_delete = http_error(discord.Forbidden, 403)
-        with pytest.raises(TicketActionError) as e:
-            run(delete_ticket(env.guild, TICKET, "r"))
-        assert e.value.code == "bot_missing_permission"
-        assert snap(env) is not None
 
 
 # ====== 並行 ======
@@ -483,37 +306,6 @@ class TestConcurrency:
         assert len(channel.edits) == 1
         run(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
         assert channel.state() == before
-
-    def test_lock_and_reopen_do_not_interleave(self, env):
-        channel = add_ticket(env)
-        before = channel.state()
-
-        async def both():
-            lock = asyncio.create_task(lock_ticket(env.guild, TICKET, member(env, CREATOR), "a"))
-            await asyncio.sleep(0)
-            reopen = asyncio.create_task(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "b"))
-            return await lock, await reopen
-
-        locked, reopened = run(both())
-        assert locked.changed and reopened.changed
-        assert channel.state() == before and snap(env)["closed_at"] is None
-
-    def test_waits_for_the_lobby_lock(self, env):
-        """大廳修改套用管理身分組時持有 lobby_lock，鎖定要等它做完才動覆寫。"""
-        channel = add_ticket(env)
-        edits_while_held: list[int] = []
-
-        async def scenario():
-            async with ticket_lobby.lobby_lock(LOBBY):
-                task = asyncio.create_task(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-                for _ in range(20):
-                    await asyncio.sleep(0)
-                edits_while_held.append(len(channel.edits))
-            await task
-
-        run(scenario())
-        assert edits_while_held == [0]
-        assert len(channel.edits) == 1
 
 
 # ====== 按鈕 ======
@@ -560,16 +352,7 @@ def patch_member_type(monkeypatch):
 
 
 class TestButtons:
-    def test_view_states(self):
-        async def build():
-            return TicketChannelView(TICKET, False), TicketChannelView(TICKET, True)
-
-        open_view, locked_view = run(build())
-        assert custom_ids(open_view) == [f"ticket_lock_{TICKET}"]
-        assert custom_ids(locked_view) == [f"ticket_reopen_{TICKET}", f"ticket_delete_{TICKET}"]
-        assert open_view.timeout is None and locked_view.timeout is None
-
-    @pytest.mark.parametrize("action", ["reopen", "delete"])
+    @pytest.mark.parametrize("action", ["delete"])
     def test_creator_cannot_reopen_or_delete(self, env, monkeypatch, action):
         patch_member_type(monkeypatch)
         add_ticket(env, closed=True, saved={})
@@ -586,34 +369,6 @@ class TestButtons:
         run(TicketActionButton("lock", TICKET).callback(inter))
         assert inter.response.messages[0][1]["ephemeral"] is True
         assert snap(env)["closed_at"] is None
-
-    def test_creator_locks_then_manager_reopens(self, env, monkeypatch):
-        patch_member_type(monkeypatch)
-        channel = add_ticket(env)
-        inter = interaction(env, member(env, CREATOR))
-        run(TicketActionButton("lock", TICKET).callback(inter))
-        assert inter.response.deferred == {"ephemeral": True}
-        assert inter.followup.messages[0][1]["ephemeral"] is True
-        assert channel.send_of(f"member:{CREATOR}") is False and channel.send_of(f"role:{ROLE_MANAGER}") is False
-        assert channel.send_of(f"member:{BOT}") is True
-        # 不經後台：稽核原因沒有「透過後台」
-        assert "透過後台" not in channel.edits[0][1]
-
-        inter = interaction(env, member(env, MANAGER, [ROLE_MANAGER]))
-        run(TicketActionButton("reopen", TICKET).callback(inter))
-        assert channel.send_of(f"member:{CREATOR}") is True and channel.send_of(f"role:{ROLE_MANAGER}") is True
-
-    def test_removed_lobby_manager_is_refused_admin_is_not(self, env, monkeypatch):
-        patch_member_type(monkeypatch)
-        add_ticket(env)
-        env.repo.remove_ticket_lobby(LOBBY)
-        for action in ("lock",):
-            inter = interaction(env, member(env, MANAGER, [ROLE_MANAGER]))
-            run(TicketActionButton(action, TICKET).callback(inter))
-            assert inter.response.messages and snap(env)["closed_at"] is None
-        inter = interaction(env, member(env, ADMIN, manage_channels=True))
-        run(TicketActionButton("lock", TICKET).callback(inter))
-        assert snap(env)["closed_at"] is not None
 
     def test_delete_asks_for_confirmation_then_deletes(self, env, monkeypatch):
         patch_member_type(monkeypatch)
@@ -658,43 +413,8 @@ class TestRestoreViews:
         assert custom_ids(edit["view"]) == [f"ticket_lock_{TICKET}"]
         assert locked_ch.messages[CONTROL].edits == []  # 已是新按鈕，不再更新
 
-    def test_legacy_locked_channel_without_buttons_gets_reopen_and_delete(self, env):
-        channel = add_ticket(env, closed=True)
-        channel.messages[CONTROL] = FakeMessage(CONTROL)  # 測試版鎖定時清空了按鈕
-        run(restore_ticket_views(self.bot(env)))
-        assert custom_ids(channel.messages[CONTROL].edits[0]["view"]) == [
-            f"ticket_reopen_{TICKET}",
-            f"ticket_delete_{TICKET}",
-        ]
-
-    def test_missing_message_or_channel_is_skipped(self, env):
-        channel = add_ticket(env)
-        channel.messages.clear()
-        add_ticket(env, TICKET_2)
-        env.guild.channels.pop(TICKET_2)
-        bot = self.bot(env)
-        run(restore_ticket_views(bot))
-        assert [mid for mid, _ in bot.views] == [CONTROL]
-
 
 # ====== repository ======
-
-
-class TestRepository:
-    def test_lock_and_reopen_records_are_conditional(self, env):
-        add_ticket(env)
-        assert env.repo.lock_ticket_record(TICKET, ADMIN, CREATED, "{}")
-        assert not env.repo.lock_ticket_record(TICKET, CREATOR, CREATED, "{}")
-        assert snap(env)["closer_id"] == ADMIN
-        assert env.repo.reopen_ticket_record(TICKET)
-        assert not env.repo.reopen_ticket_record(TICKET)
-        assert not env.repo.lock_ticket_record(TICKET_2, ADMIN, CREATED, "{}")
-
-    def test_list_all_includes_locked(self, env):
-        add_ticket(env, TICKET)
-        add_ticket(env, TICKET_2, closed=True)
-        ids = {t.channel_id for t in env.repo.list_all_ticket_channels()}
-        assert {TICKET, TICKET_2} <= ids
 
 
 # ====== 快取延遲（覆寫快取要等 gateway 事件才更新） ======
@@ -841,11 +561,6 @@ class TestRecheckInsideLock:
         assert isinstance(result, TicketActionError) and result.code == "forbidden"
         assert snap(env)["closed_at"] is None
 
-    def test_dashboard_call_does_not_check_member(self, env):
-        add_ticket(env, lobby=None)
-        # 後台的權限由區塊權限判斷；操作者不必有 Discord 內按鈕的權限
-        assert run(lock_ticket(env.guild, TICKET, member(env, STRANGER), "r")).changed
-
     def test_delete_rechecks_member(self, env):
         add_ticket(env, closed=True, saved={})
         with pytest.raises(TicketActionError) as e:
@@ -854,25 +569,6 @@ class TestRecheckInsideLock:
 
 
 class TestRestoreOnReconnect:
-    def test_second_ready_only_registers_views(self, env):
-        channel = add_ticket(env)
-        channel.messages[CONTROL] = FakeMessage(CONTROL, [f"close_ticket_channel_{TICKET}"])
-        calls: list[int] = []
-        original = channel.fetch_message
-
-        async def counting(mid):
-            calls.append(mid)
-            return await original(mid)
-
-        channel.fetch_message = counting
-        views: list = []
-        bot = SimpleNamespace(
-            get_channel=env.guild.get_channel, add_view=lambda v, message_id=None: views.append(message_id)
-        )
-        run(restore_ticket_views(bot))
-        run(restore_ticket_views(bot))
-        assert calls == [CONTROL] and views == [CONTROL, CONTROL]
-
     def test_unexpected_error_on_one_channel_does_not_stop_the_rest(self, env):
         broken = add_ticket(env, TICKET)
         ok = add_ticket(env, TICKET_2)

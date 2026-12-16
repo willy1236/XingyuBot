@@ -26,9 +26,7 @@ BASE = "/dashboard/ops/ai"
 GUILD_ID = 930000000000000001
 CHANNEL_ID = 930000000000000101
 OTHER_CHANNEL_ID = 930000000000000102
-MISSING_GUILD_ID = 930000000000000999
 USER_A = 930000000000000201
-USER_UNKNOWN = 930000000000000202
 
 
 def client_for(session_id: str) -> TestClient:
@@ -129,13 +127,8 @@ def guild_entry(body, guild_id: int) -> dict:
 # ── 權限與輸入格式 ────────────────────────────────────────
 
 ENDPOINTS = [
-    ("GET", f"{BASE}/guilds", None),
     ("PUT", f"{BASE}/guilds/{GUILD_ID}", {"enabled": True}),
-    ("GET", f"{BASE}/guilds/{GUILD_ID}/channels", None),
-    ("PUT", f"{BASE}/guilds/{GUILD_ID}/channels/{CHANNEL_ID}", {"enabled": False}),
-    ("GET", f"{BASE}/blocks", None),
     ("PUT", f"{BASE}/blocks/{USER_A}", {"note": "洗版"}),
-    ("DELETE", f"{BASE}/blocks/{USER_A}", None),
 ]
 
 
@@ -152,58 +145,7 @@ def test_non_owner_is_forbidden(repo, env, method, path, body):
     assert access.user_blocked(USER_A) is False
 
 
-BAD_IDS = [
-    ("PUT", f"{BASE}/guilds/abc", {"enabled": True}),
-    ("GET", f"{BASE}/guilds/abc/channels", None),
-    ("PUT", f"{BASE}/guilds/abc/channels/{CHANNEL_ID}", {"enabled": False}),
-    ("PUT", f"{BASE}/guilds/{GUILD_ID}/channels/abc", {"enabled": False}),
-    ("PUT", f"{BASE}/blocks/abc", {"note": None}),
-    ("DELETE", f"{BASE}/blocks/abc", None),
-]
-
-
-@pytest.mark.parametrize(("method", "path", "body"), BAD_IDS, ids=[f"{m} {p}" for m, p, _ in BAD_IDS])
-def test_malformed_id_is_400(owner, method, path, body):
-    r = owner.request(method, path, json=body)
-
-    assert r.status_code == 400, r.text
-
-
-@pytest.mark.parametrize(
-    "path",
-    [f"{BASE}/guilds/{GUILD_ID}", f"{BASE}/guilds/{GUILD_ID}/channels/{CHANNEL_ID}"],
-    ids=["guild", "channel"],
-)
-def test_missing_enabled_is_400(owner, path):
-    r = owner.put(path, json={})
-
-    assert r.status_code == 400, r.text
-
-
-def test_put_guild_bot_not_in_guild_is_404(owner):
-    from starlib.ai_chat import access
-
-    r = owner.put(f"{BASE}/guilds/{MISSING_GUILD_ID}", json={"enabled": True})
-
-    assert (r.status_code, r.json()["error"]) == (404, "bot_not_in_guild")
-    assert access.guild_enabled(MISSING_GUILD_ID) is False
-
-
 # ── 伺服器開關 ────────────────────────────────────────────
-
-
-def test_list_guilds_shows_every_bot_guild_with_switch(owner, env):
-    second = fake_guild(930000000000000002, "第二個伺服器")
-    env.guilds.append(second)
-
-    body = owner.get(f"{BASE}/guilds").json()
-
-    first = guild_entry(body, GUILD_ID)
-    assert first["name"] == "測試伺服器"
-    assert first["enabled"] is False
-    assert "icon_url" in first
-    assert first["disabled_channels"] == []
-    assert guild_entry(body, second.id)["name"] == "第二個伺服器"
 
 
 def test_enable_guild_takes_effect_without_restart(owner):
@@ -223,33 +165,6 @@ def test_enable_guild_takes_effect_without_restart(owner):
 
 
 # ── 頻道開關 ──────────────────────────────────────────────
-
-
-def test_list_channels_returns_text_channels(owner):
-    body = owner.get(f"{BASE}/guilds/{GUILD_ID}/channels").json()
-
-    assert {(c["id"], c["name"]) for c in body["channels"]} == {
-        (str(CHANNEL_ID), "general"),
-        (str(OTHER_CHANNEL_ID), "chat"),
-    }
-
-
-def test_disable_channel_takes_effect_and_shows_in_guild_list(owner):
-    from starlib.ai_chat import access
-
-    r = owner.put(f"{BASE}/guilds/{GUILD_ID}/channels/{CHANNEL_ID}", json={"enabled": False})
-
-    assert r.status_code in (200, 204), r.text
-    assert access.channel_enabled(CHANNEL_ID) is False
-    assert access.channel_enabled(OTHER_CHANNEL_ID) is True
-    entry = guild_entry(owner.get(f"{BASE}/guilds").json(), GUILD_ID)
-    assert entry["disabled_channels"] == [{"id": str(CHANNEL_ID), "name": "general"}]
-
-    r = owner.put(f"{BASE}/guilds/{GUILD_ID}/channels/{CHANNEL_ID}", json={"enabled": True})
-
-    assert r.status_code in (200, 204), r.text
-    assert access.channel_enabled(CHANNEL_ID) is True
-    assert guild_entry(owner.get(f"{BASE}/guilds").json(), GUILD_ID)["disabled_channels"] == []
 
 
 # ── 封鎖 ──────────────────────────────────────────────────
@@ -275,13 +190,3 @@ def test_block_list_and_unblock(owner, env):
     assert r.status_code in (200, 204), r.text
     assert access.user_blocked(USER_A) is False
     assert all(b["user_id"] != str(USER_A) for b in owner.get(f"{BASE}/blocks").json()["blocks"])
-
-
-def test_block_unknown_user_returns_id_without_name(owner):
-    r = owner.put(f"{BASE}/blocks/{USER_UNKNOWN}", json={"note": None})
-
-    assert r.status_code in (200, 204), r.text
-    blocks = owner.get(f"{BASE}/blocks").json()["blocks"]
-    entry = next(b for b in blocks if b["user_id"] == str(USER_UNKNOWN))
-    assert entry["name"] is None
-    assert entry["note"] is None

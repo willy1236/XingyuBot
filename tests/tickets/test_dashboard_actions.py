@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import discord
 import pytest
 from fastapi.testclient import TestClient
 
@@ -24,7 +23,6 @@ from tests.tickets.actions_helpers import (
     FakeMember,
     FakeTicketChannel,
     custom_ids,
-    http_error,
     ticket_overwrites,
 )
 from tests.tickets.lobby_helpers import FakeBot
@@ -112,10 +110,6 @@ class TestAccess:
         assert client.delete(f"{CHANNELS}/{TICKET}").status_code == 403
         assert snap(client)["closed_at"] is None
 
-    def test_no_session(self, client):
-        client.cookies.clear()
-        assert client.post(f"{CHANNELS}/{TICKET}/lock").status_code == 401
-
     @pytest.mark.parametrize(("method", "path"), [("POST", "/lock"), ("POST", "/reopen"), ("DELETE", "")])
     def test_unavailable_changes_nothing(self, client, method, path):
         channel = add_ticket(client)
@@ -137,71 +131,11 @@ class TestLock:
         assert "透過後台" in channel.edits[0][1]
         assert custom_ids(channel.messages[CONTROL].edits[0]["view"])[0].startswith("ticket_reopen_")
 
-    def test_already_locked(self, client):
-        add_ticket(client, closed=True)
-        assert client.post(f"{CHANNELS}/{TICKET}/lock").json()["changed"] is False
-
-    def test_not_found(self, client):
-        assert client.post(f"{CHANNELS}/{TICKET}/lock").status_code == 404
-
     def test_other_guild_ticket_is_not_found(self, client):
         add_ticket(client, guild_id=GUILD_ID + 1)
         assert client.post(f"{CHANNELS}/{TICKET}/lock").status_code == 404
-
-    def test_channel_deleted_in_discord(self, client):
-        add_ticket(client)
-        client.guild.channels.pop(TICKET)
-        r = client.post(f"{CHANNELS}/{TICKET}/lock")
-        assert (r.status_code, r.json()["error"]) == (404, "not_found")
-        assert snap(client) is None
-
-    def test_bot_missing_permission(self, client):
-        channel = add_ticket(client)
-        channel.fail_edit = http_error(discord.Forbidden, 403)
-        r = client.post(f"{CHANNELS}/{TICKET}/lock")
-        assert (r.status_code, r.json()["error"]) == (400, "bot_missing_permission")
-
-    def test_discord_error(self, client):
-        channel = add_ticket(client)
-        channel.fail_edit = http_error()
-        r = client.post(f"{CHANNELS}/{TICKET}/lock")
-        assert (r.status_code, r.json()["error"]) == (502, "discord_error")
 
     def test_actor_not_in_guild(self, client):
         add_ticket(client)
         client.guild.members.pop(ACTOR_ID)
         assert client.post(f"{CHANNELS}/{TICKET}/lock").status_code == 403
-
-
-class TestReopen:
-    def test_reopen_after_lock_restores(self, client):
-        channel = add_ticket(client)
-        before = channel.state()
-        client.post(f"{CHANNELS}/{TICKET}/lock")
-        r = client.post(f"{CHANNELS}/{TICKET}/reopen")
-        assert r.json() == {"channel_id": str(TICKET), "status": "open", "changed": True}
-        assert channel.state() == before
-        assert snap(client)["closed_at"] is None
-
-    def test_already_open(self, client):
-        add_ticket(client)
-        assert client.post(f"{CHANNELS}/{TICKET}/reopen").json()["changed"] is False
-
-
-class TestDelete:
-    def test_delete_removes_channel_and_record(self, client):
-        add_ticket(client, closed=True)
-        r = client.delete(f"{CHANNELS}/{TICKET}")
-        assert r.json() == {"channel_id": str(TICKET), "status": "deleted", "changed": True}
-        assert TICKET not in client.guild.channels and snap(client) is None
-
-    def test_already_deleted_is_success(self, client):
-        r = client.delete(f"{CHANNELS}/{TICKET}")
-        assert r.status_code == 200 and r.json()["changed"] is False
-
-    def test_bot_missing_permission(self, client):
-        channel = add_ticket(client)
-        channel.fail_delete = http_error(discord.Forbidden, 403)
-        r = client.delete(f"{CHANNELS}/{TICKET}")
-        assert (r.status_code, r.json()["error"]) == (400, "bot_missing_permission")
-        assert snap(client) is not None

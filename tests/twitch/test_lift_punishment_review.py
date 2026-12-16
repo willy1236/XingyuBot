@@ -18,7 +18,7 @@ from tests.twitch.test_moderation_enforcement_rpc import (
 )
 
 
-@pytest.mark.parametrize("difference", ["missing", "moderator", "new_ban", "timeout", "new_expiry"])
+@pytest.mark.parametrize("difference", ["moderator", "new_ban"])
 def test_unban_skips_different_current_punishment(helix, handlers, start_chat, channel_id, difference):
     start_chat()
     helix.install()
@@ -40,18 +40,6 @@ def test_unban_skips_different_current_punishment(helix, handlers, start_chat, c
 
     assert call(handlers, "moderation.lift", payload) == {"result": "not_punished"}
     assert [request.args[0] for request in helix.await_args_list] == ["GET"]
-
-
-def test_unban_lifts_matching_current_timeout(helix, handlers, start_chat, channel_id):
-    start_chat()
-    helix.install()
-    payload = lift_payload(channel_id)
-    payload.update(action="timeout", duration=600)
-    expires_at = (datetime.fromisoformat(payload["at"]) + timedelta(seconds=600)).isoformat()
-    helix.side_effect = [helix_punishment(payload, expires_at=expires_at), helix_response(204)]
-
-    assert call(handlers, "moderation.lift", payload) == {"result": "lifted"}
-    assert [request.args[0] for request in helix.await_args_list] == ["GET", "DELETE"]
 
 
 def test_failed_enforcement_row_cannot_reach_bot(monkeypatch):

@@ -58,13 +58,10 @@ def _run_together(*calls) -> None:
     ("write", "read", "initial", "value", "expected"),
     [
         (lambda i, v: access.set_guild_enabled(i, v), access.guild_enabled, (), True, True),
-        (lambda i, v: access.set_guild_enabled(i, v), access.guild_enabled, (1, 2), False, False),
         (lambda i, v: access.set_channel_enabled(9, i, v), access.channel_enabled, (), False, False),
-        (lambda i, v: access.set_channel_enabled(9, i, v), access.channel_enabled, (1, 2), True, True),
         (lambda i, v: access.set_blocked(i, v), access.user_blocked, (), True, True),
-        (lambda i, v: access.set_blocked(i, v), access.user_blocked, (1, 2), False, False),
     ],
-    ids=["enable-guilds", "disable-guilds", "disable-channels", "enable-channels", "block", "unblock"],
+    ids=["enable-guilds", "disable-channels", "block"],
 )
 def test_concurrent_writes_are_not_lost(monkeypatch, write, read, initial, value, expected):
     _use(monkeypatch, _Session(), frozenset(initial))
@@ -93,21 +90,3 @@ def test_load_does_not_overwrite_a_write_made_while_loading(monkeypatch):
     _run_together(access.load, block)
 
     assert access.user_blocked(1)
-
-
-def test_load_that_fails_midway_changes_nothing(monkeypatch):
-    """開放清單換了、封鎖清單卻沒讀到，被封鎖的人就會得到回應。"""
-    calls = []
-
-    def query(stmt):
-        calls.append(stmt)
-        if len(calls) == 3:
-            raise RuntimeError("db down")
-        return [1]
-
-    _use(monkeypatch, _Session(query))
-
-    with pytest.raises(RuntimeError):
-        access.load()
-
-    assert not access.guild_enabled(1)

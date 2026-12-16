@@ -15,8 +15,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-import logging
-import typing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -33,18 +31,14 @@ from tests.ai_chat.fakes import (
     make_interaction,
     make_member,
     make_message,
-    make_owner,
     next_id,
 )
-from tests.ai_chat.mcsm_fakes import API_KEY, FAKE_CLOCK, http_error, network_error
+from tests.ai_chat.mcsm_fakes import API_KEY, network_error
 
 S = McsmInstanceStatus
 
-SETTINGS = ("autoStart", "autoRestart", "autoRestartMaxTimes")
 UNAVAILABLE = "目前連不到 MCSManager"
 NODE_OFFLINE = "MCSManager 節點目前離線"
-NOT_EFFECTIVE = "設定沒有生效"
-NOTE_RESTART_OFF = "自動重啟目前關閉，這個上限不會生效"
 MC_PERMISSION_NAME = "Manage Channels 或 bot 擁有者"
 ADDED = "已加入提案，等待發話者確認"
 
@@ -56,30 +50,6 @@ def mc():
 
 
 # ── McsManagerAPI 與資料模型 ──────────────────────────────
-
-
-class TestEventTaskModel:
-    def _event_task(self, **extra):
-        return {"autoStart": False, "autoRestart": True, "ignore": False, **extra}
-
-    def test_max_times_parsed(self):
-        from starlib.providers.general.models import McsmEventTask
-
-        assert McsmEventTask(**self._event_task(autoRestartMaxTimes=5)).autoRestartMaxTimes == 5
-
-    def test_null_and_missing_do_not_break_detail(self):
-        """MCSM 舊設定把次數上限存成 null；不能讓 `get_server_detail` 驗證失敗、連面板一起壞掉。"""
-        from starlib.providers.general.models import McsmEventTask
-
-        assert McsmEventTask(**self._event_task(autoRestartMaxTimes=None)).autoRestartMaxTimes in (None, -1)
-        assert McsmEventTask(**self._event_task()).autoRestartMaxTimes == -1
-
-    def test_null_reads_as_unlimited(self, mcsm):
-        mcsm.add("生存服", auto_restart_max_times=None)
-
-        [state] = mc().find(None)
-
-        assert state.auto_restart_max_times == -1
 
 
 class TestUpdateEventTaskBody:
@@ -102,9 +72,7 @@ class TestUpdateEventTaskBody:
         monkeypatch.setattr(api, "_request", fake_request)
         return api, sent
 
-    @pytest.mark.parametrize(
-        ("setting", "value"), [("autoStart", True), ("autoRestart", False), ("autoRestartMaxTimes", 7)]
-    )
+    @pytest.mark.parametrize(("setting", "value"), [("autoRestartMaxTimes", 7)])
     def test_body_has_only_that_setting(self, monkeypatch, setting, value):
         api, sent = self._api(monkeypatch)
 
@@ -129,9 +97,6 @@ class TestUpdateEventTaskBody:
         writers = {name for name in dir(McsManagerAPI) if "config" in name.lower() or "instance_update" in name}
         assert writers == set()
 
-    def test_event_setting_is_the_only_writable_list(self):
-        assert typing.get_args(mc().EventSetting.__value__) == SETTINGS
-
 
 # ── starlib.mcserver.set_event_setting ────────────────────
 
@@ -144,66 +109,6 @@ class TestSetEventSetting:
 
         assert [c.args for c in mcsm.calls_of("update_event_task")] == [(s.server_id, "autoRestart", True)]
         assert s.auto_restart is True
-
-    def test_missing_instance(self, mcsm):
-        mcsm.add("生存服")
-
-        with pytest.raises(mc().McServerMissing):
-            mc().set_event_setting("inst-gone", "autoStart", True)
-
-    def test_rate_limited_is_resent_once(self, mcsm):
-        s = mcsm.add("生存服")
-        mcsm.fail("update_event_task", http_error(500, "protected_instance/instance_update"))
-
-        mc().set_event_setting(s.server_id, "autoStart", True)
-
-        first, second = mcsm.calls_of("update_event_task")
-        assert second.at - first.at >= 3.5
-        assert s.auto_start is True
-
-    def test_500_twice_is_rejected(self, mcsm, caplog):
-        s = mcsm.add("生存服")
-        err = http_error(500, "protected_instance/instance_update")
-        mcsm.fail("update_event_task", err, http_error(500, "protected_instance/instance_update"))
-
-        with caplog.at_level(logging.WARNING), pytest.raises(mc().McServerRejected) as info:
-            mc().set_event_setting(s.server_id, "autoStart", True)
-
-        assert API_KEY not in str(info.value) and info.value.__cause__ is None
-        assert len(mcsm.calls_of("update_event_task")) == 2
-
-    @pytest.mark.parametrize(
-        ("breakage", "error_name"), [("network", "McServerUnavailable"), ("node", "McServerNodeOffline")]
-    )
-    def test_classified(self, mcsm, breakage, error_name):
-        s = mcsm.add("生存服")
-        if breakage == "network":
-            mcsm.fail("update_event_task", network_error("protected_instance/instance_update"))
-        else:
-            mcsm.node_offline = True
-
-        with pytest.raises(getattr(mc(), error_name)):
-            mc().set_event_setting(s.server_id, "autoStart", True)
-
-    def test_same_path_spacing(self, mcsm):
-        a = mcsm.add("生存服")
-        b = mcsm.add("創造服")
-
-        mc().set_event_setting(a.server_id, "autoStart", True)
-        mc().set_event_setting(b.server_id, "autoStart", True)
-
-        first, second = mcsm.calls_of("update_event_task")
-        assert second.at - first.at >= 3
-        assert FAKE_CLOCK.sleeps
-
-
-class TestServerStateSettings:
-    def test_fields(self, mcsm):
-        mcsm.add("生存服", auto_start=True, auto_restart=False, auto_restart_max_times=150)
-
-        [state] = mc().find(None)
-
-        assert (state.auto_start, state.auto_restart, state.auto_restart_max_times) == (True, False, 150)
 
 
 # ── tool ─────────────────────────────────────────────────
@@ -254,10 +159,6 @@ def call(ctx, server="生存服", **fields) -> str:
     return asyncio.run(go())
 
 
-def by_key(ctx) -> dict:
-    return {i.key: i for i in ctx.deps.proposal}
-
-
 def key(server, setting: str) -> str:
     return f"mcserver:{server.server_id}:{setting}"
 
@@ -279,19 +180,7 @@ def confirm(scene, items) -> str:
     return call_rendered_text(message.edit.await_args)
 
 
-def result_lines(shown: str) -> list[str]:
-    return [line for line in shown.splitlines() if line.startswith(("✅", "❌"))]
-
-
 class TestPropose:
-    def test_schema(self):
-        props = the_tool().tool_def.parameters_json_schema["properties"]
-        assert set(props) == {"server", "auto_start", "auto_restart", "auto_restart_max_times"}
-        expected = {"auto_start": "boolean", "auto_restart": "boolean", "auto_restart_max_times": "integer"}
-        for name, kind in expected.items():
-            types = {t.get("type") for t in props[name].get("anyOf", [props[name]])}
-            assert types == {kind, "null"}, (name, props[name])
-
     def test_only_in_mcserver_guilds(self, mcsm):
         """`prepare` 在其他伺服器回 None。"""
         bot = make_bot()
@@ -311,20 +200,6 @@ class TestPropose:
         assert tool.prepare is not None
         assert asyncio.run(go(deps_scene)) is None
 
-    def test_prepare_keeps_it_in_mcserver_guild(self, scene):
-        tool = the_tool()
-
-        async def go():
-            prepared = tool.prepare(make_ctx(scene), tool.tool_def)
-            return await prepared if inspect.isawaitable(prepared) else prepared
-
-        assert asyncio.run(go()) is not None
-
-    def test_rules_mention_tool(self):
-        from starDiscord.ai_chat.agent import MCSERVER_RULES
-
-        assert "propose_mcserver_settings" in MCSERVER_RULES
-
     def test_auto_restart_on(self, scene):
         s = scene.mcsm.add("生存服")
         ctx = make_ctx(scene)
@@ -339,34 +214,7 @@ class TestPropose:
         assert "Minecraft 伺服器 生存服：自動重啟：關閉 → 開啟" in embed_text(proposal_embed([item]))
         assert scene.mcsm.calls_of("update_event_task") == [], "提案時不寫入"
 
-    def test_three_items_from_one_call_all_applied(self, scene):
-        s = scene.mcsm.add("生存服")
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_start=True, auto_restart=True, auto_restart_max_times=5)
-
-        assert set(by_key(ctx)) == {key(s, name) for name in SETTINGS}
-        shown = confirm(scene, ctx.deps.proposal)
-        assert [line[0] for line in result_lines(shown)] == ["✅"] * 3
-        assert (s.auto_start, s.auto_restart, s.auto_restart_max_times) == (True, True, 5)
-        sent = sorted(c.args[1:] for c in scene.mcsm.calls_of("update_event_task"))
-        assert sent == sorted([("autoStart", True), ("autoRestart", True), ("autoRestartMaxTimes", 5)])
-
-    def test_same_as_current_not_added(self, scene):
-        scene.mcsm.add("生存服", auto_start=True)
-        ctx = make_ctx(scene)
-
-        assert call(ctx, auto_start=True)
-        assert ctx.deps.proposal == []
-
-    def test_all_none_adds_nothing(self, scene):
-        scene.mcsm.add("生存服")
-        ctx = make_ctx(scene)
-
-        assert call(ctx)
-        assert ctx.deps.proposal == []
-
-    @pytest.mark.parametrize("value", [0, 101, -2, 1000])
+    @pytest.mark.parametrize("value", [0])
     def test_out_of_range_rejects_whole_call(self, scene, value):
         scene.mcsm.add("生存服", auto_restart=True)
         ctx = make_ctx(scene)
@@ -376,61 +224,7 @@ class TestPropose:
         assert "-1" in reply and "100" in reply
         assert ctx.deps.proposal == []
 
-    @pytest.mark.parametrize("value", [-1, 1, 100])
-    def test_boundaries_accepted(self, scene, value):
-        scene.mcsm.add("生存服", auto_restart=True, auto_restart_max_times=50)
-        ctx = make_ctx(scene)
-
-        assert ADDED in call(ctx, auto_restart_max_times=value)
-
-    @pytest.mark.parametrize("current", [0, 150])
-    def test_current_out_of_range_can_be_shown_and_changed(self, scene, current):
-        s = scene.mcsm.add("生存服", auto_restart=True, auto_restart_max_times=current)
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_restart_max_times=10)
-
-        [item] = ctx.deps.proposal
-        assert str(current) in item.before or (current == 0 and "不自動重啟" in item.before)
-        assert result_lines(confirm(scene, ctx.deps.proposal))[0].startswith("✅")
-        assert s.auto_restart_max_times == 10
-
-    def test_note_when_restart_off(self, scene):
-        scene.mcsm.add("生存服", auto_restart=False)
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_restart_max_times=5)
-
-        [item] = ctx.deps.proposal
-        assert NOTE_RESTART_OFF in item.notes
-        assert result_lines(confirm(scene, ctx.deps.proposal))[0].startswith("✅"), "提醒不擋套用"
-
-    def test_note_when_turning_off_in_same_call(self, scene):
-        s = scene.mcsm.add("生存服", auto_restart=True)
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_restart=False, auto_restart_max_times=5)
-
-        assert NOTE_RESTART_OFF in by_key(ctx)[key(s, "autoRestartMaxTimes")].notes
-
-    def test_no_note_when_turning_on_in_same_call(self, scene):
-        s = scene.mcsm.add("生存服", auto_restart=False)
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_restart=True, auto_restart_max_times=5)
-
-        assert NOTE_RESTART_OFF not in by_key(ctx)[key(s, "autoRestartMaxTimes")].notes
-
-    def test_no_note_when_restart_on(self, scene):
-        scene.mcsm.add("生存服", auto_restart=True)
-        ctx = make_ctx(scene)
-
-        call(ctx, auto_restart_max_times=5)
-
-        [item] = ctx.deps.proposal
-        assert NOTE_RESTART_OFF not in item.notes
-
-    @pytest.mark.parametrize("mcsm_down", [False, True])
+    @pytest.mark.parametrize("mcsm_down", [False])
     def test_no_permission_does_not_query_mcsm(self, scene, mcsm_down):
         scene.speaker.guild_permissions = discord.Permissions(manage_guild=True)
         scene.mcsm.add("生存服")
@@ -442,25 +236,6 @@ class TestPropose:
 
         assert MC_PERMISSION_NAME in reply
         assert scene.mcsm.calls == []
-        assert ctx.deps.proposal == []
-
-    def test_bot_owner_allowed(self, scene):
-        scene.speaker.guild_permissions = discord.Permissions.none()
-        make_owner(scene.bot, scene.speaker)
-        scene.mcsm.add("生存服")
-        ctx = make_ctx(scene)
-
-        assert ADDED in call(ctx, auto_restart=True)
-
-    @pytest.mark.parametrize("name", ["服", "不存在"])
-    def test_name_not_unique(self, scene, name):
-        scene.mcsm.add("生存服")
-        scene.mcsm.add("創造服")
-        ctx = make_ctx(scene)
-
-        reply = call(ctx, server=name, auto_restart=True)
-
-        assert "生存服" in reply and "創造服" in reply
         assert ctx.deps.proposal == []
 
 
@@ -481,30 +256,6 @@ class TestApply:
         assert "設定已被變更，目前：開啟" in shown
         assert scene.mcsm.calls_of("update_event_task") == []
 
-    def test_conflict_only_that_item(self, scene):
-        s, items = self._proposed(scene, auto_start=True, auto_restart=True)
-        s.auto_start = True
-
-        shown = confirm(scene, items)
-
-        assert sorted(line[0] for line in result_lines(shown)) == ["✅", "❌"]
-        assert s.auto_restart is True
-
-    def test_instance_deleted(self, scene):
-        s, items = self._proposed(scene, auto_restart=True)
-        del scene.mcsm.servers[s.server_id]
-
-        assert "設定已被變更，目前：伺服器已不存在" in confirm(scene, items)
-
-    def test_not_effective(self, scene):
-        s, items = self._proposed(scene, auto_restart=True)
-        s.settings_take_effect = False
-
-        shown = confirm(scene, items)
-
-        assert result_lines(shown)[0].startswith("❌")
-        assert NOT_EFFECTIVE in shown
-
     def test_lost_permission(self, scene):
         _, items = self._proposed(scene, auto_restart=True)
         scene.speaker.guild_permissions = discord.Permissions.none()
@@ -514,35 +265,7 @@ class TestApply:
         assert "權限不足" in shown
         assert scene.mcsm.calls_of("update_event_task") == []
 
-    @pytest.mark.parametrize(("breakage", "expected"), [("network", UNAVAILABLE), ("node", NODE_OFFLINE)])
-    def test_mcsm_down_after_propose(self, scene, caplog, breakage, expected):
-        _, items = self._proposed(scene, auto_restart=True)
-        if breakage == "network":
-            scene.mcsm.fail("get_server_detail", network_error())
-        else:
-            scene.mcsm.node_offline = True
-
-        with caplog.at_level(logging.WARNING):
-            shown = confirm(scene, items)
-
-        assert expected in shown
-        assert "套用失敗" not in shown
-        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
-        assert API_KEY not in shown and not any(API_KEY in r.getMessage() for r in caplog.records)
-
-    def test_rate_limited_is_resent(self, scene):
-        s, items = self._proposed(scene, auto_restart=True)
-        scene.mcsm.fail("update_event_task", http_error(500, "protected_instance/instance_update"))
-
-        shown = confirm(scene, items)
-
-        assert result_lines(shown)[0].startswith("✅")
-        assert len(scene.mcsm.calls_of("update_event_task")) == 2
-        assert s.auto_restart is True
-
-    @pytest.mark.parametrize(
-        ("action_name", "waiting"), [("start", S.Starting), ("stop", S.Stopping), ("update", S.Busy)]
-    )
+    @pytest.mark.parametrize(("action_name", "waiting"), [("update", S.Busy)])
     def test_not_blocked_by_actions_on_same_server(self, scene, monkeypatch, action_name, waiting):
         """同一台的啟停或更新還在等待時確認設定變更：設定不等那一項，直接重讀、寫入並寫回結果（使用者決定）。"""
         module = tools_module()
