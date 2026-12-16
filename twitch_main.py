@@ -21,6 +21,7 @@ from starlib.database import sqldb
 from starlib.messaging import get_bus
 from starlib.utils import nowtz
 from starServer.twitch_bot import state
+from starServer.twitch_bot.twitchapi_compat import patch_eventsub_utcnow
 
 # ruff: enable[E402]
 
@@ -118,6 +119,7 @@ def main() -> None:
     state.runtime = runtime.init(runtime.Entry.TWITCH)
     state.started_at = nowtz()
     _install_signal_handlers()
+    patch_eventsub_utcnow()
     try:
         abnormal = _run()
     except Exception as exc:
