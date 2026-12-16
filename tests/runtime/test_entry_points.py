@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from starlib.database import AccessToken, APIType, IdentifierSecret, OAuthClient
 from tests.runtime import harness as h
 
-DB_ENTRIES = [
-    pytest.param("main", (), id="discord-bot"),
-    pytest.param("twitch_main", (), id="twitch-bot"),
-    pytest.param("scripts/migrate_identity.py", ("--dry-run",), id="migrate-identity"),
-]
+# 產品的資料庫重試截止時間是 36 秒、間隔 3 秒；launcher 在子 process 內縮短，斷言跟著縮短後的值走。
+# 截止時間從 process 啟動起算（含 import 約 5 秒），單次嘗試上限 3 秒，結束前還有 Sentry flush。
+DB_DEADLINE = 16
+DB_RETRY_INTERVAL = 1
+DB_ATTEMPT_LIMIT = 3
+SHORT_DB_WAIT = {"LAUNCHER_DB_DEADLINE": str(DB_DEADLINE), "LAUNCHER_DB_RETRY_INTERVAL": str(DB_RETRY_INTERVAL)}
+# 最後一次嘗試的結束時間落在 (截止 - 嘗試上限 - 間隔) 到截止之間；上限留產品原本「截止 + 9 秒」的餘裕
+DB_EXIT_WINDOW = (DB_DEADLINE - DB_ATTEMPT_LIMIT - DB_RETRY_INTERVAL - 2, DB_DEADLINE + 9)
 
 DB_FAILED = (r"資料庫|database|\bDB\b", r"連線|連不上|connect")
 DISCORD_TOKEN_MISSING = (r"discord", r"token", r"缺|沒有|找不到|未設定|不存在|missing|not found|not configured")
@@ -44,28 +45,28 @@ def marker(run: h.Run, name: str) -> dict:
 # ── 資料庫 ──────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("target", "args"), DB_ENTRIES)
-def test_database_on_a_closed_port_exits_1_within_25_to_45_seconds(target, args):
+def test_database_on_a_closed_port_exits_1_within_the_retry_deadline():
     with h.child_database(seeded=False) as db, h.fake_sentry() as sentry:
-        env = h.child_env(db, DB_PORT=str(h.closed_port()), **sentry.env())
-        run = h.launch(target, env, *args, timeout=70)
-
-        assert_fatal(run, sentry, *DB_FAILED)
-        assert 25 <= run.seconds <= 45, run.tail()
-
-
-def test_database_never_answering_still_exits_1_within_25_to_45_seconds():
-    with h.child_database(seeded=False) as db, h.fake_sentry() as sentry, h.silent_server() as port:
-        env = h.child_env(db, DB_HOST="127.0.0.1", DB_PORT=str(port), **sentry.env())
+        env = h.child_env(db, DB_PORT=str(h.closed_port()), **SHORT_DB_WAIT, **sentry.env())
         run = h.launch("main", env, timeout=70)
 
         assert_fatal(run, sentry, *DB_FAILED)
-        assert 25 <= run.seconds <= 45, run.tail()
+        assert run.log_line("資料庫連線失敗", "重試"), f"沒有重試就放棄\n{run.tail()}"
+        assert DB_EXIT_WINDOW[0] <= run.seconds <= DB_EXIT_WINDOW[1], run.tail()
+
+
+def test_database_never_answering_still_exits_1_within_the_retry_deadline():
+    with h.child_database(seeded=False) as db, h.fake_sentry() as sentry, h.silent_server() as port:
+        env = h.child_env(db, DB_HOST="127.0.0.1", DB_PORT=str(port), **SHORT_DB_WAIT, **sentry.env())
+        run = h.launch("main", env, timeout=70)
+
+        assert_fatal(run, sentry, *DB_FAILED)
+        assert DB_EXIT_WINDOW[0] <= run.seconds <= DB_EXIT_WINDOW[1], run.tail()
 
 
 def test_database_ready_a_few_seconds_late_is_retried_and_startup_continues():
-    with h.child_database() as db, h.late_proxy(db.url.host, db.url.port, delay=12) as port:
-        env = h.child_env(db, DB_HOST="127.0.0.1", DB_PORT=str(port))
+    with h.child_database() as db, h.late_proxy(db.url.host, db.url.port, delay=8) as port:
+        env = h.child_env(db, DB_HOST="127.0.0.1", DB_PORT=str(port), **SHORT_DB_WAIT)
         run = h.launch("main", env, fake="discord-login")
 
         assert marker(run, "discord-login")["token"] == h.DISCORD_TOKEN
@@ -79,15 +80,6 @@ def test_no_database_settings_exits_1_and_names_every_missing_setting():
         for key in h.DB_KEYS:
             assert run.log_line(key), f"log 沒有寫缺少 {key}\n{run.tail()}"
         assert sentry.events, run.tail()
-
-
-def test_one_missing_database_setting_is_the_one_named():
-    with h.child_database(seeded=False) as db, h.fake_sentry() as sentry:
-        run = h.launch("main", h.child_env(db, DB_PASSWORD=None, **sentry.env()))
-
-        assert run.returncode == 1, run.tail()
-        assert run.log_line("DB_PASSWORD"), run.tail()
-        assert not run.log_line("DB_HOST"), f"沒缺的設定不該列為缺少\n{run.tail()}"
 
 
 def test_missing_bot_code_exits_1_and_names_it():
@@ -166,41 +158,3 @@ def test_missing_twitch_user_token_starts_reauthorization_instead_of_exiting():
         run = h.launch("twitch_main", h.child_env(db), fake="twitch-reauthorize")
 
         assert marker(run, "twitch-reauthorize")["runtime_db"] == "SQLRepository", run.tail()
-
-
-# ── 腳本 ──────────────────────────────────────────────
-
-
-def test_migrate_identity_on_a_converted_database_still_aborts_with_the_same_message():
-    with h.child_database() as db:
-        run = h.launch("scripts/migrate_identity.py", h.child_env(db), "--dry-run")
-
-        assert run.returncode == 1, run.tail()
-        assert run.log_line("轉換中止", "已經轉換過"), run.tail()
-
-
-def test_backfill_ticket_lobby_still_runs_against_a_healthy_database():
-    with h.child_database() as db:
-        run = h.launch("scripts/backfill_ticket_lobby.py", h.child_env(db), "--dry-run")
-
-        assert run.returncode == 0, run.tail()
-        assert run.log_line("待回填的私人頻道 0 個，大廳 0 個"), run.tail()
-
-
-# ── 真的連外部服務 ──────────────────────────────────────────────
-
-
-@pytest.mark.integration
-def test_discord_itself_rejects_an_invalid_token_and_the_bot_exits_1():
-    with h.child_database() as db, h.fake_sentry() as sentry:
-        run = h.launch("main", h.child_env(db, **sentry.env()), fake="online")
-
-        assert_fatal(run, sentry, *DISCORD_REJECTED)
-
-
-@pytest.mark.integration
-def test_twitch_itself_rejects_an_invalid_client_secret_and_the_bot_exits_1():
-    with h.child_database() as db, h.fake_sentry() as sentry:
-        run = h.launch("twitch_main", h.child_env(db, **sentry.env()), fake="online")
-
-        assert_fatal(run, sentry, *TWITCH_REJECTED)

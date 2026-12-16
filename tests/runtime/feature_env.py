@@ -121,23 +121,16 @@ def _apply(db: h.ChildDB, change: Missing | Blank) -> None:
 
 
 @contextmanager
-def _swapped(url: str | None) -> Iterator[None]:
-    """`url=None`：只重設、不初始化（測「尚未初始化」）。結束時還原 pytest session 的資料庫。"""
+def _swapped(url: str) -> Iterator[None]:
+    """以 `url` 重新初始化 runtime。結束時還原 pytest session 的資料庫。"""
     original = sqldb.engine.url.render_as_string(hide_password=False)
     runtime._reset()
     try:
-        if url is not None:
-            runtime.init(runtime.Entry.TEST, database_url=url)
+        runtime.init(runtime.Entry.TEST, database_url=url)
         yield
     finally:
         runtime._reset()
         runtime.init(runtime.Entry.TEST, database_url=original)
-
-
-@pytest.fixture
-def uninitialized() -> Iterator[None]:
-    with _swapped(None):
-        yield
 
 
 @pytest.fixture
