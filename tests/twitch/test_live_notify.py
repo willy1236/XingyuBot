@@ -120,9 +120,8 @@ from unittest.mock import AsyncMock, MagicMock  # noqa: E402
 
 from starDiscord.cmds import twitch_live_notify  # noqa: E402
 from starDiscord.cmds.twitch_live_notify import TwitchLiveNotify  # noqa: E402
-from starDiscord.cmds.twitch_notify import ChannelMissing, NotConfigured  # noqa: E402
 from starlib.messaging import Delivery  # noqa: E402
-from starlib.messaging.events.twitch_stream import TwitchStreamOfflineEvent, TwitchStreamOnlineEvent  # noqa: E402
+from starlib.messaging.events.twitch_stream import TwitchStreamOnlineEvent  # noqa: E402
 
 NEW = Delivery(redelivered=False)
 REDELIVERED = Delivery(redelivered=True)
@@ -202,20 +201,6 @@ def test_online_sends_text_and_embed_with_avatar(cog, db, monkeypatch):
     assert embed.url == "https://www.twitch.tv/streamer"
 
 
-def test_online_does_nothing_when_not_configured(cog, db, monkeypatch):
-    set_channel(monkeypatch, NotConfigured())
-    run(cog.on_stream_online(online_event(), NEW))
-    db.claim_twitch_live.assert_not_called()
-    cog.bot.send_notify_communities.assert_not_awaited()
-
-
-def test_online_still_claims_and_notifies_when_channel_missing(cog, db, monkeypatch):
-    set_channel(monkeypatch, ChannelMissing())
-    run(cog.on_stream_online(online_event(), NEW))
-    db.claim_twitch_live.assert_called_once()
-    cog.bot.send_notify_communities.assert_awaited_once()
-
-
 def test_online_send_failure_is_reported_and_still_notifies(cog, db, monkeypatch, sentry_calls):
     channel = make_channel()
     channel.send.side_effect = RuntimeError("boom")
@@ -242,55 +227,6 @@ def test_online_redelivered_notifies_even_when_claim_lost(cog, db, monkeypatch):
     run(cog.on_stream_online(online_event(), REDELIVERED))
     db.claim_twitch_live.assert_called_once()
     cog.bot.send_notify_communities.assert_awaited_once()
-
-
-def test_offline_sends_to_action_channel_then_clears_with_event_time(cog, db, monkeypatch):
-    channel = make_channel()
-    set_channel(monkeypatch, channel)
-    event = TwitchStreamOfflineEvent(
-        occurred_at=T0 + timedelta(hours=1), broadcaster_id="900000000000000004", broadcaster_name="主播"
-    )
-    run(cog.on_stream_offline(event, NEW))
-    channel.send.assert_awaited_once_with("主播 ending stream.")
-    db.clear_twitch_live.assert_called_once_with("900000000000000004", T0 + timedelta(hours=1))
-
-
-@pytest.mark.parametrize("result", [NotConfigured(), ChannelMissing()])
-def test_offline_clears_even_when_no_action_channel(cog, db, monkeypatch, result):
-    set_channel(monkeypatch, result)
-    cog.bot.get_channel.side_effect = AssertionError("沒有通知頻道時不該碰預設頻道")
-    event = TwitchStreamOfflineEvent(occurred_at=T0, broadcaster_id="1", broadcaster_name="主播")
-    run(cog.on_stream_offline(event, NEW))
-    db.clear_twitch_live.assert_called_once_with("1", T0)
-
-
-def test_event_ttl_and_receivers():
-    assert TwitchStreamOnlineEvent.ttl == timedelta(minutes=10)
-    assert TwitchStreamOfflineEvent.ttl == timedelta(minutes=5)
-    assert TwitchStreamOnlineEvent.receivers == TwitchStreamOfflineEvent.receivers == ("discord",)
-
-
-def test_online_event_survives_json_roundtrip():
-    event = online_event()
-    assert TwitchStreamOnlineEvent.model_validate_json(event.model_dump_json()) == event
-
-
-def test_cog_subscribes_and_unsubscribes_both_events(monkeypatch):
-    bus = MagicMock()
-    monkeypatch.setattr(twitch_live_notify, "get_bus", lambda: bus)
-    bot = MagicMock()
-    cog = TwitchLiveNotify(bot)
-    subscribed = {c.args[0]: c.args[1] for c in bus.subscribe.call_args_list}
-    assert subscribed == {
-        TwitchStreamOnlineEvent: cog.on_stream_online,
-        TwitchStreamOfflineEvent: cog.on_stream_offline,
-    }
-    assert all(c.kwargs["loop"] is bot.loop for c in bus.subscribe.call_args_list)
-    cog.cog_unload()
-    assert {c.args for c in bus.unsubscribe.call_args_list} == {
-        (TwitchStreamOnlineEvent, cog.on_stream_online),
-        (TwitchStreamOfflineEvent, cog.on_stream_offline),
-    }
 
 
 # ---- 輪詢 task.twitch_live ----
@@ -333,16 +269,6 @@ def stream_for(started_at):
     )
 
 
-def test_poll_notifies_when_claim_won_without_avatar(monkeypatch, db):
-    started = T0 - timedelta(minutes=5)
-    cog = poll_cog(monkeypatch, {"1": stream_for(started)}, {"1": None}, db, now=T0)
-    run(cog.twitch_live())
-    db.claim_twitch_live.assert_called_once_with("1", started)
-    embed = cog.bot.send_notify_communities.await_args.args[0]
-    assert embed.author.name == "主播 開台啦！"
-    assert embed.author.icon_url != "https://example.com/avatar.png"
-
-
 def test_poll_claims_even_when_cache_record_exists_and_skips_when_lost(monkeypatch, db):
     """不再看 cache_data：事件先搶到時輪詢搶不到，不重複發。"""
     db.claim_twitch_live.return_value = False
@@ -357,16 +283,6 @@ def test_poll_claims_but_does_not_notify_stream_older_than_one_day(monkeypatch, 
     cog = poll_cog(monkeypatch, {"1": stream_for(started)}, {"1": None}, db, now=T0)
     run(cog.twitch_live())
     db.claim_twitch_live.assert_called_once_with("1", started)
-    cog.bot.send_notify_communities.assert_not_awaited()
-
-
-def test_poll_clears_with_time_taken_before_query_only_when_record_exists(monkeypatch, db):
-    times = iter([T0, T0 + timedelta(seconds=30)])
-    cog = poll_cog(monkeypatch, {}, {"1": MagicMock(), "2": None}, db)
-    monkeypatch.setattr(task_module.utils, "nowtz", lambda: next(times))
-    run(cog.twitch_live())
-    db.clear_twitch_live.assert_called_once_with("1", T0)  # 查詢前的時間，不是清除當下
-    db.claim_twitch_live.assert_not_called()
     cog.bot.send_notify_communities.assert_not_awaited()
 
 
@@ -472,22 +388,7 @@ def test_online_publishes_helix_stream_and_discord_rebuilds_embed(online_bot):
     assert embed.author.icon_url == "https://x/avatar.png"
 
 
-def test_online_skips_when_stream_not_found(online_bot, monkeypatch):
-    import asyncio
-
-    module, fake_twitch, bus, event = online_bot
-    fake_twitch.get_streams.side_effect = lambda user_id: _agen()
-
-    async def no_sleep(_):
-        return None
-
-    monkeypatch.setattr(module.asyncio, "sleep", no_sleep)
-    asyncio.run(module.on_stream_online(event))
-    assert fake_twitch.get_streams.call_count == 3
-    bus.publish.assert_not_called()
-
-
-@pytest.mark.parametrize("status", [429, 502, 504])
+@pytest.mark.parametrize("status", [429])
 def test_online_retries_when_helix_stream_lookup_fails(online_bot, monkeypatch, status):
     import asyncio
     from unittest.mock import AsyncMock

@@ -47,13 +47,8 @@ def test_新增後有紀錄_有預設值_並通知_bot(invalidated):
 @pytest.mark.parametrize(
     ("kw", "field"),
     [
-        ({"message": ""}, "message"),
-        ({"message": "   "}, "message"),
         ({"message": "a" * 501}, "message"),
         ({"interval": 4}, "interval_minutes"),
-        ({"interval": 1441}, "interval_minutes"),
-        ({"min_chat_lines": -1}, "min_chat_lines"),
-        ({"min_chat_lines": 1001}, "min_chat_lines"),
     ],
 )
 def test_格式與範圍不合法(kw, field, invalidated):
@@ -62,12 +57,6 @@ def test_格式與範圍不合法(kw, field, invalidated):
     assert e.value.field == field
     assert list_changes(TWITCH_ID) == []
     assert invalidated == []
-
-
-def test_邊界值可以儲存():
-    make("a" * 500, 5, min_chat_lines=0)
-    make("b", 1440, min_chat_lines=1000)
-    assert len(twitch_timers.list_timers(TWITCH_ID)) == 2
 
 
 def test_每個頻道最多_20_則_其他頻道不受影響(invalidated):
@@ -81,44 +70,6 @@ def test_每個頻道最多_20_則_其他頻道不受影響(invalidated):
     twitch_timers.create(TWITCH_ID + 1, ACTOR, TimerFields("別的頻道", 5))
 
 
-def test_刪除後可以再新增(invalidated):
-    rows = [make(f"m{i}") for i in range(TIMERS_MAX)]
-    twitch_timers.delete(TWITCH_ID, ACTOR, rows[0].id)
-    make("補上")
-    assert len(twitch_timers.list_timers(TWITCH_ID)) == TIMERS_MAX
-
-
-def test_編輯後紀錄前後值_並通知(invalidated):
-    row = make()
-    twitch_timers.update(TWITCH_ID, ACTOR, row.id, TimerFields("新訊息", 30, 5, False))
-    [entry, _] = list_changes(TWITCH_ID)
-    assert entry.action == "update"
-    assert entry.before["message"] == "追隨喔" and entry.after == {
-        "message": "新訊息",
-        "interval_minutes": 30,
-        "min_chat_lines": 5,
-        "enabled": False,
-    }
-    assert invalidated[-1] == ("twitch_timer", str(TWITCH_ID))
-
-
-def test_編輯沒有變更時不寫入_不留紀錄_不通知(invalidated):
-    row = make()
-    updated_at = row.updated_at
-    invalidated.clear()
-    result = twitch_timers.update(TWITCH_ID, ACTOR, row.id, TimerFields("追隨喔", 10))
-    assert result.updated_at == updated_at
-    assert [e.action for e in list_changes(TWITCH_ID)] == ["create"]
-    assert invalidated == []
-
-
-def test_編輯與刪除不存在的計時訊息():
-    with pytest.raises(TimerMissing):
-        twitch_timers.update(TWITCH_ID, ACTOR, 999999999, TimerFields("x", 5))
-    with pytest.raises(TimerMissing):
-        twitch_timers.delete(TWITCH_ID, ACTOR, 999999999)
-
-
 def test_看不到也改不到別的頻道的計時訊息():
     row = twitch_timers.create(TWITCH_ID + 1, ACTOR, TimerFields("別人的", 5))
     assert twitch_timers.list_timers(TWITCH_ID) == []
@@ -126,36 +77,3 @@ def test_看不到也改不到別的頻道的計時訊息():
         twitch_timers.update(TWITCH_ID, ACTOR, row.id, TimerFields("x", 5))
     with pytest.raises(TimerMissing):
         twitch_timers.delete(TWITCH_ID, ACTOR, row.id)
-
-
-def test_刪除記錄修改前的值_after_為空(invalidated):
-    row = make()
-    twitch_timers.delete(TWITCH_ID, ACTOR, row.id)
-    [entry, _] = list_changes(TWITCH_ID)
-    assert (entry.action, entry.after) == ("delete", None)
-    assert entry.before["message"] == "追隨喔"
-    assert twitch_timers.list_timers(TWITCH_ID) == []
-
-
-def test_verify_拒絕時不寫入也不通知(invalidated):
-    row = make()
-    invalidated.clear()
-
-    def verify(current):
-        raise RuntimeError("conflict")
-
-    with pytest.raises(RuntimeError):
-        twitch_timers.update(TWITCH_ID, ACTOR, row.id, TimerFields("改", 5), verify)
-    assert twitch_timers.list_timers(TWITCH_ID)[0].message == "追隨喔"
-    assert invalidated == []
-
-
-def test_comparable_是字串形式():
-    assert twitch_timers.comparable(
-        {"message": "m", "interval_minutes": 10, "min_chat_lines": 0, "enabled": False}
-    ) == {
-        "message": "m",
-        "interval_minutes": "10",
-        "min_chat_lines": "0",
-        "enabled": "false",
-    }

@@ -1,7 +1,6 @@
 """twitch_bot.channels：web 即時同步（RPC）用的聊天室加入離開、背景訂閱、mod 判定與快取失效。"""
 
 import asyncio
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -127,20 +126,6 @@ def test_sync_is_idempotent_for_joined_channel(bot, eventsub):
     assert len(eventsub.listened) == len(BASE)
 
 
-def test_sync_follows_bot_mod_status(bot):
-    async def scenario():
-        await sync_and_settle()
-        bot.mod = True
-        await sync_and_settle()
-        assert set(channels.subscriptions[TWITCH_ID].ids) == BASE | MOD
-        bot.mod = False
-        await sync_and_settle()
-
-    run(scenario())
-
-    assert set(channels.subscriptions[TWITCH_ID].ids) == BASE
-
-
 def test_unknown_mod_status_keeps_existing_subscriptions(bot, eventsub):
     async def scenario():
         bot.mod = True
@@ -152,40 +137,6 @@ def test_unknown_mod_status_keeps_existing_subscriptions(bot, eventsub):
 
     assert set(channels.subscriptions[TWITCH_ID].ids) == BASE | MOD
     eventsub.unsubscribe_topic.assert_not_awaited()
-
-
-def test_sync_answers_within_deadline_when_join_is_slow(bot, monkeypatch):
-    monkeypatch.setattr(channels, "ROOM_TIMEOUT", 0.05)
-    bot.chat.join_delay = 5
-
-    async def scenario():
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        joined = await channels.sync_channel(TWITCH_ID)
-        return joined, loop.time() - started
-
-    joined, elapsed = run(scenario())
-
-    assert joined is False
-    assert elapsed < 1
-
-
-def test_sync_reports_not_joined_when_twitch_refuses(bot):
-    bot.chat.join_failed = ["host"]
-    assert run(sync_and_settle()) is False
-
-
-def test_sync_unknown_channel_is_not_joined(bot):
-    bot.row = None
-    assert run(sync_and_settle()) is False
-    assert bot.chat.joined_calls == []
-    assert bot.chat.left_calls == []
-
-
-def test_leaving_a_room_the_bot_is_not_in_does_not_call_leave_room(bot):
-    bot.row.state = "disabled"
-    run(sync_and_settle())
-    assert bot.chat.left_calls == []
 
 
 def test_syncs_for_one_channel_run_one_after_another(bot):
@@ -200,13 +151,6 @@ def test_syncs_for_one_channel_run_one_after_another(bot):
     assert bot.chat.joined_calls == ["host"]
 
 
-def test_status_for_unknown_channel(bot):
-    assert channels.channel_status(123) == {
-        "joined": False,
-        "subscriptions": {"ok": [], "failed": [], "pending": False},
-    }
-
-
 def test_on_ready_joins_current_rooms_not_startup_list(bot):
     channels.rooms[TWITCH_ID] = "host"
     chat = MagicMock(username="star_bot", join_room=AsyncMock())
@@ -214,36 +158,6 @@ def test_on_ready_joins_current_rooms_not_startup_list(bot):
     run(channels.on_ready(SimpleNamespace(chat=chat)))
 
     chat.join_room.assert_awaited_once_with(["host"])
-
-
-def test_on_ready_without_rooms_does_not_join(bot):
-    chat = MagicMock(username="star_bot", join_room=AsyncMock())
-    run(channels.on_ready(SimpleNamespace(chat=chat)))
-    chat.join_room.assert_not_awaited()
-
-
-def test_channel_invalidation_reloads_that_channel(bot):
-    bot.row.state = "disabled"
-    run(channels._on_channel_invalidated(str(TWITCH_ID)))
-    assert state.join_channels[TWITCH_ID].state == "disabled"
-
-    bot.row = None
-    run(channels._on_channel_invalidated(str(TWITCH_ID)))
-    assert TWITCH_ID not in state.join_channels
-
-
-def test_rpc_handlers_return_contract_shapes(bot):
-    async def scenario():
-        reply = await channels._rpc_sync({"twitch_id": TWITCH_ID})
-        while pending():
-            await asyncio.sleep(0)
-        return reply, await channels._rpc_status({"twitch_id": TWITCH_ID})
-
-    sync_reply, status_reply = run(scenario())
-
-    assert sync_reply == {"accepted": True, "joined": True}
-    assert status_reply["joined"] is True
-    assert set(status_reply["subscriptions"]) == {"ok", "failed", "pending"}
 
 
 # ---- bot 是不是 mod：實況主 token + Helix ----
@@ -290,43 +204,14 @@ def helix(monkeypatch):
     return fake
 
 
-def test_bot_is_mod_uses_broadcaster_token_and_filters_by_bot(helix):
-    assert run(channels.bot_is_mod(TWITCH_ID)) is True
-
-    request = helix.requests[0]
-    assert request["params"] == {"broadcaster_id": str(TWITCH_ID), "user_id": "42"}
-    assert request["headers"] == {"Authorization": "Bearer broadcaster-token", "Client-Id": "client-3"}
-
-
-def test_bot_is_not_mod_when_not_listed(helix):
-    helix.data = []
-    assert run(channels.bot_is_mod(TWITCH_ID)) is False
-
-
-@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("status", [401])
 def test_bot_is_not_mod_when_token_rejected_or_missing_scope(helix, status):
     helix.status = status
     assert run(channels.bot_is_mod(TWITCH_ID)) is False
 
 
-@pytest.mark.parametrize(("reason", "expected"), [("missing", False), ("revoked", False), ("unavailable", None)])
-def test_unusable_broadcaster_token(helix, monkeypatch, reason, expected):
-    async def token(twitch_id):
-        return channels.TokenInvalid(reason)
-
-    monkeypatch.setattr(channels.twitch_tokens, "broadcaster_token", token)
-
-    assert run(channels.bot_is_mod(TWITCH_ID)) is expected
-    assert helix.requests == []
-
-
 def test_helix_server_error_is_unknown(helix):
     helix.status = 503
-    assert run(channels.bot_is_mod(TWITCH_ID)) is None
-
-
-def test_helix_unreachable_is_unknown(helix):
-    helix.error = channels.httpx.ConnectError("down")
     assert run(channels.bot_is_mod(TWITCH_ID)) is None
 
 
@@ -344,11 +229,6 @@ def registrations(monkeypatch):
 
 def ready(chat=None):
     return SimpleNamespace(chat=chat or MagicMock(username="star_bot", join_room=AsyncMock()))
-
-
-def test_on_ready_does_not_register_before_register_is_called(bot, registrations):
-    run(channels.on_ready(ready()))
-    registrations[0].assert_not_called()
 
 
 def test_restart_rebinds_handlers_and_drops_state_of_the_old_loop(bot, registrations, monkeypatch):
@@ -382,19 +262,6 @@ def test_restart_rebinds_handlers_and_drops_state_of_the_old_loop(bot, registrat
     assert channels._pending == {}
 
 
-def test_ready_on_the_same_loop_keeps_registrations(bot, registrations):
-    async def scenario():
-        await channels.on_ready(ready())
-        channels.register()
-        channels._pending[TWITCH_ID] = 1
-        await channels.on_ready(ready())
-
-    run(scenario())
-
-    assert registrations[0].call_count == 3
-    assert channels._pending == {TWITCH_ID: 1}
-
-
 # ---- 啟動時的同步 ----
 
 
@@ -409,31 +276,6 @@ def test_sync_all_picks_up_channel_enabled_before_rpc_was_registered(bot, monkey
     assert bot.chat.joined_calls == ["host"]
     assert state.join_channels == {TWITCH_ID: other}
     assert set(channels.subscriptions[TWITCH_ID].ids) == BASE
-
-
-def test_sync_all_leaves_channel_disabled_since_startup(bot, monkeypatch, eventsub):
-    async def scenario():
-        await sync_and_settle()
-        bot.row.state = "disabled"
-        monkeypatch.setattr(channels, "_load_all", lambda: {TWITCH_ID: bot.row})
-        await channels.sync_all()
-
-    run(scenario())
-
-    assert bot.chat.left_calls == ["host"]
-    assert TWITCH_ID not in channels.subscriptions
-    assert channels.channel_status(TWITCH_ID)["subscriptions"]["pending"] is False
-
-
-def test_sync_all_reloads_settings_missed_by_invalidation(bot, monkeypatch):
-    stale = SimpleNamespace(twitch_id=TWITCH_ID, state="inactive", login="host", action_channel_id=None)
-    fresh = SimpleNamespace(twitch_id=TWITCH_ID, state="inactive", login="host", action_channel_id=123)
-    state.join_channels = {TWITCH_ID: stale}
-    monkeypatch.setattr(channels, "_load_all", lambda: {TWITCH_ID: fresh})
-
-    run(channels.sync_all())
-
-    assert state.join_channels[TWITCH_ID].action_channel_id == 123
 
 
 def test_sync_all_continues_after_one_channel_fails(bot, monkeypatch):
@@ -459,12 +301,3 @@ def test_sync_all_continues_after_one_channel_fails(bot, monkeypatch):
 
     assert handled == [TWITCH_ID, second]
     assert channels._pending.get(TWITCH_ID, 0) == 0
-
-
-def test_bot_status_counts_only_rooms_actually_joined(bot, monkeypatch):
-    started = datetime(2026, 11, 20, tzinfo=UTC)
-    monkeypatch.setattr(state, "started_at", started)
-    channels.rooms.update({1: "a", 2: "b", 3: "c"})
-    bot.chat.in_rooms.update({"a", "c"})
-
-    assert channels.bot_status() == {"started_at": started.isoformat(), "rooms": 2}

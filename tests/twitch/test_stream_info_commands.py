@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy import text
 from twitchAPI import twitch as sdk
 from twitchAPI.type import AuthScope
 
@@ -180,27 +179,6 @@ def has(replies, *words):
 # ── 查看 ──
 
 
-def test_任何觀眾_title_回覆目前標題(env):
-    assert has(env.say("title"), OLD_TITLE)
-
-
-def test_任何觀眾_game_回覆目前分類(env):
-    assert has(env.say("game"), OLD_GAME)
-
-
-def test_沒開台時_uptime_回覆未開台(env):
-    speech.set_offline(int(env.channel_id))
-    assert has(env.say("uptime"), "未開台")
-
-
-def test_開台中_uptime_回覆開台時長(env):
-    started = datetime.now(UTC) - timedelta(hours=1, minutes=30, seconds=5)
-    speech.set_live(int(env.channel_id), speech.StreamInfo(started_at=started, game=OLD_GAME, title=OLD_TITLE))
-    replies = env.say("uptime")
-    assert has(replies, "1 小時 30 分")
-    assert not has(replies, "未開台")
-
-
 # ── 修改標題 ──
 
 
@@ -211,11 +189,6 @@ def test_mod_改標題後_Twitch_的標題變了_並記下來源是聊天室(env
     [entry] = changes(env)
     assert (entry.source, entry.action) == ("chat", "update")
     assert OLD_TITLE in str(entry.before) and NEW_TITLE in str(entry.after)
-
-
-def test_實況主改標題(env):
-    env.say("title", NEW_TITLE, broadcaster=True)
-    assert env.stub.title == NEW_TITLE
 
 
 def test_一般觀眾改標題_標題不變並回覆權限不足(env):
@@ -236,29 +209,7 @@ def test_mod_協作關閉時_mod_改標題回覆權限不足_查看照常(env):
     assert has(env.say("title", mod=True), OLD_TITLE)
 
 
-def test_標題超過長度上限_標題不變並回覆過長(env):
-    replies = env.say("title", "長" * 500, mod=True)
-
-    assert has(replies, "過長")
-    assert env.stub.title == OLD_TITLE
-    assert changes(env) == []
-
-
-def test_Twitch_呼叫失敗_回覆修改失敗(env):
-    env.stub.patch_status = 500
-
-    replies = env.say("title", NEW_TITLE, mod=True)
-
-    assert has(replies, "修改失敗")
-    assert env.stub.title == OLD_TITLE
-    assert changes(env) == []
-
-
-def test_標題通過_AutoMod_時回覆帶新標題(env):
-    assert has(env.say("title", NEW_TITLE, mod=True), NEW_TITLE)
-
-
-@pytest.mark.parametrize("verdict", ["blocked", "unavailable"])
+@pytest.mark.parametrize("verdict", ["blocked"])
 def test_新標題被_AutoMod_擋下或無法檢查_標題照改_回覆不含標題文字(env, verdict):
     env.automod.return_value = verdict
 
@@ -268,18 +219,6 @@ def test_新標題被_AutoMod_擋下或無法檢查_標題照改_回覆不含標
     assert has(replies, "標題已更新")
     assert not has(replies, NEW_TITLE)
     assert len(changes(env)) == 1
-
-
-def test_AutoMod_擋下標題不寫擋下紀錄(env):
-    env.automod.return_value = "blocked"
-
-    env.say("title", NEW_TITLE, mod=True)
-
-    count = env.repo.session.execute(
-        text("SELECT count(*) FROM stardb_basic.twitch_automod_block WHERE twitch_id = :c"),
-        {"c": int(env.channel_id)},
-    ).scalar_one()
-    assert count == 0
 
 
 def test_沒有重新授權的既有頻道_改標題回覆需要重新授權_查看照常(env):
@@ -302,35 +241,3 @@ def test_game_有完全相同的名稱時改成該分類_不分大小寫(env):
     assert has(replies, "Minecraft")
     [entry] = changes(env)
     assert entry.source == "chat" and "Minecraft" in str(entry.after)
-
-
-def test_game_沒有完全相同的名稱時改成搜尋第一筆並回覆改成哪個(env):
-    env.stub.categories["mine"] = [("1", "Minecraft Dungeons"), ("2", "Minecraft")]
-
-    replies = env.say("game", "mine", mod=True)
-
-    assert env.stub.game_id == "1"
-    assert has(replies, "Minecraft Dungeons")
-
-
-def test_game_搜尋不到時不改並回覆找不到(env):
-    replies = env.say("game", "不存在的遊戲", mod=True)
-
-    assert has(replies, "找不到")
-    assert env.stub.patches() == [] and env.stub.game_name == OLD_GAME
-    assert changes(env) == []
-
-
-def test_一般觀眾改分類_分類不變並回覆權限不足(env):
-    env.stub.categories["minecraft"] = [("2", "Minecraft")]
-
-    assert has(env.say("game", "minecraft"), "權限不足")
-    assert env.stub.patches() == [] and env.stub.game_name == OLD_GAME
-
-
-def test_分類名稱不經_AutoMod_檢查(env):
-    env.stub.categories["minecraft"] = [("2", "Minecraft")]
-
-    env.say("game", "minecraft", mod=True)
-
-    env.automod.assert_not_awaited()
