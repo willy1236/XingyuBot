@@ -56,6 +56,8 @@ _SECRET_ARG_LIST_PATTERN = re.compile(r"""((["'])(?:-k|--key|--api-key)\2,\s*)("
 _TRUNCATE_SECTIONS = {"extra"}
 
 _SENTRY_INITIALIZED = False
+#: Sentry 設定無法使用的原因，由 runtime.init() 當成啟動錯誤回報
+config_error: str | None = None
 
 
 def _project_root() -> Path:
@@ -80,7 +82,11 @@ def _load_env_map() -> dict[str, str]:
     if env_file is None:
         return {}
 
-    data = dotenv_values(env_file)
+    try:
+        data = dotenv_values(env_file)
+    except OSError, UnicodeError:
+        # env 檔讀不到由設定載入層回報；這裡只退回環境變數
+        return {}
     return {str(k): str(v) for k, v in data.items() if k and v is not None}
 
 
@@ -210,7 +216,7 @@ def _is_unclosed_gateway_connection(event: dict[str, Any]) -> bool:
 
 
 def init_sentry(service: str = "xingyubot") -> bool:
-    global _SENTRY_INITIALIZED
+    global _SENTRY_INITIALIZED, config_error
 
     if _SENTRY_INITIALIZED:
         return True
@@ -225,21 +231,26 @@ def init_sentry(service: str = "xingyubot") -> bool:
 
     release = _read_setting("SENTRY_RELEASE") or _resolve_release()
 
-    sentry_sdk.init(
-        dsn=sentry_dsn,
-        environment=_read_setting("SENTRY_ENVIRONMENT") or os.getenv("APP_ENV", "development"),
-        release=release,
-        debug=_read_bool("SENTRY_DEBUG", False),
-        send_default_pii=_read_bool("SENTRY_SEND_DEFAULT_PII", False),
-        traces_sample_rate=_read_float("SENTRY_TRACES_SAMPLE_RATE", 0.0),
-        before_send=before_send,
-        integrations=[
-            LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
-            AsyncioIntegration(),
-            ThreadingIntegration(),
-            SqlalchemyIntegration(),
-        ],
-    )
+    try:
+        sentry_sdk.init(
+            dsn=sentry_dsn,
+            environment=_read_setting("SENTRY_ENVIRONMENT") or os.getenv("APP_ENV", "development"),
+            release=release,
+            debug=_read_bool("SENTRY_DEBUG", False),
+            send_default_pii=_read_bool("SENTRY_SEND_DEFAULT_PII", False),
+            traces_sample_rate=_read_float("SENTRY_TRACES_SAMPLE_RATE", 0.0),
+            before_send=before_send,
+            integrations=[
+                LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
+                AsyncioIntegration(),
+                ThreadingIntegration(),
+                SqlalchemyIntegration(),
+            ],
+        )
+    except ValueError as exc:
+        # DSN 格式錯誤
+        config_error = f"SENTRY_DSN 無法使用：{exc}"
+        return False
 
     sentry_sdk.set_tag("service", service)
     _SENTRY_INITIALIZED = True

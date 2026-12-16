@@ -210,6 +210,7 @@ def init(
         raise RuntimeError(f"runtime 已經初始化過（{_state.entry.name}），同一個 process 只能初始化一次")
 
     try:
+        _check_sentry_config()
         _load_settings()
         # 清單與戶籍是 instance 的容器，client 的 factory 也在那裡登記
         from . import instance
@@ -246,6 +247,13 @@ def abort(message: str, exc: BaseException | None = None) -> Never:
     log.error(message, exc_info=error)
     flush_safe(2)
     sys.exit(1)
+
+
+def _check_sentry_config() -> None:
+    import sentry_bootstrap
+
+    if sentry_bootstrap.config_error:
+        raise StartupError(f"設定格式錯誤：{sentry_bootstrap.config_error}")
 
 
 def _load_settings() -> AppSettings:

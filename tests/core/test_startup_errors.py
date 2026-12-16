@@ -84,3 +84,71 @@ def test_normal_shutdown_of_the_bot_does_not_abort(monkeypatch, main_module, fak
     main_module.run_discord_bot(MagicMock())
 
     abort.assert_not_called()
+
+
+ENTRY_SCRIPTS = [
+    ("main", ()),
+    ("twitch_main", ()),
+    ("scripts/migrate_identity.py", ("--dry-run",)),
+    ("scripts/backfill_ticket_lobby.py", ("--dry-run",)),
+]
+
+
+@pytest.mark.parametrize(("target", "args"), ENTRY_SCRIPTS, ids=["discord", "twitch", "migrate", "backfill"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("DASHBOARD_ALLOWED_ORIGINS", "invalid-json"),
+        ("DEBUG_GUILDS", "invalid-json"),
+        ("LOG_LEVEL", "INVALID_LEVEL"),
+    ],
+)
+def test_every_kind_of_setting_error_takes_the_startup_exit(target, args, key, value):
+    with h.fake_sentry() as sentry:
+        run = h.launch(target, h.child_env(None, **{key: value}, **sentry.env()), *args)
+
+        assert run.returncode == 1, run.tail()
+        assert run.log_line("設定格式錯誤", key), run.tail()
+        assert sentry.has("設定格式錯誤", key, "startup"), f"{sentry.texts()}\n{run.tail()}"
+
+
+def test_malformed_sentry_dsn_takes_the_startup_exit():
+    run = h.launch("main", h.child_env(None, SENTRY_ENABLED="true", SENTRY_DSN="not-a-dsn"))
+
+    assert run.returncode == 1, run.tail()
+    assert run.log_line("設定格式錯誤", "SENTRY"), run.tail()
+
+
+def test_setting_error_report_does_not_echo_other_settings():
+    run = h.launch("main", h.child_env(None, API_WEBSITE="true", AUTH_SERVICE_KEY="s3cret-value"))
+
+    assert run.returncode == 1, run.tail()
+    assert run.log_line("設定格式錯誤", "DASHBOARD_FRONTEND_URL"), run.tail()
+    assert "s3cret-value" not in run.output, run.tail()
+
+
+@pytest.mark.parametrize("level", ["debug", "10", "WARNING"])
+def test_recognised_log_levels_are_accepted(level):
+    run = h.run_python(
+        ["-c", "import bootstrap; bootstrap.setup_runtime('main')"],
+        h.child_env(None, LOG_LEVEL=level),
+    )
+
+    assert run.returncode == 0, run.tail()
+
+
+def test_undecodable_env_file_is_a_setting_error(monkeypatch, tmp_path):
+    import sentry_bootstrap
+    from starlib import settings
+
+    env_file = tmp_path / ".env"
+    env_file.write_bytes(b"LOG_LEVEL=\xff\xfe\n")
+    monkeypatch.setattr(settings, "_resolve_env_file", lambda: env_file)
+    monkeypatch.setattr(sentry_bootstrap, "_resolve_env_file", lambda: env_file)
+    settings.get_settings.cache_clear()
+    try:
+        assert sentry_bootstrap._load_env_map() == {}
+        with pytest.raises(RuntimeError):
+            settings.get_settings()
+    finally:
+        settings.get_settings.cache_clear()
