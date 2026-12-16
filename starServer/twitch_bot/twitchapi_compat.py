@@ -21,7 +21,8 @@ class _DatetimeModule:
 def patch_eventsub_utcnow() -> None:
     """讓 EventSubWebhook 的訂閱確認迴圈不再呼叫已棄用的 utcnow()。
 
-    迴圈每 10ms 呼叫一次，會洗版 journal。warning filter 會在執行期被其他程式改掉而失效，
-    所以換掉 webhook 模組看到的 datetime，而不是靠 filter 壓制。上游不再呼叫 utcnow() 後可移除。
+    迴圈每 10ms 呼叫一次，會洗版 journal。啟動時的 ignore filter 擋不住：第三方套件
+    （mwclient）import 時會在它前面插入 always。這裡換掉 webhook 模組看到的 datetime，
+    不再呼叫已棄用的函式，結果不受 filter 順序影響。上游不再呼叫 utcnow() 後可移除。
     """
     webhook.datetime = _DatetimeModule()
