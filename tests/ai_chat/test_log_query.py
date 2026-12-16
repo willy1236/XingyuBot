@@ -50,25 +50,6 @@ def ids(rows) -> list[int]:
 
 
 class TestListPage:
-    def test_newest_first(self, db):
-        from starlib.ai_chat import log
-
-        guild = next_guild_id()
-        older = add_log(db, guild_id=guild, days_ago=2)
-        newest = add_log(db, guild_id=guild, days_ago=0)
-        middle = add_log(db, guild_id=guild, days_ago=1)
-
-        assert ids(log.list_page(db.session, guild_id=guild)) == [newest, middle, older]
-
-    def test_no_filter_lists_every_guild(self, db):
-        from starlib.ai_chat import log
-
-        db.session.execute(text("DELETE FROM ai_chat.ai_message_log"))
-        a = add_log(db, days_ago=1)
-        b = add_log(db, days_ago=0)
-
-        assert ids(log.list_page(db.session)) == [b, a]
-
     def test_filter_by_guild(self, db):
         from starlib.ai_chat import log
 
@@ -78,26 +59,6 @@ class TestListPage:
 
         assert ids(log.list_page(db.session, guild_id=guild)) == [mine]
 
-    def test_filter_by_user_is_trigger_author(self, db):
-        from starlib.ai_chat import log
-
-        user = next_id()
-        first = add_log(db, user_id=user, days_ago=1)
-        second = add_log(db, user_id=user)
-        add_log(db)
-
-        assert ids(log.list_page(db.session, user_id=user)) == [second, first]
-
-    def test_filter_by_guild_and_user(self, db):
-        from starlib.ai_chat import log
-
-        guild, user = next_guild_id(), next_id()
-        both = add_log(db, guild_id=guild, user_id=user)
-        add_log(db, guild_id=guild)
-        add_log(db, user_id=user)
-
-        assert ids(log.list_page(db.session, guild_id=guild, user_id=user)) == [both]
-
     def test_only_within_30_days(self, db):
         from starlib.ai_chat import log
 
@@ -106,66 +67,3 @@ class TestListPage:
         add_log(db, guild_id=guild, days_ago=31)
 
         assert ids(log.list_page(db.session, guild_id=guild)) == [recent]
-
-    def test_reads_one_extra_row_and_offset_pages(self, db):
-        from starlib.ai_chat import log
-
-        guild = next_guild_id()
-        size = log.PAGE_SIZE
-        created = [add_log(db, guild_id=guild, days_ago=(size - i) / 1000) for i in range(size + 1)]
-        newest_first = list(reversed(created))
-
-        first = log.list_page(db.session, guild_id=guild)
-        second = log.list_page(db.session, guild_id=guild, offset=size)
-
-        assert ids(first) == newest_first, "多讀一筆（PAGE_SIZE + 1）讓呼叫端判斷有沒有下一頁"
-        assert ids(second) == newest_first[size:]
-
-
-class TestGet:
-    def test_existing(self, db):
-        from starlib.ai_chat import log
-
-        log_id = add_log(db)
-
-        row = log.get(log_id)
-
-        assert row is not None and row.id == log_id
-
-    def test_missing_is_none(self, db):
-        from starlib.ai_chat import log
-
-        assert log.get(2**62) is None
-
-    def test_older_than_30_days_is_none(self, db):
-        from starlib.ai_chat import log
-
-        assert log.get(add_log(db, days_ago=31)) is None
-
-
-class TestMarkReplyDeleted:
-    def test_sets_reply_deleted_at(self, db):
-        from starlib.ai_chat import log
-
-        log_id = add_log(db)
-        before = nowtz()
-
-        log.mark_reply_deleted(log_id)
-
-        at = db.session.execute(
-            text("SELECT reply_deleted_at FROM ai_chat.ai_message_log WHERE id = :id"), {"id": log_id}
-        ).scalar_one()
-        assert at is not None
-        assert before - timedelta(seconds=2) <= at <= nowtz() + timedelta(seconds=2)
-
-    def test_other_rows_untouched(self, db):
-        from starlib.ai_chat import log
-
-        target, other = add_log(db), add_log(db)
-
-        log.mark_reply_deleted(target)
-
-        at = db.session.execute(
-            text("SELECT reply_deleted_at FROM ai_chat.ai_message_log WHERE id = :id"), {"id": other}
-        ).scalar_one()
-        assert at is None

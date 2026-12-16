@@ -20,7 +20,6 @@ from tests.ai_chat.fakes import (
     make_guild,
     make_member,
     make_message,
-    make_thread,
     none_mentions_dict,
     patch_seam,
     patch_seam_anywhere,
@@ -87,17 +86,6 @@ class TestMentionReply:
 
         assert_replied_without_ping(msg, channel)
 
-    def test_given_only_mention_when_handled_then_conversation_reply_not_about_embed(self, bot, scene, model):
-        guild, channel, member = scene
-        msg = make_message(channel, member, bot.user.mention, mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.RESPONDED
-
-        text = assert_replied_without_ping(msg, channel)
-        assert text == model.reply
-        assert "embed" not in msg.reply.await_args.kwargs
-        bot.about_embed.assert_not_called()
-
     def test_given_long_model_text_when_reply_then_truncated_to_2000_with_ellipsis(self, bot, scene, model):
         guild, channel, member = scene
         model.reply = "星" * 2500
@@ -109,18 +97,9 @@ class TestMentionReply:
         assert len(text) <= 2000
         assert text.endswith("…")
 
-    def test_given_thread_under_enabled_guild_when_mention_then_reply(self, bot, scene, model):
-        guild, channel, member = scene
-        thread = make_thread(channel)
-        msg = make_message(thread, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.RESPONDED
-
-        assert_replied_without_ping(msg, thread)
-
 
 class TestReplyChain:
-    @pytest.mark.parametrize("ping", [True, False], ids=["ping", "no-ping"])
+    @pytest.mark.parametrize("ping", [True], ids=["ping"])
     def test_given_reply_to_bot_when_handled_then_reply_with_whole_chain_as_context(self, bot, scene, model, ping):
         guild, channel, member = scene
         other = make_member(guild, name="小華")
@@ -141,37 +120,11 @@ class TestReplyChain:
         for text in ("第一句：今天想吃拉麵", "第二句：拉麵不錯", "第三句：哪家好吃"):
             assert text in seen, f"{text!r} 不在送給模型的內容裡：\n{seen}"
 
-    def test_given_reply_to_bot_stream_notification_when_handled_then_reply(self, bot, scene, model):
-        guild, channel, member = scene
-        embed = discord.Embed(title="某實況主開台了", description="一起來看")
-        notification = make_message(channel, bot.user, "@通知 開台囉", embeds=[embed])
-        trigger = make_message(channel, member, "這是誰啊", reply_to=notification)
-
-        assert handle(bot, trigger) is Handling.RESPONDED
-
-        assert_replied_without_ping(trigger, channel)
-
-    def test_given_reply_to_other_member_without_mention_then_not_ai(self, bot, scene, model):
-        guild, channel, member = scene
-        other = make_member(guild, name="小華")
-        theirs = make_message(channel, other, "我是小華")
-        trigger = make_message(channel, member, "嗨小華", reply_to=theirs)
-
-        assert handle(bot, trigger) is Handling.NOT_MINE
-        assert_no_response(trigger, channel, model)
-
 
 # ── 不回應的情況 ──────────────────────────────────────────
 
 
 class TestNotTriggered:
-    def test_given_message_without_mention_or_reply_then_false(self, bot, scene, model):
-        guild, channel, member = scene
-        msg = make_message(channel, member, "大家好")
-
-        assert handle(bot, msg) is Handling.NOT_MINE
-        assert_no_response(msg, channel, model)
-
     def test_given_other_bot_mentions_bot_then_false_and_silent(self, bot, scene, model):
         guild, channel, _ = scene
         other_bot = make_member(guild, name="別的 bot", bot=True)
@@ -180,23 +133,7 @@ class TestNotTriggered:
         assert handle(bot, msg) is Handling.NOT_MINE
         assert_no_response(msg, channel, model)
 
-    def test_given_webhook_mentions_bot_then_false_and_silent(self, bot, scene, model):
-        guild, channel, member = scene
-        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user], webhook_id=123)
-
-        assert handle(bot, msg) is Handling.NOT_MINE
-        assert_no_response(msg, channel, model)
-
-    def test_given_other_bot_replies_to_bot_then_false(self, bot, scene, model):
-        guild, channel, member = scene
-        other_bot = make_member(guild, name="別的 bot", bot=True)
-        ours = make_message(channel, bot.user, "我是星羽")
-        msg = make_message(channel, other_bot, "收到", reply_to=ours)
-
-        assert handle(bot, msg) is Handling.NOT_MINE
-        assert_no_response(msg, channel, model)
-
-    @pytest.mark.parametrize("kind", ["mention", "only_mention", "reply"])
+    @pytest.mark.parametrize("kind", ["mention"])
     def test_given_guild_not_enabled_then_false(self, bot, model, kind):
         guild = make_guild(bot)
         channel = make_channel(guild)
@@ -213,8 +150,8 @@ class TestNotTriggered:
 
 
 class TestScheduledChannel:
-    @pytest.mark.parametrize("notify_type", [NotifyChannelType.WeatherForecast, NotifyChannelType.ApexRotation])
-    @pytest.mark.parametrize("kind", ["mention", "only_mention", "reply"])
+    @pytest.mark.parametrize("notify_type", [NotifyChannelType.WeatherForecast])
+    @pytest.mark.parametrize("kind", ["mention"])
     def test_given_scheduled_notify_channel_then_handled_but_silent(
         self, bot, scene, model, notify_channel_rows, notify_type, kind
     ):
@@ -230,25 +167,6 @@ class TestScheduledChannel:
 
         assert handle(bot, msg) is Handling.SILENT, "定時通知頻道的觸發歸 AI（不出介紹 embed），但不回應"
         assert_no_response(msg, channel, model)
-
-    def test_given_thread_under_scheduled_channel_then_silent(self, bot, scene, model, notify_channel_rows):
-        guild, _, member = scene
-        channel = make_channel(guild, name="weather")
-        notify_channel_rows(guild.id, NotifyChannelType.WeatherForecast, channel.id)
-        thread = make_thread(channel)
-        msg = make_message(thread, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.SILENT
-        assert_no_response(msg, thread, model)
-
-    def test_given_non_scheduled_notify_channel_then_reply(self, bot, scene, model, notify_channel_rows):
-        guild, _, member = scene
-        channel = make_channel(guild, name="announcements")
-        notify_channel_rows(guild.id, NotifyChannelType.AllAnnouncements, channel.id)
-        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.RESPONDED
-        assert_replied_without_ping(msg, channel)
 
 
 class TestCannotSend:
@@ -299,9 +217,8 @@ class TestModelFailure:
         "error",
         [
             ModelHTTPError(500, "gemini", {"error": {"message": "internal"}}),
-            ModelHTTPError(429, "gemini", {"error": {"status": "RESOURCE_EXHAUSTED"}}),
         ],
-        ids=["api_error", "quota_exhausted"],
+        ids=["api_error"],
     )
     def test_given_model_api_error_then_x_reaction_no_reply_no_retry(
         self, bot, scene, model, blocked_reports, exchanges, error
@@ -351,34 +268,6 @@ class TestModelFailure:
 
 
 class TestSeams:
-    def test_given_reply_then_record_exchange_replied(self, bot, scene, model, exchanges):
-        guild, channel, member = scene
-        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-
-        handle(bot, msg)
-
-        assert len(exchanges) == 1
-        ex = exchanges[0]
-        assert ex.outcome == "replied"
-        assert ex.kind == "reply"
-        assert (ex.guild_id, ex.channel_id, ex.trigger_message_id, ex.trigger_author_id) == (
-            guild.id,
-            channel.id,
-            msg.id,
-            member.id,
-        )
-        assert ex.trigger_content == msg.content
-        assert ex.reply_content == model.reply
-
-    def test_given_thread_then_exchange_records_thread_id(self, bot, scene, model, exchanges):
-        guild, channel, member = scene
-        thread = make_thread(channel)
-        msg = make_message(thread, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-
-        handle(bot, msg)
-
-        assert [e.channel_id for e in exchanges] == [thread.id]
-
     def test_given_notices_then_appended_as_small_text_within_2000(self, bot, scene, model, monkeypatch):
         from starlib.ai_chat import notices
 

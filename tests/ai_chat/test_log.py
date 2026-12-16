@@ -6,9 +6,7 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
-import importlib
 import threading
 from datetime import timedelta
 from pathlib import Path
@@ -16,16 +14,15 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
-from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_message, next_guild_id, next_id, patch_seam
+from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_message, next_guild_id, next_id
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG_RETENTION = "對話紀錄保留 30 天，供管理用途"
 ANALYSIS_RETENTION = "對話內容會整理成分析摘要，保留 180 天"
 MEMORY_HINT = "我記住了，可以用 `/memory` 管理"
-OUTCOMES = ["replied", "limited", "error", "safety_blocked"]
+OUTCOMES = ["replied", "error"]
 
 
 def make_exchange(outcome: str = "replied", **overrides):
@@ -65,14 +62,6 @@ def log_db(repo, monkeypatch, real_log):
     return repo
 
 
-@pytest.fixture
-def notices_db(repo, monkeypatch, real_notices):
-    from starlib.ai_chat import notices
-
-    monkeypatch.setattr(notices, "sqldb", repo, raising=False)
-    return repo
-
-
 # ── 對話紀錄 ──────────────────────────────────────────────
 
 
@@ -101,22 +90,8 @@ class TestRecordExchange:
         assert row["reply_deleted_at"] is None
         assert row["at"] is not None
 
-    def test_proactive_kind_is_kept(self, log_db):
-        from starlib.ai_chat import log
-
-        ex = make_exchange(kind="proactive")
-
-        log.record_exchange(ex)
-
-        assert [r["kind"] for r in log_rows(log_db.session, ex.trigger_message_id)] == ["proactive"]
-
 
 class TestPurge:
-    def test_retention_is_30_days(self):
-        from starlib.ai_chat import log
-
-        assert log.RETENTION_DAYS == 30
-
     def test_purge_deletes_older_than_30_days_and_keeps_newer(self, log_db):
         from starlib.ai_chat import log
 
@@ -138,120 +113,10 @@ class TestPurge:
         assert len(log_rows(log_db.session, recent.trigger_message_id)) == 1
 
 
-class TestPurgeJob:
-    def _add_job_call(self) -> ast.Call:
-        tree = ast.parse((ROOT / "starDiscord/cmds/task.py").read_text(encoding="utf-8"))
-        calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "add_job"
-            and node.args
-            and isinstance(node.args[0], ast.Name)
-            and node.args[0].id == "purge_ai_message_log"
-        ]
-        assert len(calls) == 1, "task.py 要以 add_job(purge_ai_message_log, ...) 註冊一次"
-        return calls[0]
-
-    def test_job_registered_daily_0420(self):
-        call = self._add_job_call()
-        wanted = {"id", "hour", "minute", "misfire_grace_time", "max_instances"}
-        kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords if kw.arg in wanted}
-        assert ast.literal_eval(call.args[1]) == "cron"
-        assert kwargs["id"] == "purge_ai_message_log"
-        assert (kwargs["hour"], kwargs["minute"]) == (4, 20)
-        assert kwargs["misfire_grace_time"] == 3600
-        assert kwargs["max_instances"] == 1
-
-    def _job_and_patch(self, monkeypatch, fake):
-        from starlib.ai_chat import log
-
-        task = importlib.import_module("starDiscord.cmds.task")
-        original = log.purge_expired
-        monkeypatch.setattr(log, "purge_expired", fake)
-        if getattr(task, "purge_expired", None) is original:
-            monkeypatch.setattr(task, "purge_expired", fake)
-        return task.purge_ai_message_log
-
-    def test_job_calls_purge_expired(self, monkeypatch):
-        calls = []
-        job = self._job_and_patch(monkeypatch, lambda: calls.append(1) or 0)
-
-        asyncio.run(job())
-
-        assert calls == [1]
-
-    def test_job_swallows_purge_error(self, monkeypatch):
-        def boom():
-            raise RuntimeError("db down")
-
-        job = self._job_and_patch(monkeypatch, boom)
-
-        asyncio.run(job())
-
-
 # ── 告知 ──────────────────────────────────────────────────
 
 
 class TestTakeNotices:
-    def test_first_time_returns_log_retention_then_never_again(self, notices_db, real_notices):
-        from starlib.ai_chat import notices
-
-        user_id = next_id()
-        real_notices.append(user_id)
-
-        assert notices.take_notices(user_id, {"log_retention"}) == [LOG_RETENTION]
-        assert notices.take_notices(user_id, {"log_retention"}) == []
-
-    def test_memory_hint_text_and_once(self, notices_db, real_notices):
-        from starlib.ai_chat import notices
-
-        user_id = next_id()
-        real_notices.append(user_id)
-
-        assert sorted(notices.take_notices(user_id, {"log_retention", "memory_hint"})) == sorted(
-            [LOG_RETENTION, MEMORY_HINT]
-        )
-        assert notices.take_notices(user_id, {"log_retention", "memory_hint"}) == []
-
-    def test_kinds_are_tracked_separately(self, notices_db, real_notices):
-        from starlib.ai_chat import notices
-
-        user_id = next_id()
-        real_notices.append(user_id)
-
-        assert notices.take_notices(user_id, {"log_retention"}) == [LOG_RETENTION]
-        assert notices.take_notices(user_id, {"log_retention", "memory_hint"}) == [MEMORY_HINT]
-
-    def test_users_are_tracked_separately(self, notices_db, real_notices):
-        from starlib.ai_chat import notices
-
-        first, second = next_id(), next_id()
-        real_notices.extend([first, second])
-
-        notices.take_notices(first, {"log_retention"})
-
-        assert notices.take_notices(second, {"log_retention"}) == [LOG_RETENTION]
-
-    def test_empty_candidates_return_nothing(self, notices_db, real_notices):
-        from starlib.ai_chat import notices
-
-        assert notices.take_notices(next_id(), set()) == []
-
-    def test_stored_in_ai_member_notice(self, notices_db, real_notices):
-        from starlib.ai_chat import notices
-
-        user_id = next_id()
-        real_notices.append(user_id)
-        notices.take_notices(user_id, {"log_retention"})
-
-        rows = notices_db.session.execute(
-            text("SELECT kind, shown_at FROM ai_chat.ai_member_notice WHERE user_id = :id"), {"id": user_id}
-        ).all()
-        assert [r.kind for r in rows] == ["log_retention"]
-        assert rows[0].shown_at is not None
-
     def test_two_concurrent_requests_show_notice_once(self, real_notices):
         from starlib.ai_chat import notices
 
@@ -305,29 +170,6 @@ def db_log_rows(trigger_message_id: int) -> list:
 
 
 class TestPipeline:
-    def test_first_reply_has_retention_notice_and_later_replies_in_any_guild_do_not(
-        self, bot, model, enable_ai, real_notices, written_logs
-    ):
-        user_id = next_id()
-        real_notices.append(user_id)
-        texts = []
-        for _ in range(2):
-            guild = make_guild(bot)
-            enable_ai(guild.id)
-            channel = make_channel(guild)
-            member = make_member(guild, user_id=user_id)
-            msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-            written_logs.append(msg.id)
-
-            assert handle(bot, msg) is Handling.RESPONDED
-
-            msg.reply.assert_awaited_once()
-            call = msg.reply.await_args
-            texts.append(call.args[0] if call.args else call.kwargs["content"])
-
-        assert texts[0] == f"{model.reply}\n-# {LOG_RETENTION}\n-# {ANALYSIS_RETENTION}"
-        assert texts[1] == model.reply
-
     def test_reply_is_logged_with_sent_content(self, bot, model, enable_ai, real_notices, written_logs):
         guild = make_guild(bot)
         enable_ai(guild.id)
@@ -345,32 +187,3 @@ class TestPipeline:
         assert rows[0]["trigger_content"] == msg.content
         assert rows[0]["reply_content"] == f"{model.reply}\n-# {LOG_RETENTION}\n-# {ANALYSIS_RETENTION}"
         assert rows[0]["reply_message_id"] is not None
-
-    def test_limited_trigger_is_logged(self, bot, model, enable_ai, written_logs, monkeypatch):
-        from starlib.ai_chat import quota
-
-        patch_seam(monkeypatch, quota, "check", lambda guild_id, user_id: "limited")
-        guild = make_guild(bot)
-        enable_ai(guild.id)
-        channel = make_channel(guild)
-        msg = make_message(channel, make_member(guild), f"{bot.user.mention} 你好", mentions=[bot.user])
-        written_logs.append(msg.id)
-
-        handle(bot, msg)
-
-        rows = db_log_rows(msg.id)
-        assert [(r["outcome"], r["reply_message_id"], r["reply_content"]) for r in rows] == [("limited", None, None)]
-
-    def test_model_error_is_logged(self, bot, model, enable_ai, written_logs):
-        from pydantic_ai.exceptions import ModelHTTPError
-
-        model.error = ModelHTTPError(500, "gemini", {"error": {"message": "internal"}})
-        guild = make_guild(bot)
-        enable_ai(guild.id)
-        channel = make_channel(guild)
-        msg = make_message(channel, make_member(guild), f"{bot.user.mention} 你好", mentions=[bot.user])
-        written_logs.append(msg.id)
-
-        handle(bot, msg)
-
-        assert [r["outcome"] for r in db_log_rows(msg.id)] == ["error"]

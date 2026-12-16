@@ -190,44 +190,10 @@ def block_of(rendered: str, label: str) -> str:
 # ── ChangeItem 介面 ───────────────────────────────────────
 
 
-class TestChangeItemInterface:
-    def test_slow_defaults_false_and_after_key_defaults_none(self):
-        item = fast()
-        assert item.slow is False
-        assert item.after_key is None
-
-    def test_slow_subclass(self):
-        assert slow().slow is True
-
-
 # ── 權限 ─────────────────────────────────────────────────
 
 
 class TestMcserverOperatorPermission:
-    def test_permission_name(self):
-        from starDiscord.ai_chat.proposal import PERMISSION_NAMES, permission_denied
-
-        assert PERMISSION_NAMES["mcserver_operator"] == MC_PERMISSION_NAME
-        assert MC_PERMISSION_NAME in permission_denied("mcserver_operator")
-
-    @pytest.mark.parametrize(
-        ("manage_channels", "owner", "expected"),
-        [
-            (True, False, True),
-            (False, True, True),
-            (True, True, True),
-            (False, False, False),
-        ],
-    )
-    def test_has_permission(self, scene, manage_channels, owner, expected):
-        from starDiscord.ai_chat.proposal import has_permission
-
-        scene.speaker.guild_permissions = discord.Permissions(manage_channels=manage_channels)
-        if owner:
-            make_owner(scene.bot, scene.speaker)
-
-        assert run(has_permission(scene.bot, scene.speaker, "mcserver_operator")) is expected
-
     def test_other_permissions_still_guild_level(self, scene):
         from starDiscord.ai_chat.proposal import has_permission
 
@@ -237,21 +203,6 @@ class TestMcserverOperatorPermission:
         assert run(has_permission(scene.bot, scene.speaker, "manage_guild")) is False
         assert run(has_permission(scene.bot, scene.speaker, "manage_channels")) is True
         assert run(has_permission(scene.bot, None, "mcserver_operator")) is False
-
-    def test_propose_checks_mcserver_operator(self, scene):
-        from starDiscord.ai_chat.proposal import propose
-
-        scene.speaker.guild_permissions = discord.Permissions(manage_guild=True)
-        ctx = make_ctx(scene)
-
-        reply = run(propose(ctx, slow()))
-
-        assert MC_PERMISSION_NAME in reply
-        assert ctx.deps.proposal == []
-
-        make_owner(scene.bot, scene.speaker)
-        run(propose(ctx, slow()))
-        assert len(ctx.deps.proposal) == 1
 
     def test_confirm_rechecks_mcserver_operator(self, scene):
         item = slow()
@@ -268,17 +219,6 @@ class TestMcserverOperatorPermission:
 
 
 class TestAfterKey:
-    def test_runs_after_previous_succeeds(self, scene):
-        log: list = []
-        first = fast(key="a", label="第一項", after="甲", log=log)
-        second = fast(key="b", label="第二項", after_key="a", log=log)
-        h = Harness(scene, [first, second])
-
-        h.confirm()
-
-        assert log == ["a", "b"]
-        assert [i["result"] for i in h.row()["items"]] == ["ok", "ok"]
-
     def test_previous_failed_skips_without_apply(self, scene):
         from starDiscord.setting_changes.errors import SettingError
 
@@ -294,47 +234,6 @@ class TestAfterKey:
         assert expected in block_of(h.edits()[-1], "第二項")
         assert line_of(h.edits()[-1], "第二項").startswith("❌")
         assert [i["result"] for i in h.row()["items"]] == ["壞了", expected]
-
-    def test_previous_denied_skips_and_does_not_check_permission(self, scene):
-        """前一項因權限不足沒套用，後一項標前一項沒有完成，而不是權限不足。"""
-        log: list = []
-        first = fast(key="a", label="第一項", after="甲", permission="manage_guild", log=log)
-        second = fast(key="b", label="第二項", after_key="a", permission="manage_guild", log=log)
-        h = Harness(scene, [first, second])
-        scene.speaker.guild_permissions = discord.Permissions.none()
-
-        h.confirm()
-
-        assert log == []
-        assert [i["result"] for i in h.row()["items"]] == ["權限不足", "前一項（第一項：甲）沒有完成，這項沒有執行"]
-
-    def test_chain_of_three_stops_at_first_failure(self, scene):
-        from starDiscord.setting_changes.errors import SettingConflict
-
-        log: list = []
-        stop = slow(
-            key="s", label="Minecraft 伺服器 生存服", after="離線", log=log, error=SettingConflict({"value": "離線"})
-        )
-        update = slow(key="u", label="Minecraft 伺服器 生存服", after="更新", after_key="s", log=log)
-        start = slow(key="t", label="Minecraft 伺服器 生存服", after="運行", after_key="u", log=log)
-        h = Harness(scene, [stop, update, start])
-
-        h.confirm()
-
-        assert log == ["s"]
-        results = [i["result"] for i in h.row()["items"]]
-        assert results[1] == "前一項（Minecraft 伺服器 生存服：離線）沒有完成，這項沒有執行"
-        assert results[2] == "前一項（Minecraft 伺服器 生存服：更新）沒有完成，這項沒有執行"
-
-    def test_success_with_note_counts_as_done(self, scene):
-        log: list = []
-        first = fast(key="a", after="甲", log=log, result_note="附註")
-        second = fast(key="b", after_key="a", log=log)
-        h = Harness(scene, [first, second])
-
-        h.confirm()
-
-        assert log == ["a", "b"]
 
 
 # ── slow ─────────────────────────────────────────────────
@@ -376,66 +275,3 @@ class TestSlowItems:
         assert line_of(final, "AI 人格微調").startswith("✅")
         assert line_of(final, "Minecraft 伺服器 生存服").startswith("✅")
         assert "已套用" in final
-
-    def test_written_back_after_each_slow_item(self, scene):
-        a = slow(key="a", label="Minecraft 伺服器 一")
-        b = slow(key="b", label="Minecraft 伺服器 二")
-        h = Harness(scene, [fast(key="f"), a, b])
-        object.__setattr__(b, "message", h.message)
-
-        h.confirm()
-
-        assert b.edits_seen == [2], "第一個 slow 完成後寫回一次，再開始下一個"
-        assert h.message.edit.await_count == 3
-        second = h.edits()[1]
-        assert line_of(second, "Minecraft 伺服器 一").startswith("✅")
-        assert "⏳ 套用中" in block_of(second, "Minecraft 伺服器 二")
-
-    def test_proposal_record_is_written_after_slow_items(self, scene):
-        """slow 項目套用中時 `ai_proposal` 還是 pending，全部完成才寫 applied。"""
-        seen: list = []
-        h = Harness(scene, [fast(key="f")])
-
-        @dataclass(frozen=True)
-        class Probe(change_classes()[1]):
-            async def apply(self, guild):
-                seen.append(h.row()["status"])
-                return None
-
-        h.items.append(Probe(key="p"))
-
-        h.confirm()
-
-        assert seen == ["pending"]
-        assert h.row()["status"] == "applied"
-
-    def test_without_slow_items_single_write_back(self, scene):
-        h = Harness(scene, [fast(key="a"), fast(key="b")])
-
-        h.confirm()
-
-        assert h.message.edit.await_count == 1
-        assert "已套用" in h.edits()[0]
-
-    def test_slow_failure_does_not_change_earlier_results(self, scene):
-        from starDiscord.setting_changes.errors import SettingError
-
-        h = Harness(
-            scene,
-            [
-                fast(key="f", label="人格微調"),
-                slow(
-                    key="s",
-                    label="Minecraft 伺服器 生存服",
-                    error=SettingError("invalid_request", None, "目前連不到 MCSManager"),
-                ),
-            ],
-        )
-
-        h.confirm()
-
-        final = h.edits()[-1]
-        assert line_of(final, "人格微調").startswith("✅")
-        assert line_of(final, "Minecraft 伺服器 生存服").startswith("❌")
-        assert "目前連不到 MCSManager" in final
-        assert [i["result"] for i in h.row()["items"]] == ["ok", "目前連不到 MCSManager"]

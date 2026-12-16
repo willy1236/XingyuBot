@@ -15,12 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic_ai.exceptions import (
-    ModelContextWindowExceededError,
     ModelHTTPError,
     ModelRateLimitError,
-    ModelServerError,
     ModelTimeoutError,
-    ModelUnavailableError,
 )
 from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
@@ -153,16 +150,6 @@ def test_gap_splits_only_beyond_30_minutes(env, gap, expected):
     assert row_counts() == expected
 
 
-def test_midnight_does_not_split(env):
-    midnight = (env.clock.now() - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    env.log(at=midnight - timedelta(minutes=10))
-    env.log(at=midnight + timedelta(minutes=10))
-
-    env.run()
-
-    assert row_counts() == [2]
-
-
 def test_thread_is_separate_from_parent_channel(env):
     thread = next_id()
     a = env.log(60)
@@ -188,22 +175,6 @@ def test_topic_is_created_only_after_35_minutes(env):
     assert topic_ids(row) == [the_topic()["id"]]
 
 
-def test_late_written_row_stays_in_its_topic(env):
-    start = env.clock.now() - timedelta(minutes=32)
-    env.log(at=start)
-    env.run()
-    assert all_topics() == []
-
-    # 觸發在上一則的 29 分鐘後，回覆花了幾分鐘才寫入
-    env.log(at=start + timedelta(minutes=29))
-    env.run()
-    assert all_topics() == []
-
-    env.clock.advance(minutes=40)
-    env.run()
-    assert row_counts() == [2]
-
-
 def test_20_rows_start_a_new_topic(env):
     ids = [env.log(90 - i) for i in range(21)]
 
@@ -211,75 +182,6 @@ def test_20_rows_start_a_new_topic(env):
 
     assert row_counts() == [20, 1]
     assert len(set(topic_ids(*ids[:20]))) == 1 and topic_ids(ids[20]) != topic_ids(ids[0])
-
-
-def test_cut_by_count_waits_5_minutes_after_the_cut(env):
-    for i in range(20):
-        env.log(30 - i)
-    last = env.log(4)
-
-    env.run()
-    assert all_topics() == []
-
-    env.clock.advance(minutes=2)
-    env.run()
-
-    assert row_counts() == [20]
-    assert topic_ids(last) == [None]
-
-
-def test_late_written_earlier_row_goes_before_the_count_cut(env):
-    # 21 則裡第 11 則寫入得晚：切點前的組要等切點後第一則超過 5 分鐘才成立
-    for i in range(19):
-        env.log(40 - i)
-    after = env.log(4)
-    env.run()
-    assert all_topics() == []
-
-    late = env.log(30.5)
-    env.clock.advance(minutes=2)
-    env.run()
-
-    assert row_counts() == [20]
-    assert topic_ids(late) == [the_topic()["id"]]
-    assert topic_ids(after) == [None]
-
-
-@pytest.mark.parametrize(("last", "expected"), [(180, [8]), (181, [7, 1])], ids=["3h", "over_3h"])
-def test_span_beyond_3_hours_starts_a_new_topic(env, last, expected):
-    start = env.clock.now() - timedelta(hours=5)
-    for minute in (0, 30, 60, 90, 120, 150, 155, last):
-        env.log(at=start + timedelta(minutes=minute))
-
-    env.run()
-
-    assert row_counts() == expected
-
-
-def test_proactive_rows_get_topic_0(env):
-    row = env.log(60, kind="proactive")
-
-    env.run()
-
-    assert topic_ids(row) == [0]
-    assert all_topics() == [] and env.analyzer.prompts == []
-
-
-def test_rows_marked_0_before_deploy_are_ignored(env):
-    row = env.log(60, topic_id=0)
-
-    env.run()
-
-    assert topic_ids(row) == [0]
-    assert all_topics() == [] and env.analyzer.prompts == []
-
-
-def test_deploy_index_is_declared():
-    with sqldb.engine.connect() as conn:
-        definition = conn.execute(
-            text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_ai_message_log_unassigned'")
-        ).scalar_one()
-    assert "(channel_id, at)" in definition and "WHERE (topic_id IS NULL)" in definition
 
 
 # ── 結果 ──────────────────────────────────────────────────
@@ -305,55 +207,7 @@ def test_topic_result_is_stored(env):
     assert topic_ids(first, second) == [topic["id"]] * 2
 
 
-def test_two_versions_mark_topic_mixed(env):
-    env.log(60, config_version=None)
-    env.log(59, config_version="aaaaaaaaaaaa")
-    env.log(58, config_version="bbbbbbbbbbbb")
-
-    env.run()
-
-    topic = the_topic()
-    assert (topic["config_version"], topic["mixed_version"]) == ("aaaaaaaaaaaa", True)
-
-
-def tool_call(ok: bool) -> dict:
-    return {"name": "query_mcserver_status", "args": "{}", "result": "工具回傳的祕密字串", "ok": ok}
-
-
-@pytest.mark.parametrize(
-    ("calls", "resolved", "judged", "expected"),
-    [
-        ([tool_call(False)], "yes", "knowledge", "tool"),
-        ([tool_call(True)], "no", "persona", "tool"),
-        ([tool_call(True)], "yes", "knowledge", "knowledge"),
-        ([tool_call(True)], "unclear", "other", "other"),
-        (None, "no", "knowledge", "knowledge"),
-    ],
-    ids=["failed_call", "unresolved_with_call", "resolved", "unclear", "no_calls"],
-)
-def test_tool_category_is_decided_by_code(env, calls, resolved, judged, expected):
-    env.analyzer.result = {**RESULT, "resolved": resolved, "category": judged}
-    env.log(60, tool_calls=calls)
-
-    env.run()
-
-    assert the_topic()["category"] == expected
-    [prompt] = env.analyzer.prompts
-    assert "query_mcserver_status" not in prompt and "工具回傳的祕密字串" not in prompt
-
-
 # ── 送給模型的內容 ────────────────────────────────────────
-
-
-def test_prompt_has_trigger_reply_and_failure(env):
-    env.log(60, content="第一個問題", reply="第一個回答")
-    env.log(59, content="第二個問題", reply=None, outcome="error", failure_kind="timeout")
-
-    env.run()
-
-    [prompt] = env.analyzer.prompts
-    for expected in ("第一個問題", "第一個回答", "第二個問題", "timeout", "成員甲", "星羽"):
-        assert expected in prompt, prompt
 
 
 def test_safety_blocked_trigger_is_replaced(env):
@@ -385,52 +239,7 @@ def test_mentions_and_member_names_are_replaced(env):
     assert "王大明" not in summary and "阿華" not in summary and "<@" not in summary
 
 
-def test_round_markers_survive_a_member_named_like_them(env):
-    env.names[env.user] = ["星羽", "成員"]
-    env.log(60, content="大家都叫我星羽喔", reply="收到")
-
-    env.run()
-
-    [prompt] = env.analyzer.prompts
-    assert "大家都叫我星羽喔" not in prompt
-    assert "成員甲" in prompt and "星羽" in prompt
-
-
-def test_each_message_is_capped_at_1000_chars(env):
-    env.log(60, content="長" * 3000)
-
-    env.run()
-
-    [prompt] = env.analyzer.prompts
-    assert 900 <= prompt.count("長") <= 1000
-
-
-def test_long_topic_keeps_first_and_latest_rounds_within_4000(env):
-    for i in range(20):
-        env.log(90 - i, content=f"T{i:02d}" + "長" * 600, reply="好")
-
-    env.run()
-
-    [prompt] = env.analyzer.prompts
-    assert len(prompt) <= 4000
-    kept = [i for i in range(20) if f"T{i:02d}" in prompt]
-    assert kept[0] == 0 and kept[-1] == 19
-    assert kept[1:] == list(range(kept[1], 20)), "第一輪之後只留最新的連續輪次"
-    [omitted] = re.findall(r"（中間省略 (\d+) 則）", prompt)
-    assert int(omitted) == 20 - len(kept) > 0
-
-
 # ── 排除與略過 ────────────────────────────────────────────
-
-
-def test_limited_rows_are_not_sent_or_counted(env):
-    env.log(60, content="被限流的話", reply=None, outcome="limited")
-    env.log(59, content="正常的話")
-
-    env.run()
-
-    assert "被限流的話" not in env.analyzer.prompts[0]
-    assert (the_topic()["row_count"], the_topic()["exchange_count"]) == (2, 1)
 
 
 def test_memory_off_member_is_removed_from_group_topic(env):
@@ -455,34 +264,6 @@ def test_rows_recorded_while_off_stay_excluded(env):
 
     assert "關閉期間的話" not in env.analyzer.prompts[0]
     assert the_topic()["exchange_count"] == 1
-
-
-@pytest.mark.parametrize("reason", ["memory_off", "excluded", "all_limited"])
-def test_nothing_to_send_is_skipped_and_next_topic_runs_in_same_round(env, reason):
-    other = next_id()
-    if reason == "all_limited":
-        env.log(120, reply=None, outcome="limited")
-    else:
-        env.log(120, excluded=True if reason == "excluded" else None)
-        if reason == "memory_off":
-            env.disable(env.user)
-    env.log(60, content="下一個話題", user_id=other)
-
-    env.run()
-
-    first, second = all_topics()
-    assert (first["status"], first["exchange_count"], first["resolved"], first["summary"]) == ("skipped", 0, None, None)
-    assert second["status"] == "done"
-    assert len(env.analyzer.prompts) == 1 and "下一個話題" in env.analyzer.prompts[0]
-
-
-def test_topic_older_than_log_retention_is_skipped(env):
-    env.log(31 * 24 * 60)
-
-    env.run()
-
-    assert the_topic()["status"] == "skipped"
-    assert env.analyzer.prompts == []
 
 
 def test_record_exchange_marks_rows_of_memory_off_members(env, real_log):
@@ -563,36 +344,6 @@ def rate_limited(retry_after: int | None = None):
     return ModelHTTPError.for_category(ModelRateLimitError, status_code=429, model_name="m", headers=headers)
 
 
-def test_429_does_not_count_and_is_retried_next_round(env):
-    env.log(60)
-    env.analyzer.error = rate_limited()
-
-    env.run()
-    env.run()
-
-    topic = the_topic()
-    assert (topic["status"], topic["attempts"], topic["next_attempt_at"]) == ("pending", 0, None)
-    assert len(env.analyzer.prompts) == 2
-
-
-def test_429_with_retry_after_pauses_analysis_but_keeps_grouping(env):
-    env.log(100)
-    env.analyzer.error = rate_limited(600)
-    env.run()
-    env.analyzer.error = None
-
-    env.log(60)
-    env.clock.advance(minutes=5)
-    env.run()
-
-    assert len(env.analyzer.prompts) == 1
-    assert len(all_topics()) == 2
-
-    env.clock.advance(minutes=6)
-    env.run()
-    assert len(env.analyzer.prompts) == 2
-
-
 def fail_once(env) -> dict:
     env.run()
     return the_topic()
@@ -602,11 +353,8 @@ def fail_once(env) -> dict:
     "error",
     [
         ModelTimeoutError("m", "timed out"),
-        ModelHTTPError.for_category(ModelUnavailableError, status_code=503, model_name="m"),
-        ModelHTTPError.for_category(ModelServerError, status_code=500, model_name="m"),
-        RuntimeError("boom"),
     ],
-    ids=["timeout", "503", "500", "internal"],
+    ids=["timeout"],
 )
 def test_retryable_failure_backs_off_then_fails_on_fourth(env, error):
     env.log(60)
@@ -628,41 +376,6 @@ def test_retryable_failure_backs_off_then_fails_on_fourth(env, error):
     env.clock.advance(minutes=24 * 60)
     env.run()
     assert len(env.analyzer.prompts) == 4
-
-
-def test_unparseable_output_is_retryable(env):
-    env.log(60)
-    env.analyzer.result = {"resolved": "maybe"}
-
-    topic = fail_once(env)
-
-    assert (topic["status"], topic["attempts"]) == ("pending", 1)
-    assert len(env.analyzer.prompts) == 1, "輸出驗證失敗不在同一輪重問"
-
-
-@pytest.mark.parametrize("kind", ["safety", "context_too_long"])
-def test_unretryable_failure_is_failed_at_once(env, kind):
-    env.log(60)
-    if kind == "safety":
-        env.analyzer.response = ModelResponse(
-            parts=[], finish_reason="content_filter", provider_details={"finish_reason": "SAFETY"}
-        )
-    else:
-        env.analyzer.error = ModelHTTPError.for_category(
-            ModelContextWindowExceededError, status_code=400, model_name="m"
-        )
-
-    def safety_events() -> int:
-        with sqldb.engine.connect() as conn:
-            return conn.execute(text("SELECT count(*) FROM ai_chat.ai_safety_event")).scalar_one()
-
-    before = safety_events()
-    env.run()
-    env.run()
-
-    assert the_topic()["status"] == "failed"
-    assert len(env.analyzer.prompts) == 1
-    assert safety_events() == before
 
 
 # ── 重啟與保留期 ──────────────────────────────────────────

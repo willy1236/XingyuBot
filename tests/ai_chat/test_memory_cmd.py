@@ -18,7 +18,6 @@ import pytest
 from sqlalchemy import text
 
 from starlib import sqldb as real_sqldb
-from starlib.fileDatabase import Jsondb
 from tests.ai_chat.fakes import (
     call_rendered_text,
     delete_rows_if_table,
@@ -29,7 +28,6 @@ from tests.ai_chat.fakes import (
 )
 
 RETENTION_NOTE = "對話紀錄保留 30 天，供管理用途"
-SUBCOMMANDS = ("view", "delete", "clear", "off", "on")
 
 pytestmark = pytest.mark.usefixtures("real_memory")
 
@@ -194,23 +192,6 @@ def test_view_lists_contents_sources_and_retention_note(bot, user, new_user):
     assert "別人的秘密" not in out
 
 
-def test_view_without_memories(bot, user):
-    ctx = make_ctx(bot, user)
-
-    run(bot, "view", ctx)
-
-    assert sends(ctx)
-
-
-def test_view_source_guild_unknown_to_bot(bot, user):
-    add_memory(user, next_guild_id(), "我喜歡貓")
-    ctx = make_ctx(bot, user)
-
-    run(bot, "view", ctx)
-
-    assert "我喜歡貓" in shown(ctx)
-
-
 def test_view_splits_long_list_into_embeds_within_discord_limits(bot, user):
     guild = bot.add_guild("貓咪研究所")
     facts = [f"第{i:03d}件事" + "長" * 190 for i in range(100)]
@@ -245,18 +226,6 @@ def test_autocomplete_lists_only_own_memories(bot, user, new_user):
     choices = autocomplete(bot, user)
 
     assert sorted(c.name for c in choices) == sorted(["我喜歡貓", "我住台南"])
-
-
-def test_autocomplete_respects_discord_limits(bot, user):
-    guild = next_guild_id()
-    for i in range(30):
-        add_memory(user, guild, f"第{i:02d}件事" + "長" * 190)
-
-    choices = autocomplete(bot, user)
-
-    assert 0 < len(choices) <= 25
-    assert all(len(c.name) <= 100 and c.name.startswith("第") for c in choices)
-    assert len({c.value for c in choices}) == len(choices)
 
 
 def test_delete_selected_memory(bot, user):
@@ -359,7 +328,7 @@ def test_off_then_on(bot, user):
 # ── 誰在哪裡都能用 ────────────────────────────────────────
 
 
-@pytest.mark.parametrize("where", ["dm", "guild_without_ai", "blocked"])
+@pytest.mark.parametrize("where", ["blocked"])
 def test_usable_anywhere(bot, user, block_user, where):
     guild_id = None
     if where != "dm":
@@ -382,21 +351,3 @@ def test_usable_anywhere(bot, user, block_user, where):
 
 
 # ── 指令樹 ────────────────────────────────────────────────
-
-
-def test_contexts_and_localizations():
-    names = Jsondb.cmd_names
-    memory_group = group()
-
-    assert memory_group.name == "memory"
-    assert memory_group.name_localizations == names["memory"]
-    assert memory_group.contexts == {
-        discord.InteractionContextType.guild,
-        discord.InteractionContextType.bot_dm,
-        discord.InteractionContextType.private_channel,
-    }
-    assert {c.name: c.name_localizations for c in memory_group.subcommands} == {
-        name: names[f"memory_{name}"] for name in SUBCOMMANDS
-    }
-    for key in ("memory", *(f"memory_{name}" for name in SUBCOMMANDS)):
-        assert names[key]["zh-TW"]

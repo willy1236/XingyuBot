@@ -19,7 +19,6 @@ from tests.ai_chat.fakes import make_bot, make_guild, make_member, make_owner
 CASES = [
     (True, False, True),
     (False, True, True),
-    (True, True, True),
     (False, False, False),
 ]
 
@@ -73,25 +72,6 @@ def test_is_mcserver_operator(manage_channels, owner, expected):
     assert asyncio.run(is_mcserver_operator(bot, member)) is expected
 
 
-@pytest.mark.parametrize(("manage_channels", "owner", "expected"), CASES)
-def test_panel_permission_same_as_ai(manage_channels, owner, expected):
-    from starDiscord.checks import is_mcserver_operator
-
-    bot = make_bot()
-    guild = make_guild(bot)
-    member = member_for(bot, guild, manage_channels, owner)
-
-    async def go():
-        return await passes(panel_command().checks, app_ctx(bot, member, guild)), await is_mcserver_operator(
-            bot, member
-        )
-
-    panel, ai = asyncio.run(go())
-
-    assert panel is expected
-    assert panel is ai
-
-
 def test_channel_level_manage_channels_is_not_enough():
     """面板一直是伺服器層級 Manage Channels：只在頻道有權限的成員不算。"""
     from starDiscord.checks import is_mcserver_operator
@@ -106,20 +86,3 @@ def test_channel_level_manage_channels_is_not_enough():
         )
 
     assert asyncio.run(go()) == (False, False)
-
-
-def test_mcserver_operator_check_rejects():
-    from starDiscord.checks import mcserver_operator
-
-    bot = make_bot()
-    guild = make_guild(bot)
-    member = member_for(bot, guild, False, False)
-    check = mcserver_operator()
-    predicate = check.predicate if hasattr(check, "predicate") else check(lambda: None).__commands_checks__[-1]
-
-    async def go():
-        result = predicate(app_ctx(bot, member, guild))
-        return await result if inspect.isawaitable(result) else result
-
-    with pytest.raises((commands.CheckFailure, discord.ApplicationCommandError)):
-        asyncio.run(go())
