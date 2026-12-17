@@ -28,6 +28,9 @@ CHANNEL_ANNOUNCE = 9100000000000202
 CHANNEL_VOICE = 9100000000000203
 TICKET_CATEGORY = 9100000000000204
 ROLE_MEMBER = 9100000000000301
+ROLE_TICKET_MANAGER = 9100000000000302
+FIRST_USE = 9100000000000104
+TICKET_MANAGER = 9100000000000105
 
 #: 第二個伺服器：bot 在裡面，但 USER 不是成員
 OTHER_GUILD_ID = 9100000000001001
@@ -57,6 +60,7 @@ class MemberSpec:
     #: 這位成員的 guild 權限 bits（以一個專屬身分組表示）
     permissions: int = 0
     bot: bool = False
+    roles: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,8 @@ def default_guilds() -> list[GuildSpec]:
                 bot,
                 MemberSpec(USER, "Some One", ADMIN),
                 MemberSpec(FRIEND, "Friend"),
+                MemberSpec(FIRST_USE, "First Use"),
+                MemberSpec(TICKET_MANAGER, "Ticket Manager", roles=(ROLE_TICKET_MANAGER,)),
                 *(MemberSpec(uid, f"只有 {key}", bits) for key, (uid, bits) in SINGLE_PERMISSION_MEMBERS.items()),
             ),
             (
@@ -99,7 +105,7 @@ def default_guilds() -> list[GuildSpec]:
                 ChannelSpec(CHANNEL_VOICE, "語音大廳", 2, 3),
                 ChannelSpec(TICKET_CATEGORY, "票單分類", 4, 4),
             ),
-            roles=((ROLE_MEMBER, "成員"),),
+            roles=((ROLE_MEMBER, "成員"), (ROLE_TICKET_MANAGER, "票單管理員")),
         ),
         GuildSpec(
             OTHER_GUILD_ID,

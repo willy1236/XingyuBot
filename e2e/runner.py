@@ -37,8 +37,22 @@ def _prepare_env(args: Args) -> None:
         DASHBOARD_OIDC_CLIENT_ID="e2e-client",
         DASHBOARD_OIDC_CLIENT_SECRET="e2e-secret",
         DASHBOARD_OIDC_REDIRECT_URI=f"{args.api_url}/oauth/domalyze",
+        HAPPYCAMP_GUILD="[9100000000001001]",
         MPLBACKEND="Agg",
     )
+
+
+def _prepare_db(repo) -> None:
+    from sqlalchemy import delete, select
+
+    from starlib.database import AccessToken, APIType, Credential
+    from tests.helpers import seed
+
+    seed.prepare(repo)
+    absent = select(Credential.id).where(Credential.source.in_((APIType.CWA, APIType.Line)))
+    repo.session.execute(delete(AccessToken).where(AccessToken.credential_id.in_(absent)))
+    repo.session.commit()
+    repo.release_session()
 
 
 def _start_coverage(args: Args):
@@ -110,9 +124,8 @@ def run(args: Args) -> int:
     exit_code = 2
     try:
         from starlib import sclient, sqldb  # noqa: F811
-        from tests.helpers import seed
 
-        rt = temp_db.init_runtime(seed.prepare)
+        rt = temp_db.init_runtime(_prepare_db)
         temp_db.assert_test_database(sqldb.engine.url.database)
 
         from e2e import data, fake_discord, fakes

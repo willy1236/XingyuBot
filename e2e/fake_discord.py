@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import sys
 import threading
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from aiohttp import WSMsgType, web
+from discord import Permissions
 from discord.http import HTTPClient, Route
 
 from e2e.fakes import BOT_ID, BOT_OWNER, GuildSpec, MemberSpec
@@ -50,6 +54,7 @@ class Reply:
     #: 互動 callback 的 type：4 直接回覆、5 先 defer、7/6 更新訊息
     callback_type: int = 0
     raw: Any = None
+    message_id: int | None = None
 
     @property
     def text(self) -> str:
@@ -64,6 +69,11 @@ class Reply:
 
 def _user(uid: int, name: str, bot: bool = False) -> dict:
     return {"id": str(uid), "username": name, "discriminator": "0", "avatar": None, "bot": bot, "global_name": name}
+
+
+@dataclass(frozen=True)
+class UserOption:
+    id: int
 
 
 class FakeDiscord:
@@ -86,6 +96,13 @@ class FakeDiscord:
         self._replies: dict[str, Reply] = {}
         self._messages: dict[str, dict] = {}
         self._rest_errors: dict[tuple[str, str], int] = {}
+        self._channels: dict[str, dict] = {}
+        self._member_roles: dict[tuple[int, int], set[str]] = {}
+        self._presence: asyncio.Event | None = None
+        self._runtime = None
+        self._on_created = None
+        self._message_done: dict[int, asyncio.Future] = {}
+        self._register_jobs = False
         self._lock: asyncio.Lock | None = None
         self._channel_of_token: dict[str, str] = {}
         self._last_by_token: dict[str, dict] = {}
@@ -94,6 +111,10 @@ class FakeDiscord:
     # ---- 啟動與結束 ----
     def start(self, rt, on_created=None) -> Any:
         """啟動假伺服器與真的 DiscordBot（在自己的執行緒與 event loop），READY 後回傳 bot。"""
+        self._runtime = rt
+        self._on_created = on_created
+        self._ready = threading.Event()
+        self._error = None
         self._thread = threading.Thread(
             target=self._thread_main, args=(rt, on_created), name="e2e-fake-discord", daemon=True
         )
@@ -103,6 +124,14 @@ class FakeDiscord:
         if self._error is not None:
             raise RuntimeError(f"假 Discord 啟動失敗：{self._error!r}") from self._error
         return self.bot
+
+    def restart(self, *, register_jobs: bool = False) -> Any:
+        """保留 Discord 資料，讓新的 DiscordBot 重新 IDENTIFY 並由 on_ready 還原介面。"""
+        self.stop()
+        if self._thread is not None and self._thread.is_alive():
+            raise RuntimeError("舊 DiscordBot 未在時限內關閉")
+        self._register_jobs = register_jobs
+        return self.start(self._runtime, self._on_created)
 
     def stop(self) -> None:
         if self._loop is None or self.bot is None:
@@ -131,6 +160,7 @@ class FakeDiscord:
 
     async def _main(self, rt, on_created) -> None:
         self._lock = asyncio.Lock()
+        self._presence = asyncio.Event()
         app = web.Application()
         app.router.add_get("/gw", self._gateway)
         app.router.add_route("*", "/api/v10/{tail:.*}", self._rest)
@@ -148,9 +178,22 @@ class FakeDiscord:
         bot = DiscordBot("4", rt)
         bot.auto_sync_commands = False  # 不對 Discord 同步指令
         bot.owner_id = BOT_OWNER
+        bot.scheduler.start = partial(bot.scheduler.start, paused=True)
         if on_created is not None:
             on_created(bot)  # cog 載入與 on_ready 會讀 sclient.bot，要在這之前就掛上
+        run_event = bot._run_event
+
+        async def track_message(coro, event_name, *args, **kwargs):
+            await run_event(coro, event_name, *args, **kwargs)
+            if event_name == "on_message" and coro.__name__ == "on_message" and coro.__module__.endswith(".bot_event"):
+                future = self._message_done.get(args[0].id)
+                if future is not None and not future.done():
+                    future.set_result(None)
+
+        bot._run_event = track_message
         bot.load_all_extensions()
+        if self._register_jobs:
+            sys.modules[type(bot.cogs["task"]).__module__].debug_mode = False
         self.bot = bot
         task = asyncio.create_task(bot.start(TOKEN))
         waiter = asyncio.create_task(bot.wait_until_ready())
@@ -159,6 +202,7 @@ class FakeDiscord:
             task.result()  # bot 提早結束：把原因帶出去
         if waiter not in done:
             raise TimeoutError(f"bot 在 {READY_TIMEOUT} 秒內沒有收到 READY 與全部的 GUILD_CREATE")
+        await asyncio.wait_for(self._presence.wait(), READY_TIMEOUT)
         self._ready.set()
         try:
             await task
@@ -202,6 +246,8 @@ class FakeDiscord:
                     await self._dispatch("GUILD_CREATE", self._guild_payload(guild))
             elif payload["op"] == 1:  # heartbeat
                 await self._send({"op": 11})
+            elif payload["op"] == 3 and self._presence is not None:
+                self._presence.set()
         return ws
 
     def _role_for(self, guild: GuildSpec, bits: int) -> int:
@@ -262,7 +308,8 @@ class FakeDiscord:
                     **({"bitrate": 64000, "user_limit": 0} if c.type == 2 else {}),
                 }
                 for c in g.channels
-            ],
+            ]
+            + [c for c in self._channels.values() if c["guild_id"] == str(g.id)],
             "threads": [],
             "presences": [],
             "voice_states": [],
@@ -274,7 +321,7 @@ class FakeDiscord:
         roles = [str(self._role_for(g, m.permissions))] if m.permissions else []
         return {
             "user": _user(m.id, m.name, m.bot),
-            "roles": roles,
+            "roles": roles + [str(role) for role in m.roles] + sorted(self._member_roles.get((g.id, m.id), set())),
             "joined_at": _TIME,
             "deaf": False,
             "mute": False,
@@ -306,6 +353,8 @@ class FakeDiscord:
             "type": 0,
             "flags": body.get("flags", 0),
         }
+        if "message_reference" in body:
+            message["message_reference"] = body["message_reference"]
         if guild_id:
             message["guild_id"] = guild_id
         self._messages[message["id"]] = message
@@ -342,6 +391,53 @@ class FakeDiscord:
             return ok({"url": f"ws://127.0.0.1:{self._port}/gw", "shards": 1})
         if path == "/soundboard-default-sounds":
             return ok([])
+        if len(parts) == 6 and parts[0] == "guilds" and parts[2] == "members" and parts[4] == "roles":
+            roles = self._member_roles.setdefault((int(parts[1]), int(parts[3])), set())
+            if method == "PUT":
+                roles.add(parts[5])
+                return web.Response(status=204)
+            if method == "DELETE":
+                roles.discard(parts[5])
+                return web.Response(status=204)
+        if len(parts) == 4 and parts[0] == "guilds" and parts[2] == "members" and method == "PATCH":
+            guild = self._guild(int(parts[1]))
+            member = next(m for m in guild.members if m.id == int(parts[3]))
+            return ok({**self._member_payload(guild, member), **(body or {})})
+        if len(parts) == 4 and parts[0] == "guilds" and parts[2] == "bans":
+            if method == "GET":
+                return ok({"message": "Unknown Ban", "code": 10026}, 404)
+            if method == "PUT":
+                return web.Response(status=204)
+        if len(parts) == 3 and parts[0] == "guilds" and parts[2] == "channels" and method == "POST":
+            channel = {
+                "id": self._snowflake(),
+                "guild_id": parts[1],
+                "position": 0,
+                "permission_overwrites": [],
+                **(body or {}),
+            }
+            self._channels[channel["id"]] = channel
+            await self._dispatch("CHANNEL_CREATE", channel)
+            return ok(channel, 201)
+        if len(parts) == 2 and parts[0] == "channels" and (channel := self._channels.get(parts[1])) is not None:
+            if method == "GET":
+                return ok(channel)
+            if method == "PATCH":
+                channel.update(body or {})
+                await self._dispatch("CHANNEL_UPDATE", channel)
+                return ok(channel)
+            if method == "DELETE":
+                del self._channels[parts[1]]
+                await self._dispatch("CHANNEL_DELETE", channel)
+                return ok(channel)
+        if parts[0] == "channels" and parts[2:3] == ["messages"] and len(parts) == 3 and method == "GET":
+            return ok([])
+        if parts[0] == "channels" and parts[2:3] == ["typing"] and method == "POST":
+            return web.Response(status=204)
+        if parts[0] == "channels" and parts[2:4] == ["messages", "pins"] and method == "PUT":
+            if pinned := self._messages.get(parts[4]):
+                pinned["pinned"] = True
+            return web.Response(status=204)
         if parts[0] == "channels" and parts[2:3] == ["messages"] and method == "POST":
             channel_id = parts[1]
             return ok(self._message(channel_id, body, self._guild_of_channel(channel_id)))
@@ -362,8 +458,11 @@ class FakeDiscord:
         if parts[0] == "channels" and "reactions" in parts and method == "PUT":
             return web.Response(status=204)
         if parts[0] == "interactions" and parts[-1] == "callback":
-            self._on_callback(parts[1], body or {})
-            return ok({"interaction": {"id": parts[1]}, "resource": {"type": (body or {}).get("type", 4)}})
+            message = self._on_callback(parts[1], body or {})
+            resource = {"type": (body or {}).get("type", 4)}
+            if message is not None:
+                resource["message"] = message
+            return ok({"interaction": {"id": parts[1]}, "resource": resource})
         if parts[0] == "webhooks" and len(parts) >= 3:
             token = parts[2]
             if method == "POST":  # followup
@@ -381,13 +480,15 @@ class FakeDiscord:
         return ok({"message": f"假 Discord 尚未支援 {method} {path}", "code": 0}, 404)
 
     def _guild_of_channel(self, channel_id: str) -> str | None:
+        if channel := self._channels.get(channel_id):
+            return channel["guild_id"]
         for g in self.guilds:
             if any(str(c.id) == channel_id for c in g.channels):
                 return str(g.id)
         return None
 
     # ---- 互動回覆的收集 ----
-    def _on_callback(self, interaction_id: str, body: dict) -> None:
+    def _on_callback(self, interaction_id: str, body: dict) -> dict | None:
         reply = self._replies.setdefault(interaction_id, Reply())
         reply.callback_type = body.get("type", 0)
         data = body.get("data") or {}
@@ -395,8 +496,16 @@ class FakeDiscord:
         reply.embeds = data.get("embeds", reply.embeds)
         reply.ephemeral = bool(data.get("flags", 0) & 64)
         reply.raw = body
-        if reply.callback_type != 5:  # 5 是 defer：真正的內容在後續的 followup 或編輯
+        message = None
+        if reply.callback_type == 4:
+            token = next(token for token, iid in self._token_to_interaction.items() if iid == interaction_id)
+            channel = self._channel_of_token[token]
+            message = self._message(channel, data, self._guild_of_channel(channel))
+            self._last_by_token[token] = message
+            reply.message_id = int(message["id"])
+        if reply.callback_type not in (5, 6):
             self._finish(interaction_id)
+        return message
 
     def _on_followup(self, token: str, message: dict) -> None:
         interaction_id = self._token_to_interaction.get(token)
@@ -407,6 +516,7 @@ class FakeDiscord:
         reply.content = message.get("content") or reply.content
         reply.embeds = message.get("embeds") or reply.embeds
         reply.ephemeral = reply.ephemeral or bool(message.get("flags", 0) & 64)
+        reply.message_id = int(message["id"])
         self._finish(interaction_id)
 
     def _finish(self, interaction_id: str) -> None:
@@ -468,6 +578,19 @@ class FakeDiscord:
 
         return self._run(create())
 
+    def clear_member_role(self, guild_id: int, member_id: int, role_id: int) -> None:
+        async def clear() -> None:
+            self._member_roles.get((guild_id, member_id), set()).discard(str(role_id))
+
+        self._run(clear())
+
+    def clear_channel(self, channel_id: int) -> None:
+        async def clear() -> None:
+            if channel := self._channels.pop(str(channel_id), None):
+                await self._dispatch("CHANNEL_DELETE", channel)
+
+        self._run(clear())
+
     def command(
         self,
         guild_id: int,
@@ -480,9 +603,9 @@ class FakeDiscord:
         等到 bot 回覆（含先 defer 再補上的回覆）才回傳；逾時視為失敗。"""
         return self._run(self._command(guild_id, user_id, name, options or {}, channel_id))
 
-    def message(self, guild_id: int, channel_id: int, user_id: int, content: str) -> None:
-        """以 user_id 的身分在頻道發一則訊息（MESSAGE_CREATE），不等任何回應。"""
-        self._run(self._message_create(guild_id, channel_id, user_id, content))
+    def message(self, guild_id: int, channel_id: int, user_id: int, content: str) -> int:
+        """送出 MESSAGE_CREATE，等訊息監聽器完成，即使沒有對外回覆也能確認事件已處理。"""
+        return self._run(self._message_create(guild_id, channel_id, user_id, content))
 
     def press(self, guild_id: int, channel_id: int, user_id: int, message_id: int, custom_id: str) -> Reply:
         """以 user_id 的身分按下訊息上的按鈕，回傳 bot 對這次互動的回覆。"""
@@ -495,14 +618,18 @@ class FakeDiscord:
         member = next(m for m in guild.members if m.id == user_id)
         return _user(member.id, member.name, member.bot), self._member_payload(guild, member), member.permissions
 
-    async def _message_create(self, guild_id: int, channel_id: int, user_id: int, content: str) -> None:
+    async def _message_create(self, guild_id: int, channel_id: int, user_id: int, content: str) -> int:
         guild = self._guild(guild_id)
         author, member, _ = self._author(guild, user_id)
         member.pop("user", None)
+        message_id = int(self._snowflake())
+        done = asyncio.get_running_loop().create_future()
+        self._message_done[message_id] = done
+        mentions = [_user(m.id, m.name, m.bot) for m in guild.members if re.search(rf"<@!?{m.id}>", content)]
         await self._dispatch(
             "MESSAGE_CREATE",
             {
-                "id": self._snowflake(),
+                "id": str(message_id),
                 "channel_id": str(channel_id),
                 "guild_id": str(guild_id),
                 "author": author,
@@ -512,7 +639,7 @@ class FakeDiscord:
                 "edited_timestamp": None,
                 "tts": False,
                 "mention_everyone": False,
-                "mentions": [],
+                "mentions": mentions,
                 "mention_roles": [],
                 "attachments": [],
                 "embeds": [],
@@ -521,6 +648,11 @@ class FakeDiscord:
                 "flags": 0,
             },
         )
+        try:
+            await asyncio.wait_for(done, REPLY_TIMEOUT)
+        finally:
+            self._message_done.pop(message_id, None)
+        return message_id
 
     def _interaction(self, guild_id: int, channel_id: int, user_id: int, kind: int, data: dict, **extra) -> dict:
         guild = self._guild(guild_id)
@@ -538,7 +670,7 @@ class FakeDiscord:
             "channel_id": str(channel_id),
             "data": data,
             "member": {**member, "permissions": str(bits)},
-            "app_permissions": "8",
+            "app_permissions": str(Permissions.all().value),
             "locale": "zh-TW",
             "guild_locale": "zh-TW",
             "entitlements": [],
@@ -572,6 +704,15 @@ class FakeDiscord:
         for depth in range(len(words) - 1, 0, -1):
             leaf = [{"name": words[depth], "type": 1 if depth == len(words) - 1 else 2, "options": leaf}]
         data: dict[str, Any] = {"id": str(command.id or 1), "name": words[0], "type": 1, "options": leaf}
+        resolved_users, resolved_members = {}, {}
+        for value in options.values():
+            if isinstance(value, UserOption):
+                author, member, _ = self._author(guild, value.id)
+                member.pop("user")
+                resolved_users[str(value.id)] = author
+                resolved_members[str(value.id)] = member
+        if resolved_users:
+            data["resolved"] = {"users": resolved_users, "members": resolved_members}
         debug = getattr(self.bot, "debug_guilds", None)
         if debug:  # bot 以 debug_guilds 註冊指令時，比對要求 data.guild_id 在其中
             data["guild_id"] = str(debug[0])
@@ -584,6 +725,8 @@ class FakeDiscord:
 
 
 def _option(name: str, value: Any) -> dict:
+    if isinstance(value, UserOption):
+        return {"name": name, "type": 6, "value": str(value.id)}
     kind = 5 if isinstance(value, bool) else 4 if isinstance(value, int) else 3
     return {"name": name, "type": kind, "value": value}
 
