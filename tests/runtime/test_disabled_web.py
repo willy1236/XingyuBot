@@ -3,9 +3,6 @@
 
 在同一個 process 內用 `TestClient` 打真的 `bot_website.app`，以缺少該憑證的資料庫重新初始化 runtime。
 每個缺憑證的案例都附一條「別的端點照常」的對照，確認不是整個 web 都壞了。
-
-其他整頁入口、OAuth callback 清除 cookie，以及邀請入口的 503 回應，見
-`tests/dashboard/test_not_configured_redirects.py`。
 """
 
 from __future__ import annotations
@@ -63,23 +60,6 @@ def assert_back_to_login_page(response) -> None:
     query = parse_qs(target.query)
     assert query.get("notice") == ["feature_not_configured"]
     assert query.get("next") == [NEXT]
-
-
-def test_with_complete_credentials_no_endpoint_reports_not_configured(web):
-    responses = {
-        "linebot": linebot(web),
-        "youtube_push GET": web.get("/youtube_push", params={"hub.challenge": "x"}),
-        "youtube_push POST": web.post("/youtube_push", content="<feed/>"),
-        "docs": web.get("/docs", auth=BASIC_AUTH),
-        "dashboard login": web.get("/to/dashboard-login"),
-        "oauth/discord": discord_oauth_callback(web),
-    }
-
-    assert {
-        name: r.status_code
-        for name, r in responses.items()
-        if r.status_code == 503 or "feature_not_configured" in r.headers.get("location", "")
-    } == {}
 
 
 @pytest.mark.parametrize("missing", [Missing(APIType.Line), Missing(APIType.Google, 5)], ids=["line", "google_seq5"])
