@@ -134,11 +134,13 @@ flowchart LR
 - 不包含：部署流程與啟動版本檢查、測試改造（B-02）；把那 37 處歷史 ALTER 補成 migration（baseline 取代它們）；把 5 張純 SQLAlchemy 的表併入 `SQLModel`。
 
 **驗收條件**
-- [ ] 【整合】比對測試：甲庫跑到 baseline 的 `upgrade`，乙庫跑 `SQLModel.metadata.create_all` 加 `Base.metadata.create_all`（扣掉 baseline 之後新增 migration 才有的表，由測試以 baseline 時的 model 快照為準），兩庫用 `schema_signature` 比對，零差異。
+- [ ] 【整合】比對測試：甲庫跑 `upgrade` 到 head，乙庫跑 `SQLModel.metadata.create_all` 加 `Base.metadata.create_all`，兩庫用 `schema_signature` 比對，零差異。B-01 完成時 head 就是 baseline；之後每個 migration 都沿用同一條測試（B-02 把它接進一致性檢查），不需要扣表或保留舊 model 快照。
 - [ ] 【整合】`schema_signature` 本身有測試：在乙庫改一個 CHECK 約束、一個 `server_default`、一個索引，各自讓比對失敗。這是因為 Alembic 的 autogenerate 依官方文件不偵測 CHECK 的增減，預設也不比對 `server_default`，不能拿它的結果當一致性證明。
 - [ ] 【整合】「未追蹤的正式型資料庫」：甲庫 `upgrade` 到 baseline、寫入各表有內容的列、刪掉版本表，模擬正式機；執行 `stamp-baseline` 後再 `upgrade` 到 head：只執行 baseline 之後的 migration，每張既有表的列數與內容不變。
 - [ ] 【整合】對暫時 model 新增一個欄位後 `revision`，只產生該 `ADD COLUMN`；暫時 model 不留在 repo。
+- [ ] 【整合】開發庫已經由 `create_all` 建好新表（沒有版本表）時，`revision` 仍產生完整的 `CREATE TABLE`，而且它沒有連到開發庫：它自己建立名稱含 `_test` 的暫時資料庫、升到 head 後比對 model，結束刪除。
 - [ ] 【整合】`revision` 偵測到會刪表或刪欄時中止並指出哪個物件；加 `--allow-drop` 才產生檔案。
+- [ ] 【整合】`stamp-baseline` 對沒有任何本專案資料表的空資料庫拒絕執行並指向 `upgrade`；對已有資料表的資料庫才標記。
 - [ ] 【整合】`env.py` 優先使用呼叫端傳入的 connection；沒有傳入時才讀 `get_settings()`；不論來源，對名稱不含 `_test` 的庫執行寫入類指令時，沒有確認旗標就拒絕。以測試呼叫 Alembic API 直接驗證，不經包裝入口。
 - [ ] 【人工】手冊寫明四步：備份、取 schema-only dump、與 model 比對差異、`stamp-baseline`；並標出只能在正式機做的步驟。
 
@@ -149,7 +151,8 @@ flowchart LR
   - 唯一的包裝入口 `scripts/db_migrate.py`，子指令：`current`、`upgrade [REV]`（預設 `head`）、`stamp-baseline`、`revision -m <訊息> [--allow-drop]`。文件只教這個入口，不教直接下 `alembic`。
   - 寫入類子指令（`upgrade`、`stamp-baseline`）執行前印出連線的主機與庫名；對名稱不含 `_test` 的庫，要加 `--yes-this-database` 旗標才繼續。
   - `migrations/__init__.py` 提供 `BASELINE_REVISION: str`、`head_revision() -> str`、`known_revisions() -> frozenset[str]`，B-02 的啟動檢查使用。
-  - `stamp-baseline` 只會標到 `BASELINE_REVISION`，沒有參數；不提供「標到任意 revision」的子指令。
+  - `stamp-baseline` 只會標到 `BASELINE_REVISION`，沒有參數；不提供「標到任意 revision」的子指令。它先檢查資料庫已有本專案的資料表，空資料庫一律拒絕：標成 baseline 再 `upgrade` 只會建出 baseline 之後的表，其餘全缺，卻能通過 B-02 的版本檢查。
+  - `revision` 不連開發庫也不讀 `get_settings()` 的 `DB_NAME`：它用連線設定的主機與帳號建立名稱含 `_test` 的暫時資料庫、升到 head、以 model 比對產生檔案，結束刪除。開發庫是 `create_all` 建的、沒有版本表（B-02），而且新表早已存在，直接比對會得到空的 migration。因為只動暫時資料庫，不需要確認旗標。
   - `tests/helpers/schema_signature.py`：`schema_signature(engine) -> dict`，從 `pg_catalog` 取出每張表（排除版本表）的欄位型別與可空、預設值、索引、主鍵、外鍵、唯一與 CHECK 約束定義。B-02 的一致性測試與這張卡的比對測試共用。
 - 連線來源：`env.py` 先看呼叫端傳入的 connection（`config.attributes["connection"]`），沒有時才讀 `get_settings()` 的 `DB_*`；測試一律傳入，並先過 `tests/helpers/temp_db.py` 的 `assert_test_database`。原因：`get_settings()` 有快取，而 `temp_db._redirect()` 在改 `DB_NAME` 前就已讀過，同一個 pytest process 內從設定讀會連到開發資料庫。`alembic.ini` 不存密碼。
 - `target_metadata = [SQLModel.metadata, Base.metadata]`，`include_schemas=True`。`Base` 來自 `starlib/database/postgresql/schemas.py:6`。版本表放哪個 schema 由實作者驗證後決定（待確認：多 schema 下的預設行為），記在這張卡的風險欄。
@@ -170,7 +173,7 @@ flowchart LR
 **使用者價值**：公開部署者用自己的帳號當擁有者，不會看到不屬於自己的署名與指令連結；維護者的 bot 在環境檔補設後行為不變。
 
 **範圍**
-- 包含：`OWNER_IDS`、`MAINTAINER_NAME`、`TWITCH_WHISPER_CHANNEL_ID`、`USER_COUNT_RECORDING`、`EASTER_EGG_BOT_ID`、`EASTER_EGG_FOOTER` 六個設定欄位；`bot.py:376` 的 `</help:ID>` 與 `</feedback:ID>` 兩個連結改取執行時的指令；`help.py:15` 的署名；所有 `happycamp_guild[0]` 改成 `main_guild_id()`；這張卡驗收需要的 E2E 能力。
+- 包含：`OWNER_IDS`、`MAINTAINER_NAME`、`TWITCH_WHISPER_CHANNEL_ID`、`USER_COUNT_RECORDING`、`EASTER_EGG_BOT_ID`、`EASTER_EGG_FOOTER` 六個設定欄位；`bot.py:376` 的 `</help:ID>` 與 `</feedback:ID>` 兩個連結改取執行時的指令；`help.py:15` 的署名；所有 `happycamp_guild[0]` 改成 `main_guild_id()`，連帶 `tests/ai_chat/test_pipeline_regressions.py:243` 改成替換 `main_guild_id`；這張卡驗收需要的 E2E 能力。
 - 不包含：悄悄話、人數紀錄、彩蛋的功能判斷改寫（A-05 讀這張卡加的欄位）；資料庫設定表（A-02）；`bot_event.py:296`、`command.py:127,148,172` 的主伺服器判斷改成讀設定列（A-03、A-04，A-01 只先換成 `main_guild_id()`，行為不變）。
 
 **驗收條件**
@@ -181,6 +184,7 @@ flowchart LR
 - [ ] 【整合】`about_embed` 的 help 與 feedback 連結都來自 bot 已註冊的指令；找不到時各自退回純文字 `/help`、`/feedback`。
 - [ ] 【E2E】`HAPPYCAMP_GUILD` 為空清單時 bot 啟動，收到一般伺服器訊息、處理成員加入與審核紀錄事件、叫用 `/findmember`，都沒有 `IndexError`；事件監聽器整段略過，指令回「未設定主伺服器」。
 - [ ] 【整合】掃描測試：`starDiscord/` 與 `starServer/` 的原始碼沒有 `happycamp_guild[0]`。
+- [ ] 【整合】`tests/ai_chat/test_pipeline_regressions.py` 內「禁言不等 AI 回覆」的斷言在 A-01 完成時仍通過（它原本替換 `bot_event.happycamp_guild` 啟用防制，`bot_event.py:296` 換成 `main_guild_id()` 後會失效，所以在這張卡一併改成替換 `main_guild_id`）。
 - [ ] 【人工】維護者在正式機環境檔補完六個鍵後重啟，署名、help 與 feedback 連結、擁有者指令與現況一致。
 
 **實作設計**
@@ -196,6 +200,8 @@ flowchart LR
 - 測試設定與 E2E 能力：
   - 子 process 的必填值在 `tests/runtime/harness.py` 的 `_SETTINGS`，加 `OWNER_IDS`；E2E 在 `e2e/runner.py` 加 `OWNER_IDS`（兩個測試擁有者）。`tests/helpers/settings.py` 是設定寫入服務的測試 helper，不是環境設定，不用改。
   - 刪掉 `e2e/fake_discord.py:185` 的 `bot.owner_id = BOT_OWNER`：`is_owner` 先看 `owner_id`（`discord/bot.py:1604`），留著它會讓測試在 `OWNER_IDS` 完全沒接上時仍然綠燈。
+  - 擁有者要能在伺服器發訊息與執行指令：`BOT_OWNER` 現在不在任何假伺服器內，`_author` 找不到成員會 `StopIteration`（`fake_discord.py:623`）。`e2e/fakes.py` 的 `default_guilds()` 把兩個測試擁有者加為主伺服器成員，常數 `OWNER_MEMBER_1`、`OWNER_MEMBER_2`；加入成員會影響現有依人數或名單斷言的情境，開工時先跑一次全部 E2E 當回歸。其他卡需要的成員與身分組在 E-01。
+  - `e2e/runner.py` 固定 `DEBUG_GUILDS=[]`：E2E 的 bot 代號是 `4`，`DEBUG_GUILDS` 有值時 py-cord 會把全域指令改註冊到 debug 伺服器（`discord/bot.py:145-146`，`bot.py:65-66` 對代號不是 `1` 的 bot 設定 `debug_guilds`），`registered_commands(None)` 的結果會隨本機設定改變。需要 `DEBUG_GUILDS` 的情境（`/findmember` 註冊在 debug 伺服器）用 `@scenario(kind, env={...})` 自己指定。
   - `FakeDiscord` 加 `member_join(guild_id, user_id)` 與 `audit_log_entry(guild_id, action, ...)`，分別派送成員加入與審核紀錄事件；成員加入監聽器在 `debug_mode` 為真時直接 return（`bot_event.py:499,571,607` 附近），這些情境要把 `DEBUG_MODE` 關掉。
   - `e2e/runner.py` 支援以空的 `HAPPYCAMP_GUILD` 與 `DEBUG_MODE=false` 啟動 bot：設定在 import 時讀取（`get_settings()` 快取、`instance.py` 的模組變數），同 process 無法在情境之間切換，所以這類情境以獨立的子 process 啟動一組 bot（`e2e/services.py` 現有結構待確認，實作者決定細節，但對情境檔只暴露 `@scenario(kind, env={...})` 這一種宣告方式）。
 
