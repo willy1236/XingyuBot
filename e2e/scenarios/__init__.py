@@ -1,4 +1,4 @@
-"""情境註冊：`@scenario("api")` 或 `@scenario("dashboard")` 標在一個 `def name(ctx)` 上，import 本套件即註冊。"""
+"""用 `@scenario(kind)` 標記情境，載入情境模組時註冊。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from e2e.context import Ctx
 @dataclass(frozen=True)
 class Scenario:
     name: str
-    kind: str  # "api" 或 "dashboard"
+    kind: str
     run: Callable[[Ctx], None]
 
 
@@ -27,6 +27,6 @@ def scenario(kind: str):
 
 
 def load_all() -> list[Scenario]:
-    from e2e.scenarios import api, dashboard, dashboard_writes, discord_commands, login, permissions  # noqa: F401  import 時註冊
+    from e2e.scenarios import api, dashboard, dashboard_writes, discord_commands, login, permissions, twitch_chat  # noqa: F401  import 時註冊
 
     return REGISTRY
