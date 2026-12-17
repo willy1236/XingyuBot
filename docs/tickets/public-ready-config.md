@@ -90,12 +90,12 @@
 | 1 | B-01 | 未完成 | [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表 | 無 | A | 地基卡 |
 | 2 | A-01 | 未完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
 | 3 | B-02 | 未完成 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
-| 4 | E-01 | 未完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、語音狀態與成員更新 | A-01 | B | A-03、A-04 依賴 |
+| 4 | E-01 | 未完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
 | 5 | A-02 | 未完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
 | 6 | A-03 | 未完成 | 任何有設定的伺服器能用關鍵字防制與暱稱身分組 | A-02、E-01 | C | |
 | 7 | A-04 | 未完成 | 任何有設定的伺服器能用分隔線、`/role count default` 名單與懲戒集中營 | A-02、E-01 | C | |
 | 8 | A-05 | 未完成 | 生日訊息、人數紀錄、悄悄話轉發與彩蛋沒設定就關閉 | A-02、A-03 | — | 與 A-03 都改 `bot_event.py` |
-| 9 | A-07 | 未完成 | 只有主伺服器能在 `/info vpn` 看到私人網路內容 | A-02 | C | 沒有其他卡依賴它；與 A-01 同改 `help.py` 的不同位置 |
+| 9 | A-07 | 未完成 | 只有主伺服器能在 `/info vpn` 看到私人網路內容 | A-02、E-01 | C | 沒有其他卡依賴它；與 A-01 同改 `help.py` 的不同位置 |
 | 10 | A-06 | 未完成 | repo 內不含真實 ID，死碼移除 | A-03、A-04、A-05 | — | 不依賴 A-07 |
 
 ```mermaid
@@ -107,6 +107,7 @@ flowchart LR
     A02 --> A03[A-03 關鍵字防制 暱稱]
     A02 --> A04[A-04 分隔線 名單 懲戒]
     A02 --> A07[A-07 info vpn]
+    E01 --> A07
     E01 --> A03
     E01 --> A04
     A03 --> A05[A-05 生日 人數 悄悄話 彩蛋]
@@ -118,8 +119,8 @@ flowchart LR
 並行組：
 
 - A：B-01 與 A-01。B-01 動 `pyproject.toml`、`migrations/`、`scripts/db_migrate.py`、`tests/helpers/schema_signature.py`；A-01 動 `settings.py`、`runtime.py`、`bot.py`、`help.py`、`e2e/runner.py`、`e2e/fake_discord.py:185`，不重疊。A-01 只做自己驗收所需的 E2E 能力（擁有者、成員加入、審核紀錄、以空的 `HAPPYCAMP_GUILD` 與 `DEBUG_MODE` 關閉啟動），留在這張卡裡，所以不必等 E-01。
-- B：B-02 與 E-01。B-02 動 `runtime.py`、`client.py`、`tests/helpers/`、`tests/runtime/`、`docs/`；E-01 只動 `e2e/fake_discord.py`、`e2e/fakes.py` 與新的 E2E 檔，不重疊。E-01 排在 A-01 之後，因為兩張卡都改 `fake_discord.py` 與 `runner.py`。
-- C：A-03、A-04、A-07。A-03 動 `bot_event.py` 與 `e2e/scenarios/keyword_guard.py`（新檔）；A-04 動 `command.py` 與 `e2e/scenarios/role_tools.py`（新檔）；A-07 動 `help.py` 與 `e2e/scenarios/info_vpn.py`（新檔）。E2E 共用檔只由 E-01 改，這三張卡各開一個新情境檔，不改共用檔。
+- B：B-02 與 E-01。B-02 動 `runtime.py`、`client.py`、`tests/helpers/`、`tests/runtime/`、`docs/`；E-01 只動 `e2e/fake_discord.py`、`e2e/fakes.py`、`e2e/scenarios/__init__.py` 與新檔 `e2e/scenarios/fake_discord.py`，不重疊。E-01 排在 A-01 之後，因為兩張卡都改 `fake_discord.py`、`fakes.py` 與 `runner.py`。
+- C：A-03、A-04、A-07。A-03 動 `bot_event.py` 與 `e2e/scenarios/keyword_guard.py`（新檔）；A-04 動 `command.py` 與 `e2e/scenarios/role_tools.py`（新檔）；A-07 動 `help.py` 與 `e2e/scenarios/info_vpn.py`（新檔）。E2E 共用檔（含情境載入）只由 E-01 改，這三張卡各開一個新情境檔，不改共用檔。
 
 與 `test-slimming`：該分支已合併進本分支（`5f06c719`），B-02 要動的 `tests/helpers/temp_db.py`、`tests/runtime/harness.py`、`tests/helpers/seed.py`、`docs/testing-strategy.md` 是它整理過的檔案。若該分支之後還有提交，B-02 開工前先確認。
 
@@ -165,6 +166,7 @@ flowchart LR
 **風險 / 實作注意**
 - 最大風險是 baseline 與正式機實際 schema 不一致：手動 ALTER 可能漏跑、5 張 `Base` 表是手動建的、可能有 model 已刪但資料庫還留著的欄位。差異比對手冊要處理這三類，並要求先在還原的備份副本上演練。
 - Alembic 對 11 個 schema 與兩個 metadata 的 `revision` 行為先在本機驗證，再寫 baseline。
+- `revision` 建立暫時資料庫需要連線帳號有建立資料庫的權限，文件寫明；沒有權限時指令失敗並說明，不退回去連開發庫。
 - `--yes-this-database` 是第二個可能被誤用的開關，用來換取「刪除只能明確放行」與「不會對錯的庫寫入」；文件要寫明用法與風險。
 - 本機與正式機的資料庫同名、是不同的 instance，所以庫名無法區分環境，靠印出主機加人工確認。
 
@@ -223,7 +225,7 @@ flowchart LR
 **驗收條件**
 - [ ] 【整合】`APP_ENV=production` 時 `create_sqldb` 不執行 `create_all`、啟動檢查版本；其他值（包含 `development`、`Entry.TEST` 的 `acceptance-none`）時執行 `create_all`、不檢查版本。`Entry.DISCORD`、`TWITCH`、`SCRIPT` 都依這一個判斷，沒有第二條規則。
 - [ ] 【整合】`APP_ENV=production`，資料庫版本是已知但落後 head 的 revision 時，`runtime.init` 以 `StartupError` 結束，訊息說明要先跑 `upgrade`，不嘗試自行升版；Twitch 與 Discord 兩個進入點行為相同。
-- [ ] 【整合】`APP_ENV=production`，資料庫版本等於 head：通過；資料庫版本是程式不認得的 revision（較新的程式升過版後回退）：記 warning 後放行，不拋例外；資料庫沒有版本表：`StartupError`，訊息指向 `stamp-baseline`。
+- [ ] 【整合】`APP_ENV=production`，資料庫版本等於 head：通過；資料庫版本是程式不認得的 revision（較新的程式升過版後回退）：記 warning 後放行，不拋例外；資料庫沒有版本表時分兩種 `StartupError`：沒有任何本專案資料表（空資料庫）的訊息指向 `upgrade`；已有資料表的（既有的正式機）指向 `stamp-baseline`。
 - [ ] 【整合】一致性測試：一庫跑 `upgrade` 到 head，另一庫跑兩個 `create_all`，用 `schema_signature`（B-01）比對，零差異。改 model 但沒寫 migration、只改 CHECK 約束、只改 `server_default`，三種情況都讓它變紅。
 - [ ] 【整合】`stamp-baseline` 加 `upgrade` 後的有資料資料庫以 `APP_ENV=production` 啟動，版本檢查通過，既有資料不變。
 - [ ] 【人工】手冊寫明升版在重啟之前完成，兩個 systemd unit 重啟時不升版，沒有競爭。
@@ -239,21 +241,25 @@ flowchart LR
 **風險 / 實作注意**
 - 版本檢查寫錯會讓正式機啟動失敗；兩個 service 啟動順序見 `docs/deploy-twitch-split.md`。
 - 與 test-slimming 整理過的測試基建檔重疊，開工前確認該分支是否仍有未合併提交。
-- 全新環境（production）不再靠啟動建表，要靠 `upgrade` 從空庫建；B-01 的比對測試保證它能建出完整 schema。
+- 全新環境（production）不再靠啟動建表，要靠 `upgrade` 從空庫建；B-01 的比對測試保證它能建出完整 schema。空資料庫不可 `stamp-baseline`（B-01 拒絕執行），錯誤訊息要把它導向 `upgrade`。
 
-### E-01 [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、語音狀態與成員更新
+### E-01 [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料
 
-**使用者價值**：A-03、A-04 的驗收主要是 E2E，都要用到假 Discord 目前沒有的能力。集中在這一張卡，兩張卡才不會同時改 `fake_discord.py`、`fakes.py` 而互相衝突。
+**使用者價值**：A-03、A-04、A-07 的驗收主要是 E2E，都要用到假 Discord 目前沒有的能力。集中在這一張卡，這幾張卡才不會同時改 `fake_discord.py`、`fakes.py` 而互相衝突。
 
 **範圍**
-- 包含：下面「介面」的四項能力與它們各自的最小自測。
-- 不包含：A-01 已加的成員加入、審核紀錄、空 `HAPPYCAMP_GUILD`；A-02 的設定列寫入輔助（`e2e/guild_features.py`，A-02 才有資料表）；任何功能行為。
+- 包含：下面「介面」的能力與固定資料、它們各自的最小自測（放在新檔 `e2e/scenarios/fake_discord.py`）、情境檔自動載入（`e2e/scenarios/__init__.py` 的 `load_all()`）。
+- 不包含：A-01 已加的成員加入、審核紀錄、擁有者成員、空 `HAPPYCAMP_GUILD`；A-02 的設定列寫入輔助（`e2e/guild_features.py`，A-02 才有資料表）；任何功能行為。
 
 **驗收條件**
-- [ ] 【E2E】`sync_commands()` 之後，`registered_commands(None)` 與 `registered_commands(guild_id)` 分別列出全域與該伺服器註冊的指令名稱；測試用一個已知的 `guild_ids` 指令與一個全域指令驗證。
+- [ ] 【E2E】新增的情境檔不必在任何地方登記就會被執行：`e2e/scenarios/__init__.py` 的 `load_all()` 自動載入該目錄下所有模組（現況逐一列出模組名稱，新檔沒列就不會跑，E2E 仍是綠燈）。
+- [ ] 【E2E】`sync_commands()` 之後，`registered_commands(None)` 與 `registered_commands(guild_id)` 分別列出全域與該伺服器註冊的指令名稱；測試用一個已知的 `guild_ids` 指令與一個全域指令驗證。因為 `e2e/runner.py` 固定 `DEBUG_GUILDS=[]`（A-01），結果不受本機設定影響。
 - [ ] 【E2E】`invoke_user_command` 送出的互動是使用者右鍵指令（type 2），bot 回覆被記下來，可由 `Reply` 讀取。
 - [ ] 【E2E】`MemberSpec.voice_channel_id` 設值的成員，在 bot 內的 `member.voice.channel` 是該頻道；bot 對該成員 `move_to` 時，`rest_calls` 內有一筆移動紀錄。
 - [ ] 【E2E】`update_member` 改暱稱後，bot 的 `on_member_update` 收到 `before.nick` 與 `after.nick` 不同的事件。
+- [ ] 【E2E】`update_member(roles=…)` 之後，該成員下一則訊息事件帶的身分組仍是更新後的內容，`FakeDiscord.restart()` 之後也一樣（結果保留在假資料，不只是送出一次事件）。
+- [ ] 【E2E】`invoke_command` 以私訊形式叫用（沒有 `guild_id`、沒有 `member`），bot 的處理函式拿到 `ctx.guild_id is None`。
+- [ ] 【E2E】固定資料齊備：下面「介面」列出的成員、身分組、頻道與語音狀態常數可直接使用；加入後原有的全部 E2E 情境仍通過（回歸檢查，因為新成員會影響依人數或名單的斷言）。
 
 **實作設計**
 - 介面（`e2e/fake_discord.py`、`e2e/fakes.py`）：
@@ -261,8 +267,13 @@ flowchart LR
   - `FakeDiscord.registered_commands(guild_id: int | None) -> frozenset[str]`：`None` 是全域，其他是該伺服器；回傳最近一次同步的結果。
   - `FakeDiscord.invoke_user_command(name: str, *, guild_id: int, channel_id: int, invoker_id: int, target_id: int) -> Reply`：類似既有的 `_command`（固定送 `type: 1`），這個送 `type: 2` 與 `target_id`。
   - `MemberSpec.voice_channel_id: int | None = None`：建立伺服器時寫進 `voice_states`（現況固定空）；成員移動的假 REST 回應使用既有的 `RestCall` 記錄（`rest_calls`）。
-  - `FakeDiscord.update_member(guild_id: int, user_id: int, *, nick: str | None = ..., roles: list[int] | None = None) -> None`：派送 `GUILD_MEMBER_UPDATE`，等監聽器跑完才返回，做法同 `track_message`。
-- 情境檔：不在這張卡新增；A-03、A-04、A-07 各開自己的新情境檔，共用檔只由這張卡改。
+  - `FakeDiscord.update_member(guild_id: int, user_id: int, *, nick: str | None = ..., roles: list[int] | None = None) -> None`：派送 `GUILD_MEMBER_UPDATE`，等監聽器跑完才返回，做法同 `track_message`。結果要寫回假資料：後續訊息事件帶的成員身分組來自 `_member_payload`，不是 bot 的快取，只送事件而不更新假資料，下一則訊息會把身分組蓋回去；`restart()` 之後也要保留。
+  - 私訊指令：把既有叫用指令的方法（`_command`）公開成 `FakeDiscord.invoke_command(..., guild_id: int | None)`，`guild_id=None` 時送出沒有 `guild_id` 與 `member` 的互動（現況 `_interaction` 固定帶 `guild_id` 與 `member`，`fake_discord.py:662`）。A-07 的私訊情境用它。
+  - 固定資料（`e2e/fakes.py` 的 `default_guilds()`，常數名稱由實作者定，下面是需要的內容；擁有者成員由 A-01 提供）：
+    - 一位非 bot 成員同時在兩個伺服器（A-03 驗違規計數合計與兩個伺服器各用各的設定）。
+    - 主伺服器內的身分組：關鍵字防制的豁免與嚴格身分組、暱稱身分組、分隔線身分組、懲戒身分組（A-03、A-04）。
+    - 主伺服器內的頻道：多個文字頻道（含紀錄頻道）與兩個語音頻道，以及一位在語音中的成員（A-04）。
+- 情境檔：這張卡新增 `e2e/scenarios/fake_discord.py` 放上述能力的自測；A-03、A-04、A-05、A-07 各開自己的新情境檔，因為有自動載入，不必再改共用檔。
 - 前端：無。
 
 **依賴**：A-01（兩張卡都改 `fake_discord.py` 與 `runner.py`，排在 A-01 之後以避免衝突）。
@@ -287,7 +298,7 @@ flowchart LR
 - [ ] 【整合】`load` 可重複呼叫：改設定列後再 `load`，查詢結果與 `instance.jail_guilds` 隨之更新，而且 `jail_guilds` 仍是同一個 list 物件。
 - [ ] 【整合】`runtime.init` 對 `Entry.DISCORD` 與 `Entry.TEST` 載入，對 `Entry.TWITCH` 不載入。
 - [ ] 【整合】子 process 啟動，沒有設定列與有設定列兩種情況，啟動 log 的功能清單各自正確（含環境變數的人數紀錄、悄悄話、彩蛋），log 內沒有任何 ID。
-- [ ] 【整合】寫入腳本對同一份設定跑兩次，資料庫內容相同（可重跑）；檔案缺必要欄位、檔案在 repo 內、`APP_ENV=production` 且資料庫版本落後 head，三種情況都在寫入前中止，資料庫沒有任何寫入。
+- [ ] 【整合】寫入腳本對同一份設定跑兩次，資料庫內容相同（可重跑）；檔案缺必要欄位、檔案在 repo 內、`APP_ENV=production` 且資料庫版本不等於 head（落後、程式不認得的較新 revision、沒有版本表都算），三種情況都在寫入前中止，資料庫沒有任何寫入。
 - [ ] 【整合】腳本 `--dry-run` 印出各表會寫入的列數後結束，資料庫沒有任何寫入；不帶 `--dry-run` 時，輸入錯的庫名不寫入，輸入正確庫名才寫入。
 - [ ] 【整合】只寫部分功能的檔案不會動到其他功能的既有列。
 - [ ] 【整合】`scripts/guild_features.example.toml` 能被腳本的解析函式讀進來。
@@ -325,7 +336,7 @@ flowchart LR
     - 以 pydantic 模型解析 TOML，缺欄位、型別錯、規則不是合法的正規表示式、生日日期不存在（如 2 月 31 日）都在寫入前中止。
     - 寫入前印出目標 `host:port/dbname` 與各表會寫入的列數（不印內容），要求輸入庫名才繼續；沒有 TTY 時拒絕，不提供略過確認的旗標。測試直接呼叫內部函式並傳入確認回呼。
     - 同一個交易內，對檔案內每個有出現的功能：先刪除該伺服器該功能的列再插入；檔案內沒出現的功能與其他伺服器完全不動。要移除某功能的設定列，用手動 SQL，腳本不提供刪除。
-    - `APP_ENV=production` 時資料庫版本不是 head 就中止（B-02 的版本檢查在 `Entry.SCRIPT` 同樣生效）；非 production 的表由 `create_all` 建好。
+    - `APP_ENV=production` 時資料庫版本必須剛好等於 head，否則中止；比 B-02 的啟動檢查嚴格，因為較新的未知 revision 可能少了這個腳本要寫的表，啟動只記 warning 放行，但寫入不行；非 production 的表由 `create_all` 建好。
   - 假值範例 `scripts/guild_features.example.toml`：用 `e2e/runner.py:42` 風格的假 ID（`9100000000001001` 開頭的 16 位數）與假規則、假文字。
   - E2E 設定列輔助 `e2e/guild_features.py`：`set_features(db, guild_id, **rows)` 寫入設定列並呼叫 `guild_features.load(db)`；要改變指令註冊時，情境接著呼叫 `FakeDiscord.restart()` 與 `sync_commands()`（E-01）。`FakeDiscord.restart()` 只重建 bot、不重跑 `runtime.init()`（`runtime.init` 在同一 process 只能呼叫一次），所以載入要由這個輔助做。
 - 前端：無。
@@ -343,7 +354,7 @@ flowchart LR
 **使用者價值**：伺服器管理員（現階段是維護者）在資料庫設定後，該伺服器的成員說了禁語會被禁言並看到該伺服器自己設定的警告，暱稱符合規則會自動得到身分組；沒設定的伺服器完全不受影響。
 
 **範圍**
-- 包含：`_meatball_guard`（`bot_event.py:295-340`，函式與功能名改成 `keyword_guard`）與暱稱身分組（`bot_event.py:674-686`）改讀 `guild_features`；`bot_event.py:296`、`:676` 的主伺服器判斷移除；警告文字與禁言原因改讀設定列；`tests/ai_chat/test_pipeline_regressions.py:243` 這類靠替換 `bot_event.happycamp_guild` 啟用防制的測試。
+- 包含：`_meatball_guard`（`bot_event.py:295-340`，函式與功能名改成 `keyword_guard`）與暱稱身分組（`bot_event.py:674-686`）改讀 `guild_features`；`bot_event.py:296`、`:676` 的主伺服器判斷移除；警告文字與禁言原因改讀設定列；`tests/ai_chat/test_pipeline_regressions.py:243` 的啟用方式（A-01 已先改成替換 `main_guild_id`，這張卡再改成寫入設定列）。
 - 不包含：禁言秒數（60 秒，維持常數）；資料庫既有欄位名（`user_discord.meatball_times`，`models.py:176`）與 `system_user.py:93-94` 的顯示文字、`database/command_option.json`、`README.md` 的既有說明，改名只限功能名與函式名；`HAPPYCAMP_GUILD` 專屬的其他事件（成員加入、審核紀錄，A-01 已處理空值）。
 - 違規計數維持寫在使用者身上、不分伺服器：多個伺服器啟用後，同一人的次數是各伺服器合計。
 
@@ -355,7 +366,7 @@ flowchart LR
 - [ ] 【E2E】沒有 `keyword_guard` 列的伺服器內任何訊息：不處罰、沒有資料庫寫入。
 - [ ] 【E2E】兩個伺服器各有不同設定（不同規則、不同警告文字）時，各自套用自己的設定，不互相影響；同一成員在兩個伺服器各觸發一次，違規計數合計為二。
 - [ ] 【E2E】有 `nickname_role` 列的伺服器，成員暱稱改成符合規則：得到該身分組；改回不符合：身分組被移除；沒有設定列的伺服器暱稱符合規則：沒有任何身分組變化。
-- [ ] 【整合】`tests/ai_chat/test_pipeline_regressions.py` 內「禁言不等 AI 回覆」的斷言保留，啟用方式改成寫入設定列並 `load`，不再替換 `bot_event.happycamp_guild`。
+- [ ] 【整合】`tests/ai_chat/test_pipeline_regressions.py` 內「禁言不等 AI 回覆」的斷言保留，啟用方式改成寫入設定列並 `load`，不再替換 `main_guild_id`。
 - [ ] 【單元】優先順序：同時有豁免與嚴格身分組時，豁免優先；關鍵字防制規則不分大小寫；暱稱規則沿用現況的區分大小寫與 `search`（`bot_event.py:677-680` 不帶 `IGNORECASE`）。
 
 **實作設計**
@@ -452,10 +463,10 @@ flowchart LR
 
 **實作設計**
 - 後端：`/info` 指令（`help.py:31` 附近 `info_data[arg].split("\n", 1)`）在選項是 `vpn` 時，標題與「Radmin VPN」說明行仍來自 `info_data`，其餘內容以 `guild_features.info_vpn(ctx.guild_id)` 接在後面；`ctx.guild_id` 為 `None`（私訊）或查無設定列時，改回「沒有這項說明」。只對 `vpn` 這一個選項特例處理，其他選項不變。
-- 情境檔：新增 `e2e/scenarios/info_vpn.py`，用 A-02 的 `set_features` 與既有的 `FakeDiscord` 指令呼叫；私訊情境若 `FakeDiscord` 沒有私訊指令的能力，在這個情境檔內處理，不改共用檔（若必須改共用檔，與 E-01 協調，待確認）。
+- 情境檔：新增 `e2e/scenarios/info_vpn.py`，用 A-02 的 `set_features` 與 E-01 提供的私訊指令能力（`invoke_command(guild_id=None)`）。
 - 前端：無。
 
-**依賴**：A-02。
+**依賴**：A-02、E-01（私訊指令能力）。
 
 **風險 / 實作注意**
 - git 歷史不重寫（已定案），所以舊內容仍在歷史裡；維護者必須在寫入前換掉密碼，換密碼後舊內容就失效。這張卡的程式內容、commit、log 與測試都不得出現房間名稱、密碼或識別碼。
@@ -467,14 +478,14 @@ flowchart LR
 **使用者價值**：repo 公開時，目前的檔案內容不含任何真實 Discord ID 與使用者名稱（`/info vpn` 的私人網路內容由 A-07 處理）。
 
 **範圍**
-- 包含：`.env.example:26-35` 的 10 個頻道與伺服器 ID、`docs/tickets/twitch-bot-process-split.md:10,240,277`、`tests/dashboard/test_channel_forward.py:158`、`scripts/scratch/sql_scratch.py:38` 的真實 ID 換成明顯的假值；`bot_event.py:60-70`（`check_event_stage`、`get_playing_ow2`）、`task.py:725-732`（`new_years_eve_task`）與註解中帶 ID 的區塊（`bot_event.py:382-392,550-565,693`、`debug.py:187,286-287`）刪除；`debug.py:148-159` 的測試指令與 `MySelectMenusView`（`debug.py:129`，只有 `debug.py:155` 使用）整段刪除；`command.py:48` 的 TRPG 選項名稱內的維護者名字。
-- 不包含：git 歷史（已定案不重寫）；`.env.development`（不在版控）；`domalyze.net` 預設網域；`help.py` 的私人網路內容（A-07）。
+- 包含：`.env.example:26-35` 的 10 個頻道與伺服器 ID、`docs/tickets/twitch-bot-process-split.md:10,240,277`、`tests/dashboard/test_channel_forward.py:158`、`scripts/scratch/sql_scratch.py:38` 的真實 ID 換成明顯的假值；`bot_event.py:60-70`（`check_event_stage`、`get_playing_ow2`）、`task.py:725-732`（`new_years_eve_task`）與註解中帶 ID 的區塊（`bot_event.py:382-392,550-565,693`、`debug.py:187,286-287`）刪除；`debug.py:148-159` 的測試指令與 `MySelectMenusView`（`debug.py:129`，只有 `debug.py:155` 使用）整段刪除；`command.py:48` 的 TRPG 選項名稱內的維護者名字；測試與測試 helper 內以維護者帳號名稱當假資料的檔案（用 `grep` 該帳號名稱取得清單，目前約 12 個檔案，例如 `tests/accounts/test_account_follow.py`、`tests/helpers/accounts.py`），改成中性的假名稱。
+- 不包含：`LICENSE.md` 的著作權人名稱（授權聲明）；git 歷史（已定案不重寫）；`.env.development`（不在版控）；`domalyze.net` 預設網域；`help.py` 的私人網路內容（A-07）。
 
 **驗收條件**
-- [ ] 【整合】新增一個測試，掃描 `git ls-files` 內的檔案（排除 `uv.lock`），出現 17～20 位連續數字就失敗；允許清單只有兩個明確值：`scripts/migrate_identity.py:80` 的 bigint 上限（`9223372036854775807`）與 `starServer/dashboard/samples.py:24` 的示意成員 ID。其餘一律不允許。
+- [ ] 【整合】新增一個測試，掃描 `git ls-files` 內的檔案（排除 `uv.lock`），出現 17～20 位連續數字就失敗；允許清單只有兩個明確的數值（以數值比對，不綁定檔案，因為這份任務卡本身也會寫到其中一個）：bigint 上限（`9223372036854775807`，`scripts/migrate_identity.py:80` 用到）與 `starServer/dashboard/samples.py:24` 的示意成員 ID。其餘一律不允許。
 - [ ] 【整合】測試與 E2E 裡的假 ID 統一為 16 位的 `91…` 系列假值（`e2e/runner.py:42` 已是這個格式）；`test_snowflake_ids_above_2_53_survive` 仍然使用大於 2^53（`9007199254740992`，16 位）的假值並通過。
 - [ ] 【整合】全部測試與 E2E 通過。
-- [ ] 【人工】維護者用自己持有的真實 ID 清單在整個 repo 搜尋，零命中。
+- [ ] 【人工】維護者用自己持有的真實 ID 清單與自己的帳號名稱在整個 repo 搜尋（`LICENSE.md` 除外），零命中；名稱不能寫進測試，所以這條不寫自動測試。
 
 **實作設計**
 - 後端：直接替換與刪除；`command.py:48` 的選項名稱去掉維護者名字，改成中性的名稱（`劇情開始：米爾`），這是使用者看得到的字串變化，列在預設清單。
@@ -493,39 +504,57 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    S1["1 [首次] 備份、取 schema-only dump、與 model 比對差異"] --> S2["2 另開暫存工作目錄檢出待發版的 commit，uv sync，載入環境檔"]
-    S2 --> S3["3 [首次] stamp-baseline"]
+    S1["1 [首次，已有資料的正式機] 備份、取 schema-only dump、與 model 比對差異"] --> S2["2 以服務使用者另 clone 一份，檢出待發版 commit，uv sync"]
+    S2 --> S3["3 [首次，已有資料] stamp-baseline"]
     S3 --> S4["4 upgrade：建新表（只新增，舊程式照常運作）"]
     S4 --> S5["5 維護者先換 VPN 密碼，更新 repo 外的設定檔"]
     S5 --> S6["6 seed 腳本先 --dry-run，再寫入"]
-    S6 --> S7["7 環境檔補新鍵"]
+    S6 --> S7["7 環境檔補新鍵，同步寫進 shark-ansible"]
     S7 --> S8["8 合併進追蹤分支，重啟兩個 service"]
-    S8 --> S9["9 檢查啟動 log 的功能清單，移除暫存工作目錄"]
+    S8 --> S9["9 檢查啟動 log 的功能清單，移除暫存目錄"]
 ```
+
+空的正式資料庫（公開部署者第一次部署）不做步驟 1 與 3：`stamp-baseline` 對空資料庫拒絕執行，直接 `upgrade` 建出全部表。
+
+### 在正式機跑 `scripts/` 指令的方式
+
+人工 shell 不能用 `set -a; . /etc/xingyubot/env` 載入環境檔：bash 會去掉值裡的雙引號、展開 `$`，同一個檔案 systemd 讀得到、shell 讀不到。實測 `DASHBOARD_ALLOWED_ORIGINS=["https://a.example"]` 會變成 `[https://a.example]`，`get_settings()` 解析清單欄位失敗（`starlib/settings.py:127-151`），密碼含 `$` 時還會被悄悄改掉。一律讓 systemd 解析同一個檔案，並以服務使用者執行：
+
+```sh
+sudo systemd-run --pty --wait --uid=<服務使用者> \
+  -p EnvironmentFile=/etc/xingyubot/env -p WorkingDirectory=<暫存目錄> \
+  -E APP_ENV=production <暫存目錄>/.venv/bin/python scripts/db_migrate.py current
+```
+
+- `--pty` 必須有：seed 腳本與寫入類子指令要在 TTY 輸入庫名確認，沒有 TTY 會拒絕執行。
+- 一律用暫存目錄的 `.venv/bin/python`，不用 `uv run`：環境檔若設了 `UV_PROJECT_ENVIRONMENT`（`run_main.sh` 支援），載入後的 `uv` 指令會動到正式 venv。`uv sync` 在載入環境檔之前、以乾淨的環境執行。
+- 暫存目錄是以服務使用者另 `git clone` 的獨立複本，不用 `git worktree add`：worktree 會在正式 repo 的 `.git` 留下檔案，若由別的帳號建立，服務帳號之後寫不進去，`ExecStartPre` 的 `git pull` 會失敗，服務起不來。
 
 逐步的前置條件檢查（每一步用到的程式、套件、環境變數，在那個時間點是否已存在）：
 
 | 步驟 | 動作 | 用到什麼 | 這個時間點存在嗎 |
 |---|---|---|---|
 | 1 | `pg_dump`、比對 | 資料庫存取、B-01 的差異比對手冊 | 手冊是 repo 文件，維護者在本機讀；不需要正式機有新程式 |
-| 2 | `git worktree add <暫存目錄> <待發版 commit>`，`uv sync` | 遠端有該 commit（發版分支，尚未合併進追蹤分支）、網路 | 有。`uv sync` 在暫存目錄的獨立 venv 裝 Alembic，不動正式目錄與正式 venv |
-| 2 | 載入環境檔與 `APP_ENV=production`：`set -a; . /etc/xingyubot/env; set +a; export APP_ENV=production` | `/etc/xingyubot/env` | 有。人工 shell 不會自動帶 `APP_ENV` 與環境檔，所以要明寫；`.env.production` 在暫存目錄不存在，設定全由環境變數提供 |
-| 3、4 | `python scripts/db_migrate.py stamp-baseline`、`upgrade` | 暫存目錄的 Alembic 與 `scripts/db_migrate.py`、`DB_*` | 有。只新增表，正式機運行中的舊程式不讀新表，也不會因版本表而出錯 |
+| 2 | 以服務使用者 `git clone` 到暫存目錄，檢出待發版 commit，`uv sync` | 遠端有該 commit（發版分支，尚未合併進追蹤分支）、網路 | 有。暫存目錄有獨立的 `.venv`，裝 Alembic，不動正式目錄與正式 venv |
+| 3、4 | `... db_migrate.py stamp-baseline --yes-this-database`、`... db_migrate.py upgrade --yes-this-database`（用上面的 `systemd-run` 形式） | 暫存目錄的 Alembic 與 `scripts/db_migrate.py`、`DB_*`、`APP_ENV=production` | 有。只新增表，正式機運行中的舊程式不讀新表，也不會因版本表而出錯；不加旗標會被拒絕（B-01） |
 | 5 | 維護者換密碼、更新 repo 外檔案 | repo 外的值檔 | 維護者持有 |
-| 6 | `python scripts/seed_guild_features.py --config <repo 外路徑> [--dry-run]` | 暫存目錄的腳本、第 4 步建好的表、版本在 head、`Entry.SCRIPT` 所需設定（`OWNER_IDS` 預設為空，Twitch、腳本進入點不必填） | 都有 |
-| 7 | 編輯 `/etc/xingyubot/env` | 新鍵：`OWNER_IDS` 等 | 舊程式 `extra="ignore"`，多出來的鍵無害 |
+| 6 | `... seed_guild_features.py --config <repo 外路徑> --dry-run`，確認後去掉 `--dry-run` 再跑一次 | 暫存目錄的腳本、第 4 步建好的表、版本在 head、`Entry.SCRIPT` 所需設定（`OWNER_IDS` 預設為空，腳本進入點不必填） | 都有；`--pty` 讓確認提示可輸入 |
+| 7 | 編輯 `/etc/xingyubot/env`，並同步寫進 shark-ansible | 新鍵：`OWNER_IDS` 等 | 舊程式 `extra="ignore"`，多出來的鍵無害。環境檔與 unit 由 shark-ansible 管理（`docs/spec/identity-migration-spec.md:37`），只手改檔案的話，下次套用會被蓋掉，`OWNER_IDS` 消失後 bot 起不來 |
 | 8 | 合併、重啟 | `ExecStartPre` 的 `git pull` 拿到新程式，`run_*.sh` 的 `uv sync` 裝 Alembic，新程式啟動時 B-02 版本檢查 | 資料庫已在 head、`OWNER_IDS` 已補、設定列已寫，所以通過；Twitch process 同樣通過 |
-| 9 | 讀啟動 log | A-02 的 `describe()` | 有 |
+| 9 | 讀啟動 log、刪除暫存目錄 | A-02 的 `describe()` | 有 |
 
 服務在步驟 2 到 8 之間自行重啟：載入的仍是尚未合併的追蹤分支，也就是舊程式；舊程式對已新增的表與環境檔新鍵沒有反應，所以不會失敗。步驟 8 之後自行重啟：新程式需要的表、設定列與環境變數都已在，所以也不會失敗。
 
-- 後續每次部署：只有沒有新 migration 與新設定時，直接做步驟 8、9；有新 migration 時做步驟 2、4、8、9；需要重新寫設定時加 6。步驟 1、3 只在第一次導入 migration 時做。
+- 後續每次部署：沒有新 migration 與新設定時，直接做步驟 8、9；有新 migration 時做步驟 2、4、8、9；需要重新寫設定時加 6；有新環境變數時加 7，排在 8 之前。步驟 1、3 只在已有資料的正式機第一次導入 migration 時做。
 - 失誤情況：
-  - 程式先合併、migration 還沒跑：B-02 的版本檢查讓兩個 process 以 `StartupError` 結束並提示先 `upgrade`；`Restart=on-failure` 在 `StartLimitBurst` 內重試（`docs/deploy-twitch-split.md`），次數用完停止；補跑步驟 2～4 後 `systemctl reset-failed` 再啟動。bot 在這段時間離線。
+  - 程式先合併、migration 還沒跑：B-02 的版本檢查讓兩個 process 以 `StartupError` 結束並提示先 `upgrade`（已有表但沒有版本表時提示 `stamp-baseline`）；`Restart=on-failure` 在 `StartLimitBurst` 內重試（`docs/deploy-twitch-split.md`），次數用完停止；補跑步驟 2～4 後 `systemctl reset-failed` 再啟動。bot 在這段時間離線。
   - 表建了、設定沒寫：bot 照常啟動，但關鍵字防制、暱稱、懲戒集中營、生日、`/info vpn` 全部靜默關閉。步驟 9 的功能清單用來抓這個。
   - 新鍵沒補：`OWNER_IDS` 缺值或為空時 bot 啟動失敗（預期）；其他新鍵缺值只是功能關閉。
 - 回退：
-  - 把追蹤分支回到上一版 commit 再重啟。舊程式不讀新表也不讀新環境變數，它們留著無害，環境檔的新鍵也不必刪。
+  - 在追蹤分支加一個 revert commit 並 push，再重啟兩個 service。不要把遠端分支退回舊 commit：正式機的本機分支在它前面，`ExecStartPre` 的 `git pull` 會回報 `Already up to date`，重啟後仍是新版（實測）。
+  - 若 revert 的是 merge commit，要指定 `-m 1`。之後重新上線，要先 revert 那個 revert，直接再合併不會帶回原本的改動。
+  - 若重啟次數已達 `StartLimitBurst`，先 `systemctl reset-failed`。
+  - 舊程式不讀新表也不讀新環境變數，它們留著無害，環境檔的新鍵也不必刪。
   - 回退到比 B-02 新、但比目前舊的版本：資料庫 revision 比程式新，B-02 的版本檢查視為較新，記 warning 後放行。
   - 回退到導入 migration 之前的版本（舊程式啟動時 `create_all`）：版本表與設定表是多出來的，不影響舊程式。
   - 不要 `downgrade` A-02 的 migration，除非確實要丟掉設定表；設定列可以由 repo 外的檔案重新寫入。
@@ -552,6 +581,8 @@ flowchart TD
 - A-02：沒有熱重載，改設定後重啟 bot。
 - B-01：`scripts/db_migrate.py` 是唯一入口；寫入類子指令對非 `_test` 庫要加旗標；刪表刪欄要 `--allow-drop`。
 - B-02：非 production 環境不跑 migration，開發庫由 `create_all` 建。
+- B-01：`revision` 自己建立暫時資料庫比對 model，不連開發庫。
+- E-01：`e2e/scenarios/__init__.py` 改成自動載入目錄下所有情境檔；`e2e/runner.py` 固定 `DEBUG_GUILDS=[]`。
 - A-06：TRPG 選項名稱去掉維護者名字，改成「劇情開始：米爾」。
 - A-06：測試與 E2E 的假 ID 統一為 16 位的 `91…` 系列。
 - A-07：`/info` 的選項清單仍列出 `vpn`，沒有設定列的伺服器與私訊選了得到「沒有這項說明」。
