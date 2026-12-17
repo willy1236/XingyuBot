@@ -89,7 +89,7 @@
 |---|---|---|---|---|---|---|
 | 1 | B-01 | 實作完成 | [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表 | 無 | A | 地基卡 |
 | 2 | A-01 | 實作完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
-| 3 | B-02 | 進行中 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
+| 3 | B-02 | 實作完成 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
 | 4 | E-01 | 未完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
 | 5 | A-02 | 未完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
 | 6 | A-03 | 未完成 | 任何有設定的伺服器能用關鍵字防制與暱稱身分組 | A-02、E-01 | C | |
@@ -238,11 +238,11 @@ flowchart LR
 - 不包含：把 5 張純 SQLAlchemy 的表併入 `SQLModel`；把歷史 ALTER 補成 migration。
 
 **驗收條件**
-- [ ] 【整合】`APP_ENV=production` 時 `create_sqldb` 不執行 `create_all`、啟動檢查版本；其他值（包含 `development`、`Entry.TEST` 的 `acceptance-none`）時執行 `create_all`、不檢查版本。`Entry.DISCORD`、`TWITCH`、`SCRIPT` 都依這一個判斷，沒有第二條規則。
-- [ ] 【整合】`APP_ENV=production`，資料庫版本是已知但落後 head 的 revision 時，`runtime.init` 以 `StartupError` 結束，訊息說明要先跑 `upgrade`，不嘗試自行升版；Twitch 與 Discord 兩個進入點行為相同。
-- [ ] 【整合】`APP_ENV=production`，資料庫版本等於 head：通過；資料庫版本是程式不認得的 revision（較新的程式升過版後回退）：記 warning 後放行，不拋例外；資料庫沒有版本表時分兩種 `StartupError`：沒有任何本專案資料表（空資料庫）的訊息指向 `upgrade`；已有資料表的（既有的正式機）指向 `stamp-baseline`。
-- [ ] 【整合】一致性測試：一庫跑 `upgrade` 到 head，另一庫跑兩個 `create_all`，用 `schema_signature`（B-01）比對，零差異。改 model 但沒寫 migration、只改 CHECK 約束、只改 `server_default`，三種情況都讓它變紅。
-- [ ] 【整合】`stamp-baseline` 加 `upgrade` 後的有資料資料庫以 `APP_ENV=production` 啟動，版本檢查通過，既有資料不變。
+- [x] 【整合】`APP_ENV=production` 時 `create_sqldb` 不執行 `create_all`、啟動檢查版本；其他值（包含 `development`、`Entry.TEST` 的 `acceptance-none`）時執行 `create_all`、不檢查版本。`Entry.DISCORD`、`TWITCH`、`SCRIPT` 都依這一個判斷，沒有第二條規則。
+- [x] 【整合】`APP_ENV=production`，資料庫版本是已知但落後 head 的 revision 時，`runtime.init` 以 `StartupError` 結束，訊息說明要先跑 `upgrade`，不嘗試自行升版；Twitch 與 Discord 兩個進入點行為相同。
+- [x] 【整合】`APP_ENV=production`，資料庫版本等於 head：通過；資料庫版本是程式不認得的 revision（較新的程式升過版後回退）：記 warning 後放行，不拋例外；資料庫沒有版本表時分兩種 `StartupError`：沒有任何本專案資料表（空資料庫）的訊息指向 `upgrade`；已有資料表的（既有的正式機）指向 `stamp-baseline`。
+- [x] 【整合】一致性測試：一庫跑 `upgrade` 到 head，另一庫跑兩個 `create_all`，用 `schema_signature`（B-01）比對，零差異。改 model 但沒寫 migration、只改 CHECK 約束、只改 `server_default`，三種情況都讓它變紅。
+- [x] 【整合】`stamp-baseline` 加 `upgrade` 後的有資料資料庫以 `APP_ENV=production` 啟動，版本檢查通過，既有資料不變。
 - [ ] 【人工】手冊寫明升版在重啟之前完成，兩個 systemd unit 重啟時不升版，沒有競爭。
 
 **實作設計**
@@ -253,11 +253,12 @@ flowchart LR
 
 **依賴**：B-01。
 
-**進度**：進行中（2026-12-18）
-- commit：啟動版本檢查與 create_sqldb 分流（本 commit）
-- 續做：testing-strategy.md、deploy-twitch-split.md、db-migration.md 更新；各任務卡「手動 ALTER」處加一行指向 migration；合併 public-ready-config-migration 後完整驗收
+**進度**：實作完成（2026-12-18）
+- commit：`e4e34c0c`（啟動版本檢查與 create_sqldb 分流）、`6ae9072f`（手冊）、`17b620a8`（任務卡加註）
+- 未驗：手冊寫明升版在重啟之前（人工）；完整 CI 待合併回 main 前
 
 **風險 / 實作注意**
+- 「手動 ALTER」加註的任務卡實為 9 份（卡上寫 8 份，多了 `website-login-personal-area.md`），全部加註。
 - 版本檢查寫錯會讓正式機啟動失敗；兩個 service 啟動順序見 `docs/deploy-twitch-split.md`。
 - 與 test-slimming 整理過的測試基建檔重疊，開工前確認該分支是否仍有未合併提交。
 - 全新環境（production）不再靠啟動建表，要靠 `upgrade` 從空庫建；B-01 的比對測試保證它能建出完整 schema。空資料庫不可 `stamp-baseline`（B-01 拒絕執行），錯誤訊息要把它導向 `upgrade`。
