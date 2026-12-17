@@ -35,6 +35,7 @@ __all__ = [
     "drive_share_guilds",
     "mcserver_guilds",
     "happycamp_guild",
+    "main_guild_id",
     "debug_guilds",
     "debug_mode",
     "task_report",
@@ -76,6 +77,12 @@ def load_database_lists(db: SQLRepository) -> None:
     mcserver_guilds[:] = db.get_enable_mcserver_guilds()
     guild_registration.clear()
     guild_registration.update(db.get_raw_registrations())
+
+
+def main_guild_id() -> int | None:
+    """主伺服器（`HAPPYCAMP_GUILD` 的第一個）；沒有設定時為 None。"""
+    guilds = get_settings().HAPPYCAMP_GUILD
+    return guilds[0] if guilds else None
 
 
 # runtime settings

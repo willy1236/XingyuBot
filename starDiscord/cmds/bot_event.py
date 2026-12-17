@@ -154,9 +154,10 @@ class event(Cog_Extension):
                 log.exception("guild membership sync failed")
 
         now = nowtz()
-        if bot.bot_code == "1" and not bot.debug_mode:
+        main_guild = main_guild_id()
+        if bot.bot_code == "1" and not bot.debug_mode and main_guild is not None:
             # 移除過期邀請
-            invites = await bot.get_guild(happycamp_guild[0]).invites()
+            invites = await bot.get_guild(main_guild).invites()
             days_7 = timedelta(days=7)
             for invite in invites:
                 if (
@@ -293,7 +294,7 @@ class event(Cog_Extension):
             return
 
     async def _meatball_guard(self, message: discord.Message, is_owner: bool):
-        if message.guild and message.guild.id == happycamp_guild[0] and not message.author.bot:
+        if message.guild and message.guild.id == main_guild_id() and not message.author.bot:
             # 貢丸防制
             if not is_owner:
                 if (
@@ -649,9 +650,10 @@ class event(Cog_Extension):
                 log.warning("Member join log channel not found", extra={"channel_id": log_channel_id})
 
         # 快樂營戶籍註冊
-        if guildid == happycamp_guild[0]:
+        main_guild = main_guild_id()
+        if main_guild is not None and guildid == main_guild:
             earlest_guildid = check_registration(member)
-            if earlest_guildid and earlest_guildid != happycamp_guild[0]:
+            if earlest_guildid and earlest_guildid != main_guild:
                 from starlib.database.postgresql.models import DiscordUser
 
                 dbdata = sclient.sqldb.get_registration_by_guildid(earlest_guildid)
@@ -703,7 +705,7 @@ class event(Cog_Extension):
     @commands.Cog.listener()
     async def on_audit_log_entry(self, entry: discord.AuditLogEntry):
         if (
-            entry.guild.id == happycamp_guild[0]
+            entry.guild.id == main_guild_id()
             and entry.action == discord.AuditLogAction.member_update
             and entry.user != self.bot.user
         ):
