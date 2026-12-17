@@ -226,7 +226,7 @@ def permission_matrix(ctx: Ctx) -> None:
     violations: list[str] = []
     requests = 0
     try:
-        with principals(ctx) as people, dbstate.watch_writes() as watch:
+        with principals(ctx) as people, dbstate.watch_writes(ctx.db.engine) as watch:
             for p in people.values():
                 if p.kind == "discord":
                     client.send(p, "GET", "/dashboard/me")
@@ -291,7 +291,7 @@ def permission_scoped(ctx: Ctx) -> None:
     bad: list[str] = []
     guild = f"/dashboard/guilds/{GUILD_ID}"
     try:
-        with principals(ctx) as people, dbstate.watch_writes() as watch:
+        with principals(ctx) as people, dbstate.watch_writes(ctx.db.engine) as watch:
             for p in people.values():
                 if p.kind == "discord":
                     client.send(p, "GET", "/dashboard/me")

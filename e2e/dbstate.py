@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 from sqlmodel import SQLModel
 
 #: 每個已登入的請求都會更新的欄位（session 的最後使用時間），不算寫入
@@ -53,31 +53,27 @@ def _triggers() -> list[str]:
 class WriteWatch:
     """`mark()` 之後到現在發生的寫入：[(資料表, 操作)]。"""
 
-    def mark(self) -> int:
-        from starlib import sqldb
+    engine: Engine
 
-        with sqldb.engine.connect() as conn:
+    def mark(self) -> int:
+        with self.engine.connect() as conn:
             return conn.execute(text("SELECT coalesce(max(id), 0) FROM e2e_write_log")).scalar_one()
 
     def since(self, mark: int) -> list[tuple[str, str]]:
-        from starlib import sqldb
-
-        with sqldb.engine.connect() as conn:
+        with self.engine.connect() as conn:
             rows = conn.execute(text("SELECT tbl, op FROM e2e_write_log WHERE id > :m ORDER BY id"), {"m": mark})
             return [(t, o) for t, o in rows]
 
 
 @contextmanager
-def watch_writes():
-    from starlib import sqldb
-
-    with sqldb.engine.begin() as conn:
+def watch_writes(engine: Engine):
+    with engine.begin() as conn:
         conn.execute(text(_TEARDOWN))
         conn.execute(text(_SETUP))
         for statement in _triggers():
             conn.execute(text(statement))
     try:
-        yield WriteWatch()
+        yield WriteWatch(engine)
     finally:
-        with sqldb.engine.begin() as conn:
+        with engine.begin() as conn:
             conn.execute(text(_TEARDOWN))
