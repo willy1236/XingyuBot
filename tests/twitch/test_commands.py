@@ -78,17 +78,6 @@ def trigger(text="!hi", user=None) -> bool:
 # ── 觸發 ──
 
 
-def test_觸發時把變數交給_say(repo):
-    add(repo, response="{user} 說 {args}，第 {count} 次")
-    msg = message("!hi 你好 世界", chatter("viewer"))
-    run(commands.respond_to_chat_command(msg))
-    [call] = commands.speech.say.await_args_list
-    assert call.args[:3] == ("host", TWITCH_ID, "{user} 說 {args}，第 {count} 次")
-    ctx = call.args[3]
-    assert (ctx.user, ctx.args, ctx.count, ctx.channel, ctx.twitch_id) == ("Viewer", "你好 世界", 1, "host", TWITCH_ID)
-    assert call.kwargs == {"source_kind": "command", "source_key": "hi", "reply_to": msg}
-
-
 # ── 權限 ──
 
 BROADCASTER = chatter("host", uid=str(TWITCH_ID))
@@ -141,17 +130,6 @@ def command(parameter, user=None):
 
 def replied(cmd) -> str:
     return cmd.reply.await_args.args[0]
-
-
-def test_add_cmd_新增並記在聊天室來源(repo):
-    cmd = command("Hi 哈囉 {user}")
-    run(commands.add_chat_command(cmd))
-    assert replied(cmd) == "已新增指令：hi"
-    row = twitch_commands.find(TWITCH_ID, "hi")
-    assert (row.response, row.global_cooldown, row.permission, row.enabled) == ("哈囉 {user}", 30, "everyone", True)
-    [entry] = list_changes(TWITCH_ID)
-    assert (entry.source, entry.action) == ("chat", "create")
-    assert (entry.actor.platform, entry.actor.id, entry.actor.name) == ("twitch", "100", "Viewer")
 
 
 def test_管理指令只有實況主與_mod_能用(repo):

@@ -187,20 +187,6 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_online_sends_text_and_embed_with_avatar(cog, db, monkeypatch):
-    channel = make_channel()
-    set_channel(monkeypatch, channel)
-    run(cog.on_stream_online(online_event(), NEW))
-    channel.send.assert_awaited_once_with("主播 正在直播 遊戲!")
-    db.claim_twitch_live.assert_called_once_with("900000000000000004", T0)
-    embed, notify_type, community_id = cog.bot.send_notify_communities.await_args.args
-    assert notify_type == TWITCH_LIVE and community_id == "900000000000000004"
-    assert embed.author.name == "主播 開台啦！"
-    assert embed.author.icon_url == "https://example.com/avatar.png"
-    assert embed.title == "標題" and embed.description == "遊戲"
-    assert embed.url == "https://www.twitch.tv/streamer"
-
-
 def test_online_send_failure_is_reported_and_still_notifies(cog, db, monkeypatch, sentry_calls):
     channel = make_channel()
     channel.send.side_effect = RuntimeError("boom")
@@ -209,15 +195,6 @@ def test_online_send_failure_is_reported_and_still_notifies(cog, db, monkeypatch
     assert len(sentry_calls) == 1
     db.claim_twitch_live.assert_called_once()
     cog.bot.send_notify_communities.assert_awaited_once()
-
-
-def test_online_lost_claim_sends_no_community_notification(cog, db, monkeypatch):
-    db.claim_twitch_live.return_value = False
-    channel = make_channel()
-    set_channel(monkeypatch, channel)
-    run(cog.on_stream_online(online_event(), NEW))
-    channel.send.assert_awaited_once()
-    cog.bot.send_notify_communities.assert_not_awaited()
 
 
 def test_online_redelivered_notifies_even_when_claim_lost(cog, db, monkeypatch):

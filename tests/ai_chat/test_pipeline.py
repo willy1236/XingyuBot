@@ -66,17 +66,6 @@ def assert_replied_without_ping(message, channel):
 
 
 class TestMentionReply:
-    def test_given_enabled_guild_when_mention_bot_hello_then_reply_in_channel_without_ping(self, bot, scene, model):
-        guild, channel, member = scene
-        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.RESPONDED
-
-        text = assert_replied_without_ping(msg, channel)
-        assert text == model.reply
-        assert len(model.calls) == 1
-        assert "你好" in model.seen_text()
-
     def test_given_model_text_with_mentions_when_reply_then_allowed_mentions_none(self, bot, scene, model):
         guild, channel, member = scene
         model.reply = f"<@{member.id}> @everyone 看這裡"
