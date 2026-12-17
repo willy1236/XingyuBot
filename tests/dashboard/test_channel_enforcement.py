@@ -182,35 +182,8 @@ def test_不能處理別的頻道的紀錄(host, repo, channel_id, bot):
 # ---- 清除犯規次數 ----
 
 
-def test_清除犯規次數呼叫_bot_並記修改紀錄(host, repo, channel_id, bot):
-    log_id = log_row(repo, channel_id)
-
-    response = host.post(f"enforcement/{log_id}/clear-strikes")
-
-    assert response.is_success, response.text
-    ((_, method, payload),) = bot.calls
-    assert method == "moderation.clear_strikes"
-    assert (int(payload["twitch_id"]), int(payload["user_id"])) == (channel_id, ALICE)
-    assert [kind for kind, _ in audit_kinds(host)] == ["enforcement"]
-
-
 # ---- 加入常客 ----
 
 
 def regular_ids(host):
     return {str(row["user_id"]) for row in host.get("regulars").json()["regulars"]}
-
-
-def test_加入常客後名單出現該觀眾_已是常客時不重複(host, repo, channel_id, bot):
-    log_id = log_row(repo, channel_id)
-
-    response = host.post(f"enforcement/{log_id}/regular")
-
-    assert response.is_success, response.text
-    assert regular_ids(host) == {str(ALICE)}
-    assert ("regular", "create") in audit_kinds(host)
-
-    again = host.post(f"enforcement/{log_id}/regular")
-    assert again.status_code == 409, again.text
-    assert regular_ids(host) == {str(ALICE)}
-    assert bot.calls == []

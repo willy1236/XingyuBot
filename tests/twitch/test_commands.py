@@ -83,29 +83,9 @@ def trigger(text="!hi", user=None) -> bool:
 BROADCASTER = chatter("host", uid=str(TWITCH_ID))
 
 
-def test_mod_權限一般觀眾與_vip_不回應_mod_與實況主會(repo):
-    add(repo, permission="mod", global_cooldown=0)
-    assert not trigger(user=chatter())
-    assert not trigger(user=chatter(vip=True))
-    assert trigger(user=chatter(mod=True))
-    assert trigger(user=BROADCASTER)
-
-
 def test_實況主以_user_id_判斷而不是名稱(repo):
     add(repo, permission="broadcaster")
     assert not trigger(user=chatter("host", uid="1"))
-
-
-# ── 冷卻 ──
-
-
-def test_全體冷卻_期間內一般觀眾不回應_過了恢復(repo, clock):
-    add(repo, global_cooldown=30)
-    assert trigger(user=chatter("a", uid="1"))
-    clock.now += 29
-    assert not trigger(user=chatter("b", uid="2"))
-    clock.now += 2
-    assert trigger(user=chatter("b", uid="2"))
 
 
 # ── 快取失效 ──

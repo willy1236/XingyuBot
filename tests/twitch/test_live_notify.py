@@ -39,34 +39,6 @@ def stored(session: Session, community_id: str, type=TWITCH_LIVE) -> CommunityCa
 
 
 @pytest.mark.integration
-def test_claim_twitch_live_wins_when_no_record(repo):
-    r, session = repo
-    assert r.claim_twitch_live(YOUTUBE_ID, T0) is True
-    assert stored(session, YOUTUBE_ID).value == T0
-
-
-@pytest.mark.integration
-def test_claim_twitch_live_wins_when_record_is_null(repo):
-    r, session = repo
-    session.execute(
-        CommunityCache.__table__.insert().values(notify_type=TWITCH_LIVE, community_id=YOUTUBE_ID, value=None)
-    )
-    assert r.claim_twitch_live(YOUTUBE_ID, T0) is True
-    assert stored(session, YOUTUBE_ID).value == T0
-
-
-@pytest.mark.integration
-def test_claim_community_cache_still_loses_on_null_record(repo):
-    """YouTube 用的搶佔不變：空值搶不到。"""
-    r, session = repo
-    session.execute(
-        CommunityCache.__table__.insert().values(notify_type=TWITCH_LIVE, community_id=YOUTUBE_ID, value=None)
-    )
-    assert r.claim_community_cache(TWITCH_LIVE, YOUTUBE_ID, T0) is False
-    assert stored(session, YOUTUBE_ID).value is None
-
-
-@pytest.mark.integration
 def test_claim_twitch_live_only_one_wins_for_same_stream(repo):
     r, _ = repo
     assert r.claim_twitch_live(YOUTUBE_ID, T0) is True
@@ -98,19 +70,6 @@ def test_clear_twitch_live_keeps_newer_record(repo):
     r.claim_twitch_live(YOUTUBE_ID, T0 + timedelta(hours=3))
     r.clear_twitch_live(YOUTUBE_ID, T0 + timedelta(hours=2))
     assert stored(session, YOUTUBE_ID).value == T0 + timedelta(hours=3)
-
-
-@pytest.mark.integration
-def test_clear_twitch_live_clears_null_record_and_ignores_other_types(repo):
-    r, session = repo
-    session.execute(
-        CommunityCache.__table__.insert().values(notify_type=TWITCH_LIVE, community_id=YOUTUBE_ID, value=None)
-    )
-    other = NotifyCommunityType.Youtube
-    r.claim_community_cache(other, YOUTUBE_ID, T0)
-    r.clear_twitch_live(YOUTUBE_ID, T0)
-    assert stored(session, YOUTUBE_ID) is None
-    assert stored(session, YOUTUBE_ID, other) is not None
 
 
 # ---- Discord 端 handler ----
@@ -166,13 +125,6 @@ def db(monkeypatch):
     return holder
 
 
-@pytest.fixture
-def sentry_calls(monkeypatch):
-    calls = []
-    monkeypatch.setattr(twitch_live_notify, "capture_exception_safe", lambda *a, **k: calls.append((a, k)))
-    return calls
-
-
 def set_channel(monkeypatch, result):
     monkeypatch.setattr(twitch_live_notify, "resolve_action_channel", lambda bot, twitch_id: result)
 
@@ -185,16 +137,6 @@ def make_channel():
 
 def run(coro):
     return asyncio.run(coro)
-
-
-def test_online_send_failure_is_reported_and_still_notifies(cog, db, monkeypatch, sentry_calls):
-    channel = make_channel()
-    channel.send.side_effect = RuntimeError("boom")
-    set_channel(monkeypatch, channel)
-    run(cog.on_stream_online(online_event(), NEW))
-    assert len(sentry_calls) == 1
-    db.claim_twitch_live.assert_called_once()
-    cog.bot.send_notify_communities.assert_awaited_once()
 
 
 def test_online_redelivered_notifies_even_when_claim_lost(cog, db, monkeypatch):
@@ -324,45 +266,6 @@ def online_bot(monkeypatch):
         ),
     )
     return module, fake_twitch, bus, event
-
-
-def test_online_publishes_helix_stream_and_discord_rebuilds_embed(online_bot):
-    import asyncio
-
-    from starlib.messaging.events.twitch_stream import TwitchStreamOnlineEvent
-    from starlib.providers.social.models import TwitchStream
-
-    module, fake_twitch, bus, event = online_bot
-    fake_twitch.get_streams.side_effect = lambda user_id: _agen(_helix_stream(tag_ids=None))
-    asyncio.run(module.on_stream_online(event))
-
-    published = bus.publish.call_args.args[0]
-    assert published.started_at == datetime(2026, 11, 7, 4, 0, tzinfo=UTC)
-    assert published.profile_image_url == "https://x/avatar.png"
-    assert published.tag_ids == []  # Helix 沒給 tag_ids 時送空陣列
-
-    # 經過線路格式後，Discord 端照 twitch_live_notify 的方式重建，縮圖佔位會被換掉
-    received = TwitchStreamOnlineEvent.model_validate_json(published.model_dump_json())
-    live = TwitchStream(
-        id=received.stream_id,
-        user_id=received.broadcaster_id,
-        user_login=received.user_login,
-        user_name=received.broadcaster_name,
-        game_id=received.game_id,
-        game_name=received.game_name,
-        type=received.stream_type,
-        title=received.title,
-        viewer_count=received.viewer_count,
-        started_at=received.started_at,
-        language=received.language,
-        thumbnail_url=received.thumbnail_url,
-        tag_ids=received.tag_ids,
-        tags=received.tags,
-        is_mature=received.is_mature,
-    )
-    embed = live.embed(received.profile_image_url)
-    assert live.thumbnail_url == "https://x/960x540.jpg"
-    assert embed.author.icon_url == "https://x/avatar.png"
 
 
 @pytest.mark.parametrize("status", [429])

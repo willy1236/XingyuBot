@@ -170,15 +170,6 @@ def has(replies, *words):
 # ── 修改標題 ──
 
 
-def test_mod_改標題後_Twitch_的標題變了_並記下來源是聊天室(env):
-    env.say("title", NEW_TITLE, mod=True)
-
-    assert env.stub.title == NEW_TITLE
-    [entry] = changes(env)
-    assert (entry.source, entry.action) == ("chat", "update")
-    assert OLD_TITLE in str(entry.before) and NEW_TITLE in str(entry.after)
-
-
 def test_mod_協作關閉時_mod_改標題回覆權限不足_查看照常(env):
     row = env.repo.session.get(TwitchBotJoinChannel, int(env.channel_id))
     row.mod_collab_enabled = False

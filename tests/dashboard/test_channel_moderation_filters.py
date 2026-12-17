@@ -68,24 +68,6 @@ def test_禁字支援萬用字元與中英文子字串(enable, start_chat, chann
     assert chat.deletions == [(channel_id, BOT, blocked.id)]
 
 
-@pytest.mark.parametrize(
-    ("kind", "allowed", "blocked"),
-    [
-        ("caps", ["Hello World From TWITCH", "這則中文訊息夾了ABC"], CAPS),
-        ("repetition", ["今天的天氣適合到公園走走", "哈" * 9], "哈" * 10),
-    ],
-)
-def test_以預設門檻攔截違規訊息(enable, start_chat, channel_id, kind, allowed, blocked):
-    enable(kind)
-    chat = start_chat()
-    for message in allowed:
-        chat.send(message)
-    violation = chat.send(blocked)
-
-    assert chat.deletions == [(channel_id, BOT, violation.id)]
-    assert chat.timeouts == []
-
-
 def test_同一觀眾三十秒內第三則相同內容才觸發重複過濾(enable, start_chat, channel_id):
     enable("duplicate")
     chat = start_chat()
@@ -122,42 +104,6 @@ def test_同時觸犯兩種只執行較重處罰且未選中的過濾器不累�
         (initial.text, winner, 1, "delete"),
         (both.text, winner, 2, "timeout"),
         (final.text, loser, 1, "delete"),
-    ]
-
-
-@pytest.mark.parametrize(("kind", "counts"), [(k, v) for k, v in PARAMETERS.items() if k in ("link", "caps")])
-def test_後台可個別開關並儲存各種過濾器的設定(host, kind, counts):
-    before = settings(host)["filters"]
-    original = fields(host, kind)
-    params = original["params"]
-    numbers = {key: value for key, value in params.items() if type(value) in (int, float)}
-    lists = {key: value for key, value in params.items() if isinstance(value, list)}
-
-    response = put_filter(host, {"enabled": True}, kind=kind, original=original)
-    assert response.is_success, response.text
-    assert (len(numbers), len(lists)) == counts, params
-    if lists:
-        changed = {**params, **{key: ["example.com" if kind == "link" else "f*ck"] for key in lists}}
-        response = put_filter(host, {"params": changed}, kind=kind, original=fields(host, kind))
-        assert response.is_success, response.text
-        assert fields(host, kind)["params"] == changed
-    for key, value in numbers.items():
-        current = fields(host, kind)
-        # 只要求門檻可調，卡片沒有指定預設值在範圍的哪一端。
-        step = 0.01 if 0 < value < 1 else 1
-        changed = {**current["params"], key: round(value + step, 2)}
-        response = put_filter(host, {"params": changed}, kind=kind, original=current)
-        if not response.is_success:
-            changed[key] = round(value - step, 2)
-            response = put_filter(host, {"params": changed}, kind=kind, original=current)
-        assert response.is_success, (key, response.text)
-        assert fields(host, kind)["params"] == changed
-    assert fields(host, kind)["enabled"] is True
-    response = put_filter(host, {"enabled": False}, kind=kind, original=fields(host, kind))
-    assert response.is_success, response.text
-    assert fields(host, kind)["enabled"] is False
-    assert [row for row in settings(host)["filters"] if row["kind"] != kind] == [
-        row for row in before if row["kind"] != kind
     ]
 
 

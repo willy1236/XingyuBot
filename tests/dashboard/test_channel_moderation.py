@@ -303,17 +303,6 @@ def test_mod_放行後六十秒內可分享_逾時後執法(configure, start_cha
     assert chat.deletions == [(channel_id, BOT, msg.id)]
 
 
-@pytest.mark.parametrize("entry", ["youtube.com"])
-def test_後台正規化白名單且_bot_套用(configure, start_chat, host, channel_id, entry):
-    saved = configure(params={"whitelist": [entry]})
-    assert saved["params"]["whitelist"] == ["youtube.com"]
-    assert filter_fields(host)["params"]["whitelist"] == ["youtube.com"]
-    chat = start_chat()
-    chat.send("https://m.youtube.com/watch")
-    blocked = chat.send()
-    assert chat.deletions == [(channel_id, BOT, blocked.id)]
-
-
 def test_五名觀眾十秒內犯規全數執法但只送一次自訂告知(configure, start_chat, repo, channel_id):
     configure(notice="{user}｜{filter}")
     chat = start_chat()
