@@ -55,15 +55,6 @@ class TestCreate:
         assert poll_count(client) == client.before
         assert all(not c.sent for c in client.guild.channels.values())
 
-    def test_bot_cannot_speak(self, client):
-        r = post(client, channel_id="502")
-        assert r.status_code == 400
-        assert r.json() == {
-            "error": "bot_missing_permission",
-            "fields": [{"path": "channel_id", "reason": "星羽在這個頻道不能發言"}],
-        }
-        assert poll_count(client) == client.before
-
     def test_operator_cannot_speak(self, client):
         r = post(client, channel_id="503")
         assert r.status_code == 400

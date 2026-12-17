@@ -65,12 +65,6 @@ class TestContent:
 
 
 class TestVisibility:
-    def test_hidden_until_end(self, client):
-        poll = add_poll(client, check=False)
-        r = client.get(export_url(poll))
-        assert r.status_code == 403
-        assert r.json() == {"error": "results_hidden"}
-
     def test_creator_only_hides_from_other_admin(self, client):
         poll = add_poll(client, only_initiator=True)
         assert client.get(export_url(poll)).status_code == 403

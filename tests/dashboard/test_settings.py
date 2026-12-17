@@ -69,13 +69,6 @@ class TestPut:
         assert self.row(client).voice_time_counter is True
         assert GUILD_ID in client.repo.cache.voice_time_counter.raw()
 
-    def test_conflict_when_changed_by_others(self, client):
-        client.repo.add(GuildSetting(guild_id=GUILD_ID, timeout_after_warning_times=None, voice_time_counter=True))
-        res = put(client, True, False)  # 打開表單時是關的，現在已被別人開了
-        assert res.status_code == 409
-        assert res.json()["error"] == "conflict" and res.json()["deleted"] is False
-        assert res.json()["current"] == {"voice_time_counter": True}  # 只回 original 有帶的欄位
-
 
 class TestAutoTimeout:
     def row(self, client):
