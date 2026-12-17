@@ -9,12 +9,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-import logging
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
-import discord
 import pytest
 from sqlalchemy import delete, update
 
@@ -142,28 +139,6 @@ def test_a_failed_client_build_is_retried_on_next_use_but_is_configured_stays_as
 # ── 錯誤轉成使用者看得到的回覆：三個出口 ──────────────────────────
 
 
-@pytest.fixture
-def no_report(monkeypatch, caplog):
-    """攔下所有「回報」的出口：Sentry 與 ERROR 以上的 log。"""
-    import sentry_sdk
-
-    import sentry_bootstrap
-
-    captured = MagicMock()
-    for target in (sentry_bootstrap, "capture_exception_safe"), (sentry_sdk, "capture_exception"):
-        monkeypatch.setattr(*target, captured)
-    import starDiscord.cmds.error as error_module
-
-    monkeypatch.setattr(error_module, "capture_exception_safe", captured)
-    caplog.set_level(logging.ERROR)
-
-    def assert_nothing_reported():
-        assert not captured.called, f"不該送 Sentry：{captured.call_args_list}"
-        assert not caplog.records, [r.getMessage() for r in caplog.records]
-
-    return assert_nothing_reported
-
-
 def replies(*mocks: AsyncMock) -> list[tuple[str, bool]]:
     result = []
     for mock in mocks:
@@ -171,54 +146,6 @@ def replies(*mocks: AsyncMock) -> list[tuple[str, bool]]:
             text = call.args[0] if call.args else call.kwargs.get("content")
             result.append((text, call.kwargs.get("ephemeral")))
     return result
-
-
-def test_command_error_replies_ephemeral_not_configured_without_owner_report_or_sentry(no_report):
-    from starDiscord.cmds.error import error as ErrorCog
-
-    bot = MagicMock()
-    bot.error = AsyncMock()
-    ctx = MagicMock()
-    ctx.respond = AsyncMock()
-    failure = discord.ApplicationCommandInvokeError(FeatureNotConfiguredError(APIType.Riot, 1))
-
-    asyncio.run(ErrorCog(bot).on_application_command_error(ctx, failure))
-
-    assert replies(ctx.respond) == [(NOT_CONFIGURED, True)]
-    bot.error.assert_not_called()  # owner 錯誤頻道
-    no_report()
-
-
-def test_button_press_replies_the_operator_ephemeral_not_configured(no_report):
-    from starDiscord.uiElement.view import McServerPanel
-
-    interaction = MagicMock()
-    interaction.response.send_message = AsyncMock()
-    interaction.response.is_done = MagicMock(return_value=False)
-    interaction.followup.send = AsyncMock()
-    panel = object.__new__(McServerPanel)
-
-    asyncio.run(panel.on_error(FeatureNotConfiguredError(APIType.MCSMANAGER, 1), MagicMock(), interaction))
-
-    assert replies(interaction.response.send_message, interaction.followup.send) == [(NOT_CONFIGURED, True)]
-    no_report()
-
-
-def test_event_listener_error_is_skipped_silently(no_report, capfd):
-    from starDiscord.bot import DiscordBot
-
-    bot = object.__new__(DiscordBot)
-
-    async def run():
-        try:
-            raise FeatureNotConfiguredError(APIType.Twitch, 1)
-        except FeatureNotConfiguredError:
-            await bot.on_error("on_member_join")
-
-    asyncio.run(run())
-
-    assert capfd.readouterr().err == "", "靜默略過：連 traceback 都不印"
-    no_report()
 
 
 # ── 啟動 log（要真的啟動 process 才看得到）────────────────────────

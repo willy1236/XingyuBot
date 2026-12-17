@@ -18,7 +18,7 @@ from sqlalchemy import text
 
 from starlib import sclient
 from starlib import sqldb as real_sqldb
-from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session
+from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
@@ -106,15 +106,6 @@ def env(monkeypatch, repo):
 
 
 # ── 權限 ──────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("path", [f"{BASE}/events/1"])
-def test_non_owner_is_forbidden(repo, env, path):
-    env.owners.clear()
-
-    r = client_for(make_session(repo)).get(path)
-
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
 
 
 # ── 列表 ──────────────────────────────────────────────────

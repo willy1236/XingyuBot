@@ -17,12 +17,6 @@ from tests.dashboard.test_channel_moderation import (
 DELETE = {"action": "delete", "duration": None}
 BAN = {"action": "ban", "duration": None}
 THREE_STAGES = [DELETE, {"action": "timeout", "duration": 10}, {"action": "timeout", "duration": 120}]
-SETTINGS_FIELDS = ("stages", "strike_reset_minutes", "permit_seconds")
-
-
-def channel_fields(client):
-    current = settings(client)["settings"]
-    return {key: current[key] for key in SETTINGS_FIELDS}
 
 
 def filter_fields(client, kind):
@@ -60,34 +54,6 @@ def test_禁字首次直接封禁且連結仍使用頻道預設(host, configure,
     assert chat.deletions == [(channel_id, BOT, link.id)]
 
 
-def test_第三次起一律使用第三段(seed_penalties, configure, start_chat, channel_id):
-    seed_penalties(stages=THREE_STAGES)
-    configure()
-    chat = start_chat()
-    first = chat.send()
-    for _ in range(4):
-        chat.now += 11
-        chat.send()
-
-    assert chat.deletions == [(channel_id, BOT, first.id)]
-    assert chat.timeouts == [(channel_id, BOT, ALICE, seconds) for seconds in (10, 120, 120, 120)]
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"stages": []},
-        {"stages": [{"action": "timeout", "duration": 14 * 24 * 60 * 60 + 1}]},
-    ],
-    ids=["zero-stages", "timeout-over-two-weeks"],
-)
-def test_無法儲存超出範圍的頻道處罰設定(host, changes):
-    before = channel_fields(host)
-    response = save(host, "moderation/settings", before, changes)
-    assert response.status_code in (400, 422), response.text
-    assert channel_fields(host) == before
-
-
 def test_距上次犯規超過五分鐘回到第一段(seed_penalties, configure, start_chat, channel_id):
     seed_penalties(strike_reset_minutes=5)
     configure()
@@ -102,22 +68,14 @@ def test_距上次犯規超過五分鐘回到第一段(seed_penalties, configure
     assert chat.timeouts == [(channel_id, BOT, ALICE, 600)]
 
 
-def assert_change_recorded(client, before, after):
-    result = client.get("audit")
-    assert result.is_success, result.text
-    entries = result.json()["entries"]
-    assert any(
-        entry["source"] == "dashboard"
-        and all((entry["before"] or {}).get(key) == value for key, value in before.items())
-        and all((entry["after"] or {}).get(key) == value for key, value in after.items())
-        for entry in entries
-    ), entries
+def test_第三次起一律使用第三段(seed_penalties, configure, start_chat, channel_id):
+    seed_penalties(stages=THREE_STAGES)
+    configure()
+    chat = start_chat()
+    first = chat.send()
+    for _ in range(4):
+        chat.now += 11
+        chat.send()
 
-
-def test_頻道階段與時間可儲存且修改紀錄保留前後值(host):
-    before = channel_fields(host)
-    after = {"stages": THREE_STAGES, "strike_reset_minutes": 5, "permit_seconds": 120}
-    response = save(host, "moderation/settings", before, after)
-    assert response.is_success, response.text
-    assert channel_fields(host) == after
-    assert_change_recorded(host, before, after)
+    assert chat.deletions == [(channel_id, BOT, first.id)]
+    assert chat.timeouts == [(channel_id, BOT, ALICE, seconds) for seconds in (10, 120, 120, 120)]

@@ -10,7 +10,7 @@ from starlib import sclient
 from starlib.database import TicketChannel, TicketChannelLobby
 from starServer.dashboard import tickets
 from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_ROLES, g
+from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID
 from tests.tickets.actions_helpers import (
     CONTROL,
@@ -102,14 +102,6 @@ def snap(client):
 
 
 class TestAccess:
-    def test_manage_roles_only_is_forbidden(self, client):
-        add_ticket(client)
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_ROLES)]
-        assert client.post(f"{CHANNELS}/{TICKET}/lock").status_code == 403
-        assert client.post(f"{CHANNELS}/{TICKET}/reopen").status_code == 403
-        assert client.delete(f"{CHANNELS}/{TICKET}").status_code == 403
-        assert snap(client)["closed_at"] is None
-
     @pytest.mark.parametrize(("method", "path"), [("POST", "/lock"), ("POST", "/reopen"), ("DELETE", "")])
     def test_unavailable_changes_nothing(self, client, method, path):
         channel = add_ticket(client)

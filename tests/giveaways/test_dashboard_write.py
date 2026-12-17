@@ -72,8 +72,7 @@ class FakeBot:
     def __init__(self, guild: FakeGuild):
         self.guild = guild
         self.channel: FakeChannel | None = FakeChannel(FakeMessage())
-        self.removed_jobs: list[str] = []
-        self.scheduler = SimpleNamespace(remove_job=self.removed_jobs.append)
+        self.scheduler = SimpleNamespace(remove_job=lambda _job_id: None)
         self._pool = ThreadPoolExecutor(max_workers=1)
 
     def is_ready(self) -> bool:
@@ -140,25 +139,6 @@ def ended_with_winner(client, winner=MEMBER, others=(LEFT, CREATOR)) -> Giveaway
 
 
 class TestEnd:
-    def test_ends_edits_message_and_replies(self, client):
-        gw = active_with_joiners(client)
-        message = client.bot.channel.message
-        r = post(client, gw.id, "end")
-        assert r.status_code == 200
-        assert r.json() == {
-            "status": "ok",
-            "announce_failure": None,
-            "announce_failure_text": None,
-            "no_replacement": False,
-        }
-        assert stored(client, gw.id).is_on is False
-        assert len(winners_of(client, gw.id)) == 1
-        assert len(message.edits) == 1
-        assert "embed" in message.edits[0]
-        assert len(message.replies) == 1
-        assert "恭喜" in message.replies[0]
-        assert f"giveaway_end_{gw.id}" in client.bot.removed_jobs
-
     def test_channel_missing_still_draws(self, client):
         gw = active_with_joiners(client)
         client.bot.channel = None

@@ -13,7 +13,7 @@ from starlib import sclient
 from starlib.database import TicketChannel, TicketChannelLobby
 from starServer.dashboard import tickets
 from tests.helpers.dashboard_auth import make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_ROLES, g
+from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID, fake_bot
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
@@ -145,12 +145,6 @@ def get(client) -> dict:
     r = client.get(URL)
     assert r.status_code == 200, r.text
     return r.json()
-
-
-class TestAccess:
-    def test_manage_roles_only_is_forbidden(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_ROLES)]
-        assert client.get(URL).status_code == 403
 
 
 class TestLobbies:

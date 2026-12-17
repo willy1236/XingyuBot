@@ -13,7 +13,6 @@ import pytest
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 
 from starDiscord.ai_chat.pipeline import Handling
-from starlib.database import NotifyChannelType
 from tests.ai_chat.fakes import (
     call_text,
     make_channel,
@@ -66,17 +65,6 @@ def assert_replied_without_ping(message, channel):
 
 
 class TestMentionReply:
-    def test_given_enabled_guild_when_mention_bot_hello_then_reply_in_channel_without_ping(self, bot, scene, model):
-        guild, channel, member = scene
-        msg = make_message(channel, member, f"{bot.user.mention} 你好", mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.RESPONDED
-
-        text = assert_replied_without_ping(msg, channel)
-        assert text == model.reply
-        assert len(model.calls) == 1
-        assert "你好" in model.seen_text()
-
     def test_given_model_text_with_mentions_when_reply_then_allowed_mentions_none(self, bot, scene, model):
         guild, channel, member = scene
         model.reply = f"<@{member.id}> @everyone 看這裡"
@@ -131,41 +119,6 @@ class TestNotTriggered:
         msg = make_message(channel, other_bot, f"{bot.user.mention} 你好", mentions=[bot.user])
 
         assert handle(bot, msg) is Handling.NOT_MINE
-        assert_no_response(msg, channel, model)
-
-    @pytest.mark.parametrize("kind", ["mention"])
-    def test_given_guild_not_enabled_then_false(self, bot, model, kind):
-        guild = make_guild(bot)
-        channel = make_channel(guild)
-        member = make_member(guild)
-        if kind == "reply":
-            ours = make_message(channel, bot.user, "我是星羽")
-            msg = make_message(channel, member, "你好", reply_to=ours)
-        else:
-            content = bot.user.mention if kind == "only_mention" else f"{bot.user.mention} 你好"
-            msg = make_message(channel, member, content, mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.NOT_MINE
-        assert_no_response(msg, channel, model)
-
-
-class TestScheduledChannel:
-    @pytest.mark.parametrize("notify_type", [NotifyChannelType.WeatherForecast])
-    @pytest.mark.parametrize("kind", ["mention"])
-    def test_given_scheduled_notify_channel_then_handled_but_silent(
-        self, bot, scene, model, notify_channel_rows, notify_type, kind
-    ):
-        guild, _, member = scene
-        channel = make_channel(guild, name="weather")
-        notify_channel_rows(guild.id, notify_type, channel.id)
-        if kind == "reply":
-            ours = make_message(channel, bot.user, "今日天氣")
-            msg = make_message(channel, member, "明天呢", reply_to=ours, mentions=[bot.user])
-        else:
-            content = bot.user.mention if kind == "only_mention" else f"{bot.user.mention} 你好"
-            msg = make_message(channel, member, content, mentions=[bot.user])
-
-        assert handle(bot, msg) is Handling.SILENT, "定時通知頻道的觸發歸 AI（不出介紹 embed），但不回應"
         assert_no_response(msg, channel, model)
 
 

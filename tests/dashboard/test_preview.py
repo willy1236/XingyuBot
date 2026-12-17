@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from starlib import sclient
 from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g
+from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID, fake_bot, fake_guild
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
@@ -25,8 +25,3 @@ class TestPreviewEndpoint:
 
     def post(self, client: TestClient, body: dict):
         return client.post(f"/dashboard/guilds/{GUILD_ID}/preview", json=body, headers={"Origin": FRONTEND})
-
-    def test_no_permission(self, client, discord_env):
-        discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_GUILD)]
-        res = self.post(client, {"notify_type": "channel:1"})
-        assert (res.status_code, res.json()) == (403, {"error": "no_permission"})

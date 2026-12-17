@@ -145,18 +145,6 @@ def owner(repo, world) -> TestClient:
     return c
 
 
-def test_non_owner_is_forbidden(repo, world, monkeypatch):
-    async def nobody(user):
-        return False
-
-    monkeypatch.setattr(sclient.bot, "is_owner", nobody)
-    c = TestClient(make_app(), base_url="https://testserver")
-    c.cookies.set("dashboard_session", make_session(repo))
-    c.headers["Origin"] = FRONTEND
-    r = c.get(URL, params={"id": "1"})
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
-
-
 @pytest.mark.parametrize(
     "params",
     [

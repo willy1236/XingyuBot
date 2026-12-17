@@ -33,13 +33,10 @@ NEW_TITLE = "新標題 abc"
 
 
 class StubTwitch:
-    """Helix `channels`（GET／PATCH）與 `search/categories` 的替身；頻道的標題與分類存在記憶體。"""
+    """Helix `channels`（GET／PATCH）的替身；頻道標題存在記憶體。"""
 
     def __init__(self):
         self.title = OLD_TITLE
-        self.game_id, self.game_name = "509658", OLD_GAME
-        #: 搜尋結果：關鍵字 -> [(id, name)]
-        self.categories: dict[str, list[tuple[str, str]]] = {}
         self.requests: list[tuple[str, str, dict]] = []
         self.patch_status: int | None = None
 
@@ -52,21 +49,12 @@ class StubTwitch:
         body = kwargs.get("json") or {}
         params = {**query, **body}
         self.requests.append((method, url, params))
-        path = urlsplit(url).path
         if method == "PATCH" and self.patch_status is not None:
             payload = {"error": "x", "status": self.patch_status, "message": "x"}
             return self._reply(self.patch_status, payload)
-        if path.endswith("/search/categories"):
-            found = self.categories.get(params["query"], [])
-            return self._reply(200, {"data": [{"id": i, "name": n, "box_art_url": ""} for i, n in found]})
         if method == "PATCH":
             if "title" in params:
                 self.title = params["title"]
-            if "game_id" in params:
-                self.game_id = params["game_id"]
-                self.game_name = next(
-                    (n for found in self.categories.values() for i, n in found if i == self.game_id), self.game_name
-                )
             return self._reply(204, {})
         return self._reply(200, {"data": [self._channel(params["broadcaster_id"])]})
 
@@ -76,8 +64,8 @@ class StubTwitch:
             "broadcaster_login": "host",
             "broadcaster_name": "Host",
             "broadcaster_language": "zh",
-            "game_id": self.game_id,
-            "game_name": self.game_name,
+            "game_id": "509658",
+            "game_name": OLD_GAME,
             "title": self.title,
             "delay": 0,
             "tags": [],
@@ -182,23 +170,6 @@ def has(replies, *words):
 # ── 修改標題 ──
 
 
-def test_mod_改標題後_Twitch_的標題變了_並記下來源是聊天室(env):
-    env.say("title", NEW_TITLE, mod=True)
-
-    assert env.stub.title == NEW_TITLE
-    [entry] = changes(env)
-    assert (entry.source, entry.action) == ("chat", "update")
-    assert OLD_TITLE in str(entry.before) and NEW_TITLE in str(entry.after)
-
-
-def test_一般觀眾改標題_標題不變並回覆權限不足(env):
-    replies = env.say("title", NEW_TITLE)
-
-    assert has(replies, "權限不足")
-    assert env.stub.patches() == [] and env.stub.title == OLD_TITLE
-    assert changes(env) == []
-
-
 def test_mod_協作關閉時_mod_改標題回覆權限不足_查看照常(env):
     row = env.repo.session.get(TwitchBotJoinChannel, int(env.channel_id))
     row.mod_collab_enabled = False
@@ -227,17 +198,3 @@ def test_沒有重新授權的既有頻道_改標題回覆需要重新授權_查
     assert has(env.say("title", NEW_TITLE, mod=True), "重新授權")
     assert env.stub.patches() == [] and env.stub.title == OLD_TITLE
     assert has(env.say("title"), OLD_TITLE)
-
-
-# ── 修改分類 ──
-
-
-def test_game_有完全相同的名稱時改成該分類_不分大小寫(env):
-    env.stub.categories["minecraft"] = [("1", "Minecraft Dungeons"), ("2", "Minecraft")]
-
-    replies = env.say("game", "minecraft", mod=True)
-
-    assert (env.stub.game_id, env.stub.game_name) == ("2", "Minecraft")
-    assert has(replies, "Minecraft")
-    [entry] = changes(env)
-    assert entry.source == "chat" and "Minecraft" in str(entry.after)

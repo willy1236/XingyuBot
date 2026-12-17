@@ -145,17 +145,6 @@ class TestTargets:
 
 
 class TestRecord:
-    def test_warning_writes_guild_only_record_with_actor(self, client):
-        body = post(client, kind="warning", user_id=str(ALICE), reason="  吵架  ").json()
-        row = client.repo.get_warnings(ALICE, GUILD_ID)[0]
-        assert body["result"]["warning_id"] == row.warning_id
-        assert (row.reason, row.guild_only, row.moderate_user, row.moderate_type) == (
-            "吵架",
-            True,
-            ME,
-            WarningType.Warning,
-        )
-
     def test_cross_guild_flag(self, client):
         post(client, kind="warning", user_id=str(ALICE), cross_guild=True)
         assert client.repo.get_warnings(ALICE, GUILD_ID)[0].guild_only is False

@@ -10,7 +10,7 @@ from starlib.database import TwitchBotJoinChannel
 from starlib.messaging import cache_invalidation
 from starlib.twitch_audit import AuditActor
 from starServer.dashboard import channel_audit, channel_settings, channels, ops
-from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session, make_twitch_session
+from tests.helpers.dashboard_auth import FRONTEND, make_app, make_twitch_session
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
@@ -78,11 +78,3 @@ class TestAuditLog:
             "command",
             {"response": "hello"},
         )
-
-    @pytest.mark.parametrize("who", ["other_twitch"])
-    def test_not_manageable_is_forbidden(self, repo, who):
-        sid = make_twitch_session(repo, twitch_id="777") if who == "other_twitch" else make_session(repo)
-
-        r = client_for(sid).get(f"{URL}/audit")
-
-        assert r.status_code == 403 and r.json() == {"error": "channel_forbidden"}

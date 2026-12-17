@@ -100,6 +100,7 @@ XingyuBot/
 │   └── tunnel_threads.py        # Ngrok 隧道管理
 ├── database/                    # 設定檔與靜態資料
 ├── scripts/                     # 啟動與更新腳本
+├── e2e/                         # E2E：假 Discord、假 Twitch 與情境（見 docs/testing-strategy.md）
 └── tests/                       # 測試（依功能分子目錄，見 docs/testing-strategy.md）
 ```
 

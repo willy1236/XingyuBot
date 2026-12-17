@@ -116,16 +116,6 @@ def _no_channel(repo):
 
 
 class TestLoginEntry:
-    def test_redirects_to_twitch_without_scope(self, site, spy):
-        response = site.get("/to/dashboard-twitch-login", params={"next": "/dashboard/twitch/5", "origin": FRONTEND})
-
-        assert response.status_code == 307
-        location = urlparse(response.headers["location"])
-        assert f"{location.scheme}://{location.netloc}{location.path}" == "https://id.twitch.tv/oauth2/authorize"
-        query = parse_qs(location.query)
-        assert "scope" not in query
-        assert query["client_id"] == ["cid"]
-
     def test_cookie_carries_state_and_sanitized_next(self, site, spy):
         response = site.get(
             "/to/dashboard-twitch-login", params={"next": "https://evil.example", "origin": "https://evil.example"}
@@ -139,32 +129,11 @@ class TestLoginEntry:
 
 
 class TestLogin:
-    def test_creates_twitch_session_and_inactive_channel(self, site, spy, repo):
-        response = _callback(site, code="c")
-
-        assert response.status_code == 307
-        assert response.headers["location"] == f"{FRONTEND}/dashboard"
-        (row,) = _sessions(repo)
-        assert (row.login_method, row.discord_user_id, row.twitch_user_id) == ("twitch", None, str(TWITCH_ID))
-        assert (row.twitch_login, row.twitch_name, row.account_id) == ("streamer", "Streamer", None)
-        assert any(h.startswith("dashboard_session=") and row.session_id in h for h in set_cookies(response))
-        channel = _channel(repo)
-        assert channel is not None
-        assert (channel.state, channel.login, channel.display_name) == ("inactive", "streamer", "Streamer")
-        assert channel.avatar_url == "https://example.invalid/p.png"
-        assert channel.first_seen_at is not None
-        assert _cookie_deleted(response)
-
     def test_uses_empty_scope_and_never_saves_token(self, site, spy):
         _callback(site, code="c")
 
         assert spy.scopes == [[]]
         assert spy.saved_tokens == []
-
-    def test_keeps_requested_next(self, site, spy):
-        response = _callback(site, cookie=_cookie(next=f"/dashboard/twitch/{TWITCH_ID}/commands"), code="c")
-
-        assert response.headers["location"] == f"{FRONTEND}/dashboard/twitch/{TWITCH_ID}/commands"
 
     def test_existing_channel_keeps_settings(self, site, spy, repo):
         repo.add(
@@ -194,13 +163,6 @@ class TestLogin:
         assert [s.login_method for s in sessions] == ["twitch"]
         assert sessions[0].session_id != old
 
-    def test_second_login_keeps_one_channel(self, site, spy, repo):
-        _callback(site, code="c")
-        _callback(site, code="c")
-
-        rows = repo.session.exec(select(TwitchBotJoinChannel).where(TwitchBotJoinChannel.twitch_id == TWITCH_ID)).all()
-        assert len(rows) == 1
-
 
 class TestLoginFailed:
     @pytest.mark.parametrize("params", [{"error": "access_denied", "code": "c"}, {}])
@@ -225,12 +187,6 @@ class TestLoginFailed:
 
 
 class TestDispatch:
-    def test_unknown_purpose_goes_to_dashboard(self, site, spy):
-        response = _callback(site, cookie=_cookie(purpose="nope"), code="c")
-
-        assert response.headers["location"] == f"{FRONTEND}/dashboard"
-        assert _cookie_deleted(response)
-
     def test_registered_purpose_is_dispatched(self, site, spy, monkeypatch):
         calls = []
 
@@ -252,10 +208,3 @@ class TestDispatch:
         assert "請到星羽後台啟用" in response.text
         assert _sessions(repo) == []
         assert _cookie_deleted(response)
-
-    def test_without_cookie_asks_to_enable_in_dashboard(self, site, spy):
-        response = site.get("/oauth/twitch", params={"code": "c", "state": STATE})
-
-        assert response.status_code == 200
-        assert "請到星羽後台啟用" in response.text
-        assert not _cookie_deleted(response)

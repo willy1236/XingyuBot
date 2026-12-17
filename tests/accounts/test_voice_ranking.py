@@ -94,9 +94,3 @@ def test_full_ranking_with_mine(client, repo):
     ]
     assert body["items"][1]["member"] == {"id": str(LEFT), "name": None, "avatar_url": None, "left": True}
     assert body["mine"] == [{"rank": 3, "member": body["items"][2]["member"], "minutes": 60}]
-
-
-def test_not_member_forbidden(client, guild):
-    guild.members = {ALICE}
-    res = get(client)
-    assert (res.status_code, res.json()) == (403, {"error": "not_member"})

@@ -6,9 +6,8 @@ import discord
 import pytest
 
 from starlib.database import ReactionRoleMessage, ReactionRoleOption
-from starlib.message_content import EmbedContent, MessageContent, from_json
+from starlib.message_content import MessageContent, from_json
 from tests.helpers.dashboard_auth import FRONTEND
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID
 from tests.reaction_roles.dashboard_helpers import (
     EVERYONE,
@@ -19,7 +18,6 @@ from tests.reaction_roles.dashboard_helpers import (
 )
 from tests.reaction_roles.write_helpers import (
     ACTOR_ID,
-    EMOJI_OK,
     ROLE_ADMIN,
     ROLE_B,
     ROLE_HIGH,
@@ -66,36 +64,6 @@ class TestDetail:
 
 # ====== POST ======
 class TestCreate:
-    def test_creates_message_view_and_record(self, client):
-        embed = MessageContent(content="歡迎", embed=EmbedContent(title="選身分組", description="按一下取得"))
-        r = post(
-            client,
-            [btn(ROLE_OK, "活動", "🎉"), btn(ROLE_B, "遊戲", EMOJI_OK, 3), btn(ROLE_ADMIN, "管理", None, None)],
-            embed.model_dump(),
-        )
-        assert r.status_code == 200, r.text
-        [sent] = client.guild.channel.sent
-        assert r.json() == {"message_id": str(sent.id), "jump_url": sent.jump_url}
-        assert sent.content == "歡迎" and sent.embeds[0].title == "選身分組"
-        assert client.guild.channel.send_kwargs[0]["allowed_mentions"].everyone is False
-
-        [(view_message_id, view)] = client.bot.views
-        assert view_message_id == sent.id
-        assert [c.custom_id for c in view.children] == [
-            f"ReactionRole_{sent.id}_{rid}" for rid in (ROLE_OK, ROLE_B, ROLE_ADMIN)
-        ]
-        assert [c.label for c in view.children] == ["活動", "遊戲", "管理"]
-        assert sent.edits[-1]["view"] is view
-
-        record = client.repo.messages[sent.id]
-        assert (record["guild_id"], record["channel_id"]) == (GUILD_ID, 501)
-        assert from_json(record["content_json"]) == embed
-        assert record["buttons"] == [
-            {"role_id": ROLE_OK, "title": "活動", "emoji": "🎉", "style": 1},
-            {"role_id": ROLE_B, "title": "遊戲", "emoji": EMOJI_OK, "style": 3},
-            {"role_id": ROLE_ADMIN, "title": "管理", "emoji": None, "style": None},
-        ]
-
     @pytest.mark.parametrize("role", [ROLE_ABOVE, EVERYONE])
     def test_bot_cannot_assign(self, client, role):
         r = post(client, [btn(role)])
@@ -128,11 +96,6 @@ class TestCreate:
         assert r.json()["error"] == "save_failed"
         assert client.guild.channel.sent[0].deleted is True
         assert client.repo.messages == {}
-
-    def test_requires_manage_roles(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        assert post(client, [btn(ROLE_OK)]).status_code == 403
-        assert client.guild.channel.sent == []
 
 
 # ====== PUT ======
@@ -175,10 +138,6 @@ class TestUpdate:
         assert r.status_code == 409
         assert [b["title"] for b in r.json()["current"]["buttons"]] == ["按鈕", "別人加的"]
         assert message.edits == []
-
-    def test_same_values_round_trip_no_conflict(self, client):
-        seed(client, 900, [btn(ROLE_OK, "活動", "🎉", None)], content=OLD)
-        assert put(client, 900, [btn(ROLE_OK, "活動", "🎉", None)]).status_code == 200
 
     # --- 失敗處理 ---
     def test_db_failure_restores_message(self, client):

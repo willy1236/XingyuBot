@@ -13,7 +13,7 @@ from starlib import sclient
 from starlib.database import GuildSetting
 from starServer.dashboard import voice_ranking
 from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g
+from tests.helpers.dashboard_guilds import MANAGE_GUILD, g
 from tests.helpers.dashboard_notifies import GUILD_ID, fake_bot
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
@@ -68,18 +68,6 @@ class TestPut:
         assert res.status_code == 200 and res.json()["voice_time_counter"] is True
         assert self.row(client).voice_time_counter is True
         assert GUILD_ID in client.repo.cache.voice_time_counter.raw()
-
-    def test_conflict_when_changed_by_others(self, client):
-        client.repo.add(GuildSetting(guild_id=GUILD_ID, timeout_after_warning_times=None, voice_time_counter=True))
-        res = put(client, True, False)  # 打開表單時是關的，現在已被別人開了
-        assert res.status_code == 409
-        assert res.json()["error"] == "conflict" and res.json()["deleted"] is False
-        assert res.json()["current"] == {"voice_time_counter": True}  # 只回 original 有帶的欄位
-
-    def test_requires_manage_guild(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        assert put(client, True, False).status_code == 403
-        assert self.row(client) is None
 
 
 class TestAutoTimeout:

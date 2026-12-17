@@ -119,12 +119,6 @@ class TestEndpoint:
         assert self.post(client, kind="channel", notify_type="channel:6").status_code == 500
         assert notify_cooldown.remaining(notify_cooldown.cooldown_key(GUILD_ID, "channel:6", None)) == 0
 
-    def test_no_permission(self, client, discord_env):
-        discord_env.guilds = []
-        client.repo.add_notify_channel(GUILD_ID, T.JoinLog, OK_CHANNEL)
-        res = self.post(client, kind="channel", notify_type="channel:6")
-        assert res.status_code == 403
-
 
 async def _none():
     return None

@@ -90,6 +90,16 @@ def assert_silent(message, channel, model):
     assert model.calls == []
 
 
+class TestGuildNotEnabled:
+    def test_mention_in_guild_without_ai_is_not_ai(self, bot, model):
+        guild = make_guild(bot)
+        channel = make_channel(guild)
+        msg = make_message(channel, make_member(guild), f"{bot.user.mention} 你好", mentions=[bot.user])
+
+        assert handle(bot, msg) is Handling.NOT_MINE
+        assert_silent(msg, channel, model)
+
+
 class TestDisabledChannel:
     def test_mention_in_disabled_channel_is_not_ai(self, bot, scene, model, disable_channel):
         guild, channel, member = scene

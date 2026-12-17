@@ -110,31 +110,10 @@ def stored(c, poll_id: int):
 
 
 class TestEnd:
-    def test_creator_ends_and_message_is_updated(self, acl):
-        poll = add_poll(acl)
-        as_creator(acl, poll)
-        r = end(acl, poll.poll_id)
-        assert r.status_code == 200
-        assert r.json() == {"status": "ok", "message_failure": None, "message_failure_text": None}
-        assert stored(acl, poll.poll_id).end_at is not None
-        assert len(acl.message.edits) == 1
-
-    def test_non_creator_manager_gets_403(self, acl):
-        poll = add_poll(acl)  # 發起人在伺服器裡
-        r = end(acl, poll.poll_id)
-        assert r.status_code == 403
-        assert r.json() == {"error": "not_poll_manager"}
-        assert stored(acl, poll.poll_id).end_at is None
-
     def test_unknown_or_other_guild_poll_is_404(self, acl):
         other = add_poll(acl, guild_id=OTHER_GUILD)
         assert end(acl, other.poll_id).status_code == 404
         assert end(acl, 999999).json() == {"error": "poll_not_found"}
-
-    def test_requires_manage_messages(self, acl):
-        acl.discord_env.guilds = []
-        poll = add_poll(acl)
-        assert end(acl, poll.poll_id).status_code == 403
 
 
 class TestDelete:

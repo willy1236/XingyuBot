@@ -77,11 +77,6 @@ class TestSectionsEndpoint:
         status, body = sections(client, discord_env, 0x400)  # 只有 View Channel
         assert (status, body) == (403, {"error": "no_permission"})
 
-    def test_user_not_in_guild(self, client, discord_env):
-        discord_env.guilds = []
-        res = client.get(f"/dashboard/guilds/{GUILD_ID}/sections")
-        assert (res.status_code, res.json()) == (403, {"error": "no_permission"})
-
 
 class TestRequireSection:
     def get(self, client, probe):

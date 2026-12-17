@@ -24,7 +24,6 @@ from starlib.messaging.events.twitch_activity import (
     TwitchSubscribeEvent,
     TwitchSubscriptionGiftEvent,
     TwitchSubscriptionMessageEvent,
-    TwitchWhisperEvent,
 )
 from starlib.twitch_event_responses import default_response
 
@@ -138,24 +137,6 @@ def test_resolve_uses_broadcaster_id_of_each_event(cog, monkeypatch):
 # ---- 事件 model ----
 
 
-def test_cog_subscribes_and_unsubscribes_all_events(monkeypatch):
-    bus = MagicMock()
-    monkeypatch.setattr(twitch_notify, "get_bus", lambda: bus)
-    cog = TwitchNotify(MagicMock())
-    subscribed = {call.args[0] for call in bus.subscribe.call_args_list}
-    assert {
-        TwitchRaidEvent,
-        TwitchSubscribeEvent,
-        TwitchSubscriptionMessageEvent,
-        TwitchSubscriptionGiftEvent,
-        TwitchRedemptionEvent,
-        TwitchPredictionResultEvent,
-        TwitchWhisperEvent,
-    } <= subscribed
-    cog.cog_unload()
-    assert subscribed == {call.args[0] for call in bus.unsubscribe.call_args_list}
-
-
 # ---- Twitch 端：handler 發送的事件與聊天室行為 ----
 
 
@@ -192,10 +173,6 @@ def eventsub_event(**data):
     return SimpleNamespace(metadata=SimpleNamespace(message_timestamp=NOW), event=SimpleNamespace(**data))
 
 
-def published(chatbot):
-    return [call.args[0] for call in chatbot.test_bus.publish.call_args_list]
-
-
 def raid_payload():
     return eventsub_event(
         from_broadcaster_user_name="突襲者",
@@ -204,13 +181,6 @@ def raid_payload():
         to_broadcaster_user_name="主播",
         viewers=42,
     )
-
-
-def test_raid_chat_then_publish(chatbot):
-    run(chatbot.on_channel_raid(raid_payload()))
-    assert chatbot.test_calls == ["chat", "publish"]
-    chatbot.test_chat.send_message.assert_awaited_once_with("host", "突襲者 帶了 42 位觀眾降落在 主播 的頻道！")
-    assert published(chatbot) == [raid()]  # 與 Discord 端測試用的事件同欄位，occurred_at 取 message_timestamp
 
 
 def test_gift_subscribe_is_not_published_nor_answered(chatbot):

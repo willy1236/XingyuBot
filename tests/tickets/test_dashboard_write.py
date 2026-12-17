@@ -11,10 +11,9 @@ from fastapi.testclient import TestClient
 from starDiscord import ticket_lobby
 from starlib import sclient
 from starlib.database import TicketChannelLobby
-from starlib.message_content import from_json
 from starServer.dashboard import tickets
 from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_ROLES, g
+from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID
 from tests.tickets.lobby_helpers import (
     CATEGORY_OWN,
@@ -195,19 +194,6 @@ def add_lobby(client, **kw):
     return client.guild.lobby.messages[OLD_MESSAGE]
 
 
-class TestAccess:
-    def test_manage_roles_only_is_forbidden(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_ROLES)]
-        assert client.post(LOBBIES, json=body()).status_code == 403
-        assert client.get(f"{URL}/options").status_code == 403
-        assert client.put(f"{LOBBIES}/{LOBBY_A}", json={}).status_code == 403
-        assert client.request("DELETE", f"{LOBBIES}/{LOBBY_A}", json={}).status_code == 403
-
-    def test_no_session(self, client):
-        client.cookies.clear()
-        assert client.post(LOBBIES, json=body()).status_code == 401
-
-
 class TestGetLobby:
     def test_other_guild_is_not_found(self, client):
         client.repo.merge(TicketChannelLobby(channel_id=LOBBY_A, category_id=1, guild_id=GUILD_ID + 1, message_id=1))
@@ -215,28 +201,6 @@ class TestGetLobby:
 
 
 class TestCreate:
-    def test_creates_lobby_with_normalized_prefix(self, client):
-        r = client.post(LOBBIES, json=body())
-        assert r.status_code == 200, r.text
-        data = r.json()
-        assert data["channel_id"] == str(LOBBY_A)
-        assert data["failures"] == []
-        snap = client.repo.get_ticket_lobby_snapshot(LOBBY_A)
-        assert (snap["name_prefix"], snap["manager_role_ids"], snap["button_label"]) == (
-            "report-case",
-            [ROLE_1],
-            "開單",
-        )
-        assert from_json(snap["content_json"]).embed.description == "請按按鈕"
-        [(sent, kwargs)] = client.guild.lobby.sent
-        assert kwargs["view"].children[0].custom_id == f"create_ticket_{LOBBY_A}"
-        assert client.bot.views[0][0] == sent.id
-
-    def test_same_channel_cannot_be_two_lobbies(self, client):
-        assert client.post(LOBBIES, json=body()).status_code == 200
-        assert fields(client.post(LOBBIES, json=body())) == {"lobby_channel"}
-        assert len(client.guild.lobby.sent) == 1
-
     def test_validation_errors(self, client):
         r = client.post(
             LOBBIES,

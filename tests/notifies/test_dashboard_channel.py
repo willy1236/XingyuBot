@@ -13,7 +13,6 @@ from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session
 from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import (
     GUILD_ID,
-    NO_HISTORY_CHANNEL,
     OK_CHANNEL,
     OK_ROLE,
     fake_bot,
@@ -104,24 +103,6 @@ class TestEndpoints:
         assert res.status_code == 200
         row = self.row(client, T.WeatherForecast)
         assert (row.channel_id, row.role_id) == (15, OK_ROLE)
-
-    def test_update_conflict(self, client):
-        client.repo.add_notify_channel(GUILD_ID, T.AllAnnouncements, OK_CHANNEL, OK_ROLE)
-        # 別人已改成 15
-        client.repo.add_notify_channel(GUILD_ID, T.AllAnnouncements, 15, OK_ROLE)
-        res = self.put(
-            client,
-            "channel:1",
-            {"channel_id": str(NO_HISTORY_CHANNEL), "role_id": None},
-            {"channel_id": str(OK_CHANNEL), "role_id": str(OK_ROLE)},
-        )
-        assert res.status_code == 409
-        assert res.json() == {
-            "error": "conflict",
-            "deleted": False,
-            "current": {"channel_id": "15", "role_id": str(OK_ROLE)},
-        }
-        assert self.row(client, T.AllAnnouncements).channel_id == 15
 
     @pytest.mark.parametrize(
         ("key", "values", "field"),

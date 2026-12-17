@@ -107,12 +107,6 @@ def test_後台拒絕與新內建指令同名的自訂指令(client, name):
     assert client.get(URL).json()["commands"] == []
 
 
-def test_其他頻道的指令端點是_403(client):
-    assert client.get(f"/dashboard/channels/{CHANNEL_ID + 5}/commands").status_code == 403
-    r = client.post(f"/dashboard/channels/{CHANNEL_ID + 5}/commands", json=values(), headers=HEADERS)
-    assert (r.status_code, r.json()["error"]) == (403, "channel_forbidden")
-
-
 def test_新增後有紀錄_通知_bot_且立即能觸發(client, repo, invalidated, monkeypatch):
     r = post(client, name="Hi", response="哈囉 {user}", aliases=["H"], permission="mod", global_cooldown=5)
     assert r.status_code == 200

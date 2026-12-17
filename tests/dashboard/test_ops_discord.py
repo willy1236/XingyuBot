@@ -59,10 +59,3 @@ def bot(monkeypatch, repo):
 @pytest.fixture
 def owner(repo, bot) -> TestClient:
     return client_for(make_session(repo))
-
-
-@pytest.mark.parametrize("path", [BASE, f"{BASE}/events"])
-def test_non_owner_is_forbidden(repo, bot, path):
-    bot.owners.clear()
-    r = client_for(make_session(repo)).get(path)
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")

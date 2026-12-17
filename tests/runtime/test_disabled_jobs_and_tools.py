@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
-from unittest.mock import MagicMock
 
 import discord
 import pytest
@@ -27,25 +26,6 @@ from tests.runtime.feature_env import Missing
 # ── 排程 ──────────────────────────────────────────────────
 
 #: 地震、天氣、天氣警特報，都要 CWA 憑證
-CWA_JOBS = {"earthquake_check", "weather_check", "weather_warning_check", "forecast_update"}
-
-
-def registered_job_ids(monkeypatch) -> set[str]:
-    from starDiscord.cmds import task as task_module
-
-    monkeypatch.setattr(task_module, "debug_mode", False)  # debug_mode 時排程本來就不登記
-    bot = MagicMock()
-    asyncio.run(task_module.task(bot).on_ready())
-    return {call.kwargs["id"] for call in bot.scheduler.add_job.call_args_list if "id" in call.kwargs}
-
-
-def test_cwa_jobs_are_not_registered_without_cwa_credential_and_the_others_are_unchanged(start, monkeypatch):
-    complete = registered_job_ids(monkeypatch)
-    assert CWA_JOBS <= complete, "憑證齊全時地震、天氣、天氣警特報排程照常登記"
-
-    start(Missing(APIType.CWA))
-
-    assert registered_job_ids(monkeypatch) == complete - CWA_JOBS
 
 
 # ── AI 對話 ──────────────────────────────────────────────
