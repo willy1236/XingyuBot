@@ -9,6 +9,7 @@
   - Discord ID 一律用字串；錯誤一律 `raise DashboardError`，前端用 `lib/dashboard-api.ts` 的 `dashboardFetch`。
   - router 檔各卡分開，由 `starServer/dashboard/__init__.py` 自動掃描；衝突比對用 `conflict.py` 的 `check_conflict`／`Conflict`，表單暫存用 `lib/dashboard-draft.ts`，衝突提示用 `components/dashboard/conflict-notice.tsx`。
   - 沒有 migration 工具：新表由 `SQLModel.metadata.create_all` 建立，改既有表要手動 ALTER。每張動到既有表的卡，在卡內附上 ALTER 語句，部署時由人手動執行。
+  - 改由 migration 管理，見 `public-ready-config.md` B-01。
 - 既有相關機制：
   - **存取**：`starServer/dashboard/access.py` 的 `require_guild_access` 寫死檢查 Manage Channels。`guilds.py` 的 `GuildPerms` 只有 `manage_channels`、`manage_guild`；`list_guilds` 的「已邀請」只收有 Manage Channels 的伺服器。
   - **前端導覽**：`app/dashboard/guilds/[id]/layout.tsx` 加 `components/dashboard/guild-nav.tsx`，目前只有「通知」（`/dashboard/guilds/[id]`）與「動態語音」（`/voice`）。

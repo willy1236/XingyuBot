@@ -8,6 +8,7 @@
   - 後端是 XingyuBot 的 FastAPI，跑在 Discord bot 的 process；Twitch bot 是另一個 process（`twitch_main`），兩邊經 Redis 通訊（RPC 與快取失效，見 `docs/messaging-contract.md`〈twitch 服務〉）。前端是 domalyze_frontend（Next.js）。
   - DB 一律經 `db.run_db`；錯誤一律 `raise DashboardError`；router 檔由 `starServer/dashboard/__init__.py` 自動掃描。
   - 沒有 migration 工具：新表靠 SQLModel 建立，改既有表要附 ALTER，部署時先手動執行再部署 code。實際的 SQL 寫回該卡的「進度」。
+  - 改由 migration 管理，見 `public-ready-config.md` B-01。
   - 測試：後端在 `tests/`（真實 PostgreSQL），前端 `*.test.ts(x)`（vitest）。
 - 既有相關機制：
   - **聊天室訊息流程**：`starServer/twitch_bot/commands.py` 的 `on_message` 先通知計時訊息（`timers.on_chat_message`），再 `respond_to_chat_command`。觀眾層級由 `_level(msg)` 判斷，層級表是 `starlib/twitch_commands.py` 的 `PERMISSIONS = ("everyone", "subscriber", "vip", "mod", "broadcaster")`；內建指令名稱是同檔的 `BUILTIN_COMMANDS`，由 `starServer/twitch_chatbot.py` 的 `chat.register_command` 註冊。

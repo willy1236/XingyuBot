@@ -10,6 +10,7 @@
   - router 檔由 `starServer/dashboard/__init__.py` 自動掃描。
   - 權限只經 `require_section`；網頁上的限制在 API 端都要再檢查一次。
   - 沒有 migration 工具：改既有表要在卡內附 ALTER，部署時先手動執行，再部署 code。
+  - 改由 migration 管理，見 `public-ready-config.md` B-01。
 - 既有相關機制：
   - **投票資料**（`starlib/database/postgresql/models.py`）：
     - `Poll`（`stardb_basic.poll_data`）：poll_id、title、creator_id、created_at、guild_id、message_id、end_at（null 代表進行中）與各項設定。沒有頻道欄位，也沒有截止時間。

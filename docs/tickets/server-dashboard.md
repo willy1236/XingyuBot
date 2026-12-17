@@ -7,6 +7,7 @@
 - 技術棧：
   - 後端是 XingyuBot 的 FastAPI（`starServer/bot_website.py`）。它在 Discord bot 同一個 process 的背景 thread 執行（`main.py` 的 `run_website`），可以透過 `sclient.bot.submit(coro)`（`starDiscord/bot.py:80`）把 coroutine 丟給 bot 的事件迴圈。
   - 資料庫是 PostgreSQL，透過 SQLModel 存取（`starlib/database/postgresql/`）。沒有 migration 工具，新資料表由啟動時的 `SQLModel.metadata.create_all` 建立（`client.py:1925`），改既有表要手動 ALTER。
+  - 改由 migration 管理，見 `public-ready-config.md` B-01。
   - 前端是 domalyze_frontend 的 `main` 分支：Next.js 16、Tailwind 4。目前只有 `/`、`/features` 兩頁，元件在 `components/`，API 網址的環境變數是 `NEXT_PUBLIC_BASE_API_URL`。
 - 既有相關機制：
   - Discord OAuth：

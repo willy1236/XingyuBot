@@ -8,6 +8,7 @@
   - 後端是 XingyuBot 的 FastAPI，跑在 Discord bot 的 process；Twitch bot 是另一個 process，兩邊經 Redis 通訊。前端是 domalyze_frontend（Next.js）。
   - DB 一律經 `db.run_db`；錯誤一律 `raise DashboardError`；router 檔由 `starServer/dashboard/__init__.py` 自動掃描。
   - 沒有 migration 工具：改既有表要附 ALTER，部署時先手動執行再部署 code。實際的 ALTER SQL 寫回該卡的「進度」。
+  - 改由 migration 管理，見 `public-ready-config.md` B-01。
   - 測試：後端在 `tests/`（真實 PostgreSQL），前端 `*.test.ts(x)`（vitest）。
 - 既有相關機制：
   - **頻道存取**（`starServer/dashboard/channels.py`）：所有頻道端點只用 `require_channel`／`require_enabled_channel` 判斷，依據是 `SessionInfo.twitch_channels`，回傳 `TwitchIdentity`。不在清單回 403 `channel_forbidden`。`find_channel` 給整頁導覽的 `/to/*` 用。`channel_list(info)` 給 `/dashboard/channels` 與個人區 overview 共用。
