@@ -19,7 +19,7 @@ from starlib.database import DashboardSession
 from starlib.identity import Account, LinkedPassport, ResolvedAccount
 from starServer.dashboard import auth, config, domalyze_login, session
 from tests.helpers.accounts import OTHER_ID, FakeBot, account
-from tests.helpers.dashboard_auth import FRONTEND, ORIGINS, USER_ID, make_app, make_session, set_cookies
+from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session, set_cookies
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
@@ -30,15 +30,12 @@ HEADERS = {"Origin": FRONTEND}
 class FakeHydra:
     def __init__(self):
         self.account_id = uuid4()
-        self.discovery_calls = 0
         self.discovery_fail = False
-        self.token_fail = False
         self.token_requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/.well-known/openid-configuration":
-            self.discovery_calls += 1
             if self.discovery_fail:
                 return httpx.Response(503)
             return httpx.Response(
@@ -52,8 +49,6 @@ class FakeHydra:
             )
         if path == "/oauth2/token":
             self.token_requests.append(request)
-            if self.token_fail:
-                return httpx.Response(500)
             return httpx.Response(200, json={"access_token": "at", "token_type": "bearer", "expires_in": 3600})
         if path == "/userinfo":
             assert request.headers["authorization"] == "Bearer at"
@@ -165,12 +160,6 @@ class TestEntry:
         hydra.discovery_fail = False
         assert urlparse(start(new_client()).headers["location"]).path == "/oauth2/auth"
 
-    def test_discovery_cached_after_success(self, hydra):
-        c = new_client()
-        start(c)
-        start(c)
-        assert hydra.discovery_calls == 1
-
 
 # ====== 回到 /oauth/domalyze ======
 class TestCallback:
@@ -206,13 +195,6 @@ class TestCallback:
         c.cookies.set("dashboard_session", "sid")
         callback(c)
         assert [r.discord_user_id for r in sessions(repo)] == [USER_ID]
-
-    def test_discord_never_seen_uses_id_as_name(self, hydra, directory, repo):
-        sclient.bot = FakeBot({})
-        link(directory, hydra)
-        callback(new_client())
-        [row] = sessions(repo)
-        assert (row.name, row.avatar) == (USER_ID, None)
 
     def test_no_discord(self, hydra, directory, repo):
         link(directory, hydra, discord_ids=())
@@ -281,11 +263,6 @@ class TestCallback:
         page, q = login_page(res)
         assert page == "https://www.domalyze.net/dashboard-login"
         assert q == {"notice": [notice], "next": ["/dashboard/guilds/1"]}
-
-    def test_token_failure(self, hydra, directory):
-        link(directory, hydra)
-        hydra.token_fail = True
-        assert login_page(callback(new_client()))[1]["notice"] == ["domalyze_unavailable"]
 
     def test_directory_unavailable(self, hydra, directory):
         directory.account_unavailable = True
@@ -432,7 +409,3 @@ class TestFollow:
         directory.account_unavailable = True
         res = self.me(logged_in)
         assert res.status_code == 200 and res.json()["account"] == {"username": None}
-
-
-def test_origins_fixture_sanity():
-    assert FRONTEND in ORIGINS

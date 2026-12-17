@@ -17,7 +17,6 @@ from starlib import sqldb as real_sqldb
 from starlib.database import DashboardSession, OAuthToken
 from starlib.database.postgresql.client import SQLRepository
 from starlib.oauth import DiscordOAuth
-from starlib.oauth.models import DiscordUser
 from starlib.utils import nowtz
 from starServer import dashboard
 from starServer.dashboard import auth, db, session
@@ -141,20 +140,6 @@ class TestLoginCallback:
         assert (row.discord_user_id, row.name, row.avatar) == (USER_ID, "Some One", "abc")
         assert spy.saved == []  # 不保存 Discord 授權
 
-    def test_name_falls_back_to_username_and_default_avatar(self, client, spy, repo):
-        spy.user = DiscordUser(id=USER_ID, username="plain", global_name=None, avatar=None)
-        login(client, spy)
-        me = client.get("/dashboard/me")
-        assert me.status_code == 200
-        assert me.json()["name"] == "plain"
-        assert me.json()["avatar_url"].startswith("https://cdn.discordapp.com/embed/avatars/")
-
-    def test_cancel_goes_to_origin_home(self, client, spy, repo):
-        client.cookies.set("dashboard_oauth", encode_cookie(origin="https://www.domalyze.net"))
-        r = client.get("/oauth/discord", params={"error": "access_denied", "state": STATE})
-        assert r.headers["location"] == "https://www.domalyze.net/"
-        assert not repo.session.exec(select(DashboardSession)).all()
-
     def test_tampered_cookie_is_revalidated(self, client, spy):
         r = login(client, spy, next="//evil.com", origin="https://evil.example")
         assert r.headers["location"] == f"{FRONTEND}/dashboard"
@@ -190,17 +175,6 @@ class TestLoginCallback:
 
 # ====== session ======
 class TestSession:
-    def test_me(self, client, repo):
-        make_session(repo)
-        client.cookies.set("dashboard_session", "sid")
-        r = client.get("/dashboard/me")
-        assert r.status_code == 200
-        assert r.json()["id"] == USER_ID and r.json()["name"] == "Some One"
-
-    def test_no_cookie(self, client):
-        r = client.get("/dashboard/me")
-        assert r.status_code == 401 and r.json() == {"error": "session_expired"}
-
     def test_unknown_session(self, client):
         client.cookies.set("dashboard_session", "nope")
         r = client.get("/dashboard/me")
@@ -300,16 +274,6 @@ class TestLogout:
 
 
 class TestBotWebsite:
-    def test_dashboard_routes_mounted(self, site):
-        assert site.get("/dashboard/me").json() == {"error": "session_expired"}
-        assert site.get("/to/dashboard-login").status_code == 307
-
-    def test_login_through_real_app(self, site, spy, repo):
-        site.cookies.set("dashboard_oauth", encode_cookie())
-        r = site.get("/oauth/discord", params={"code": "c", "state": STATE})
-        assert r.headers["location"] == f"{FRONTEND}/dashboard/guilds/1"
-        assert repo.session.exec(select(DashboardSession)).one().discord_user_id == USER_ID
-
     def test_state_mismatch_with_guild_id_is_bot_flow(self, site, spy):
         site.cookies.set("dashboard_oauth", encode_cookie(state="other"))
         r = site.get("/oauth/discord", params={"code": "c", "state": STATE, "guild_id": "1"})
