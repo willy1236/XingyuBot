@@ -37,6 +37,14 @@ OTHER_GUILD_ID = 9100000000001001
 OTHER_GUILD_NAME = "E2E 別的伺服器"
 OTHER_MEMBER = 9100000000001102
 OTHER_CHANNEL = 9100000000001201
+OTHER_CHANNEL_MOD_LOG = 9100000000001202
+OTHER_VOICE_LOBBY = 9100000000001203
+OTHER_VOICE_JAIL = 9100000000001204
+ROLE_KEYWORD_EXEMPT = 9100000000001301
+ROLE_KEYWORD_STRICT = 9100000000001302
+ROLE_NICKNAME = 9100000000001303
+ROLE_DIVIDER = 9100000000001304
+ROLE_JAIL = 9100000000001305
 
 #: bot 擁有者：e2e/runner.py 以 OWNER_IDS 設定這兩個帳號，都是主伺服器（OTHER_GUILD_ID）的成員，沒有任何伺服器權限
 BOT_OWNER = 9100000000000099
@@ -64,6 +72,7 @@ class MemberSpec:
     permissions: int = 0
     bot: bool = False
     roles: tuple[int, ...] = ()
+    voice_channel_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -114,11 +123,24 @@ def default_guilds() -> list[GuildSpec]:
             OTHER_GUILD_ID,
             OTHER_GUILD_NAME,
             (
-                MemberSpec(BOT_ID, "星羽", ADMIN, bot=True),
+                bot,
                 MemberSpec(OTHER_MEMBER, "Other One", ADMIN),
                 MemberSpec(OWNER_MEMBER_1, "Owner One"),
                 MemberSpec(OWNER_MEMBER_2, "Owner Two"),
+                MemberSpec(FRIEND, "Friend", voice_channel_id=OTHER_VOICE_LOBBY),
             ),
-            (ChannelSpec(OTHER_CHANNEL, "別處", 0, 1),),
+            (
+                ChannelSpec(OTHER_CHANNEL, "別處", position=1),
+                ChannelSpec(OTHER_CHANNEL_MOD_LOG, "管理紀錄", position=2),
+                ChannelSpec(OTHER_VOICE_LOBBY, "語音大廳", type=2, position=3),
+                ChannelSpec(OTHER_VOICE_JAIL, "懲戒語音", type=2, position=4),
+            ),
+            roles=(
+                (ROLE_KEYWORD_EXEMPT, "關鍵字防制豁免"),
+                (ROLE_KEYWORD_STRICT, "關鍵字防制嚴格"),
+                (ROLE_NICKNAME, "暱稱身分組"),
+                (ROLE_DIVIDER, "身分組分隔線"),
+                (ROLE_JAIL, "懲戒身分組"),
+            ),
         ),
     ]

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from importlib import import_module
+from pkgutil import iter_modules
 
 from e2e.context import Ctx
 
@@ -30,16 +32,7 @@ def scenario(kind: str, *, requires_redis: bool = False, env: dict[str, str] | N
 
 
 def load_all() -> list[Scenario]:
-    from e2e.scenarios import (  # noqa: F401  import 時註冊
-        api,
-        dashboard,
-        dashboard_writes,
-        discord_commands,
-        eventsub,
-        login,
-        owner_settings,
-        permissions,
-        twitch_chat,
-    )
+    for module in sorted(iter_modules(__path__, prefix=f"{__name__}."), key=lambda module: module.name):
+        import_module(module.name)
 
     return REGISTRY
