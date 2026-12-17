@@ -104,6 +104,7 @@ def run(args: Args) -> int:
     services = []
     patches = None
     bot = None
+    discord_fake = None
     sqldb = None
     exit_code = 2
     try:
@@ -113,7 +114,7 @@ def run(args: Args) -> int:
         rt = temp_db.init_runtime(seed.prepare)
         temp_db.assert_test_database(sqldb.engine.url.database)
 
-        from e2e import data, fakes
+        from e2e import data, fake_discord, fakes
         from e2e.services import ApiServer, Frontend
         from starServer import bot_website
         from tests.helpers.dashboard_setup import Patches, install_fakes
@@ -128,8 +129,8 @@ def run(args: Args) -> int:
             allowed_origins=[args.frontend_url],
             credential_id=credential.credential_id,
         )
-        bot = fakes.FakeBot(fakes.FakeGuild(), fakes.FakeGuild.other())
-        patches.setattr(sclient, "bot", bot)
+        discord_fake = fake_discord.FakeDiscord(fakes.default_guilds())
+        bot = discord_fake.start(rt, on_created=lambda b: patches.setattr(sclient, "bot", b))
         session_id = data.seed(sqldb)
 
         print(f"E2E：暫時資料庫 {sqldb.engine.url.database}")
@@ -155,7 +156,7 @@ def run(args: Args) -> int:
         ]
         if args.browser:
             _prewarm(args)
-        results = _run_scenarios(args, session_id, rt.db, selected, bot, fake_oauth.moderators)
+        results = _run_scenarios(args, session_id, rt.db, selected, bot, fake_oauth.moderators, discord_fake)
         passed = sum(r.ok for r in results)
         print(f"\n總結：{passed}/{len(results)} 個情境通過")
         exit_code = 0 if results and passed == len(results) else 1
@@ -167,8 +168,8 @@ def run(args: Args) -> int:
     finally:
         for service in reversed(services):
             service.stop()
-        if bot is not None:
-            bot.stop()
+        if discord_fake is not None:
+            discord_fake.stop()
         if patches is not None:
             patches.undo()
         cov.stop()
@@ -195,7 +196,7 @@ def _prewarm(args: Args) -> None:
     print(f"E2E：dashboard 路由預熱完成（{time.monotonic() - t0:.0f}s）")
 
 
-def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators) -> list[Result]:
+def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, discord_fake) -> list[Result]:
     import contextlib
 
     import httpx
@@ -238,7 +239,7 @@ def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators) -
                         }
                     ]
                 )
-            ctx = Ctx(args, session_id, http, db, bot, moderators, browser_context)
+            ctx = Ctx(args, session_id, http, db, bot, moderators, browser_context, discord=discord_fake)
             result = _run_scenario(scenario, ctx)
             if browser_context is not None:
                 browser_context.close()

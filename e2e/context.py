@@ -25,9 +25,10 @@ class Ctx:
     session_id: str
     http: httpx.Client
     db: SQLRepository  # 暫時資料庫，給要改資料的情境
-    bot: Any = None  # fakes.FakeBot
+    bot: Any = None  # 真的 DiscordBot（連假 Discord）
     moderators: Any = None  # tests.helpers.dashboard_setup.FakeModerators：Twitch mod 名單
     browser_context: Any = None  # playwright BrowserContext；API 情境不需要
+    discord: Any = None  # fake_discord.FakeDiscord：送指令、訊息，看 bot 發出的 REST
     current_step: str = "（尚未開始）"
     last_request: str = ""
     _page: Any = field(default=None, repr=False)
