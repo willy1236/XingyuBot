@@ -87,7 +87,7 @@
 
 | # | 卡號 | 進度 | 標題 | 依賴 | 並行組 | 備註 |
 |---|---|---|---|---|---|---|
-| 1 | B-01 | 未完成 | [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表 | 無 | A | 地基卡 |
+| 1 | B-01 | 實作完成 | [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表 | 無 | A | 地基卡 |
 | 2 | A-01 | 未完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
 | 3 | B-02 | 未完成 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
 | 4 | E-01 | 未完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
@@ -128,6 +128,10 @@ flowchart LR
 
 ### B-01 [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表
 
+**進度**：實作完成（2026-12-17）
+- commit：8e963f06..b367e92f 與本卡回寫 commit
+- 未驗：【人工】手冊四步需維護者在正式機演練
+
 **使用者價值**：A-02 以後所有 schema 變更可追蹤、可重跑；正式機已有資料，標成起點就不動既有表。B-02、A-02 與之後的任務卡依賴這張卡定下的唯一做法。
 
 **範圍**
@@ -135,14 +139,14 @@ flowchart LR
 - 不包含：部署流程與啟動版本檢查、測試改造（B-02）；把那 37 處歷史 ALTER 補成 migration（baseline 取代它們）；把 5 張純 SQLAlchemy 的表併入 `SQLModel`。
 
 **驗收條件**
-- [ ] 【整合】比對測試：甲庫跑 `upgrade` 到 head，乙庫跑 `SQLModel.metadata.create_all` 加 `Base.metadata.create_all`，兩庫用 `schema_signature` 比對，零差異。B-01 完成時 head 就是 baseline；之後每個 migration 都沿用同一條測試（B-02 把它接進一致性檢查），不需要扣表或保留舊 model 快照。
-- [ ] 【整合】`schema_signature` 本身有測試：在乙庫改一個 CHECK 約束、一個 `server_default`、一個索引，各自讓比對失敗。這是因為 Alembic 的 autogenerate 依官方文件不偵測 CHECK 的增減，預設也不比對 `server_default`，不能拿它的結果當一致性證明。
-- [ ] 【整合】「未追蹤的正式型資料庫」：甲庫 `upgrade` 到 baseline、寫入各表有內容的列、刪掉版本表，模擬正式機；執行 `stamp-baseline` 後再 `upgrade` 到 head：只執行 baseline 之後的 migration，每張既有表的列數與內容不變。
-- [ ] 【整合】對暫時 model 新增一個欄位後 `revision`，只產生該 `ADD COLUMN`；暫時 model 不留在 repo。
-- [ ] 【整合】開發庫已經由 `create_all` 建好新表（沒有版本表）時，`revision` 仍產生完整的 `CREATE TABLE`，而且它沒有連到開發庫：它自己建立名稱含 `_test` 的暫時資料庫、升到 head 後比對 model，結束刪除。
-- [ ] 【整合】`revision` 偵測到會刪表或刪欄時中止並指出哪個物件；加 `--allow-drop` 才產生檔案。
-- [ ] 【整合】`stamp-baseline` 對沒有任何本專案資料表的空資料庫拒絕執行並指向 `upgrade`；對已有資料表的資料庫才標記。
-- [ ] 【整合】`env.py` 優先使用呼叫端傳入的 connection；沒有傳入時才讀 `get_settings()`；不論來源，對名稱不含 `_test` 的庫執行寫入類指令時，沒有確認旗標就拒絕。以測試呼叫 Alembic API 直接驗證，不經包裝入口。
+- [x] 【整合】比對測試：甲庫跑 `upgrade` 到 head，乙庫跑 `SQLModel.metadata.create_all` 加 `Base.metadata.create_all`，兩庫用 `schema_signature` 比對，零差異。B-01 完成時 head 就是 baseline；之後每個 migration 都沿用同一條測試（B-02 把它接進一致性檢查），不需要扣表或保留舊 model 快照。
+- [x] 【整合】`schema_signature` 本身有測試：在乙庫改一個 CHECK 約束、一個 `server_default`、一個索引，各自讓比對失敗。這是因為 Alembic 的 autogenerate 依官方文件不偵測 CHECK 的增減，預設也不比對 `server_default`，不能拿它的結果當一致性證明。
+- [x] 【整合】「未追蹤的正式型資料庫」：甲庫 `upgrade` 到 baseline、寫入各表有內容的列、刪掉版本表，模擬正式機；執行 `stamp-baseline` 後再 `upgrade` 到 head：只執行 baseline 之後的 migration，每張既有表的列數與內容不變。
+- [x] 【整合】對暫時 model 新增一個欄位後 `revision`，只產生該 `ADD COLUMN`；暫時 model 不留在 repo。
+- [x] 【整合】開發庫已經由 `create_all` 建好新表（沒有版本表）時，`revision` 仍產生完整的 `CREATE TABLE`，而且它沒有連到開發庫：它自己建立名稱含 `_test` 的暫時資料庫、升到 head 後比對 model，結束刪除。
+- [x] 【整合】`revision` 偵測到會刪表或刪欄時中止並指出哪個物件；加 `--allow-drop` 才產生檔案。
+- [x] 【整合】`stamp-baseline` 對沒有任何本專案資料表的空資料庫拒絕執行並指向 `upgrade`；對已有資料表的資料庫才標記。
+- [x] 【整合】`env.py` 優先使用呼叫端傳入的 connection；沒有傳入時才讀 `get_settings()`；不論來源，對名稱不含 `_test` 的庫執行寫入類指令時，沒有確認旗標就拒絕。以測試呼叫 Alembic API 直接驗證，不經包裝入口。
 - [ ] 【人工】手冊寫明四步：備份、取 schema-only dump、與 model 比對差異、`stamp-baseline`；並標出只能在正式機做的步驟。
 
 **實作設計**
@@ -169,6 +173,11 @@ flowchart LR
 - `revision` 建立暫時資料庫需要連線帳號有建立資料庫的權限，文件寫明；沒有權限時指令失敗並說明，不退回去連開發庫。
 - `--yes-this-database` 是第二個可能被誤用的開關，用來換取「刪除只能明確放行」與「不會對錯的庫寫入」；文件要寫明用法與風險。
 - 本機與正式機的資料庫同名、是不同的 instance，所以庫名無法區分環境，靠印出主機加人工確認。
+- 版本表放預設的 `public.alembic_version`：include_schemas 下 Alembic 不會把它當成待刪的表，`schema_signature` 與 autogenerate 都排除它。
+- baseline 的 `revision` 是 `0001_baseline`（固定名稱），由 `db_migrate.py revision` 對空的暫時資料庫產生後，手動加上 `CREATE SCHEMA IF NOT EXISTS`（12 個 schema，autogenerate 不產生）並把 downgrade 改為拒絕。需要把 `starlib.database.postgresql.rpg` 一併匯入（`migrations/models.py`），否則 `stardb_rpg` 的表會漏掉；新增定義資料表的模組時加在該檔。
+- `stamp-baseline` 另外拒絕已有版本紀錄的庫，避免把已升版的庫退回 baseline。
+- 暫時資料庫名稱為 `<DB_NAME>_revision_test_<隨機碼>`，建立在 `DB_*` 指向的主機。
+
 
 ### A-01 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯
 
