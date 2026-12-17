@@ -9,6 +9,7 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from threading import Condition, Thread
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from aiohttp import WSMsgType, web
 from twitchAPI.type import AuthScope
 
 from e2e.context import Failure
+from e2e.fake_eventsub import FakeEventSub
 from e2e.services import ROOT
 
 BOT_ID = 920000110
@@ -26,6 +28,8 @@ START_TIMEOUT = 40
 IO_TIMEOUT = 10
 INITIAL_TITLE = "原本的標題"
 INITIAL_GAME = "原本的分類"
+LIVE_TITLE = "E2E 開台通知"
+LIVE_STARTED_AT = datetime(2026, 1, 1, tzinfo=UTC)
 CATEGORY = "測試分類"
 CATEGORY_ID = "921000003"
 _CATEGORIES = {"921000001": INITIAL_GAME, "921000002": f"{CATEGORY}續作", CATEGORY_ID: CATEGORY}
@@ -54,7 +58,7 @@ def _user(user_id: int, login: str) -> dict:
         "type": "",
         "broadcaster_type": "",
         "description": "",
-        "profile_image_url": "",
+        "profile_image_url": "http://127.0.0.1/avatar.png",
         "offline_image_url": "",
         "view_count": 0,
         "created_at": "2026-01-01T00:00:00Z",
@@ -66,8 +70,10 @@ def broadcaster_token(channel_id: int) -> str:
 
 
 class FakeTwitch:
-    def __init__(self, channels: tuple[Chatter, ...], broadcaster_client_id: str):
+    def __init__(self, channels: tuple[Chatter, ...], broadcaster_client_id: str, topics: dict[int, str]):
         self._channels = {channel.login: channel for channel in channels}
+        self.eventsub = FakeEventSub(topics)
+        self._live_ids = {str(channel_id) for channel_id, topic in topics.items() if topic == "stream.online"}
         self._broadcaster_client_id = broadcaster_client_id
         self._stream_info = {str(channel.id): (INITIAL_TITLE, "921000001") for channel in channels}
         self._reject_deletes: set[str] = set()
@@ -75,6 +81,7 @@ class FakeTwitch:
         self._condition = Condition()
         self._calls: list[HelixCall] = []
         self._replies: dict[str, str] = {}
+        self._chat_messages: dict[str, list[str]] = {channel: [] for channel in self._channels}
         self._logs: deque[str] = deque(maxlen=24)
         self._ws: web.WebSocketResponse | None = None
         self._joined: set[str] = set()
@@ -106,6 +113,10 @@ class FakeTwitch:
             if self._exited:
                 raise Failure("Twitch bot 提早結束")
             return self._replies.get(message_id)
+
+    def chat_messages(self, channel: Chatter) -> list[str]:
+        with self._condition:
+            return self._chat_messages[channel.login].copy()
 
     @contextmanager
     def reject_chat_delete(self, channel: Chatter) -> Iterator[None]:
@@ -144,6 +155,10 @@ class FakeTwitch:
                             self._condition.notify_all()
                 elif line.startswith("PING "):
                     await ws.send_str(f"PONG {line.removeprefix('PING ')}\r\n")
+                elif line.startswith("PRIVMSG #"):
+                    room, _, content = line.removeprefix("PRIVMSG #").partition(" :")
+                    with self._condition:
+                        self._chat_messages[room].append(content)
                 elif line.startswith("@reply-parent-msg-id="):
                     tags, _, message = line.partition(" PRIVMSG #")
                     content = message.partition(" :")[2]
@@ -177,7 +192,11 @@ class FakeTwitch:
                 [user for user in users if user["id"] in ids or user["login"] in names] if ids or names else users[:1]
             )
             return web.json_response({"data": data, "pagination": {}})
-        if path in {"streams", "eventsub/subscriptions", "moderation/blocked_terms"} and call.method == "GET":
+        if path == "streams" and call.method == "GET":
+            ids = self._live_ids.intersection(request.query.getall("user_id", []))
+            data = [self._stream(channel) for channel in self._channels.values() if str(channel.id) in ids]
+            return web.json_response({"data": data, "pagination": {}})
+        if path in {"eventsub/subscriptions", "moderation/blocked_terms"} and call.method == "GET":
             return web.json_response({"data": [], "pagination": {}, "total": 0})
         if path == "moderation/moderators" and call.method == "GET":
             return web.json_response(
@@ -200,9 +219,7 @@ class FakeTwitch:
         if path == "channels":
             return self._channel_info(request, call)
         if path == "eventsub/subscriptions" and call.method == "POST":
-            return web.json_response(
-                {"error": "Forbidden", "message": "EventSub unavailable in chat scenarios"}, status=403
-            )
+            return self.eventsub.subscribe(call.body or {})
         return web.json_response(
             {"error": "Not Found", "message": f"Unhandled Helix: {call.method} {path}"}, status=404
         )
@@ -240,6 +257,26 @@ class FakeTwitch:
                 ]
             }
         )
+
+    @staticmethod
+    def _stream(channel: Chatter) -> dict:
+        return {
+            "id": f"{channel.id}01",
+            "user_id": str(channel.id),
+            "user_login": channel.login,
+            "user_name": channel.login,
+            "game_id": "921000001",
+            "game_name": INITIAL_GAME,
+            "type": "live",
+            "title": LIVE_TITLE,
+            "viewer_count": 3,
+            "started_at": LIVE_STARTED_AT.isoformat(),
+            "language": "zh",
+            "thumbnail_url": "http://127.0.0.1/thumb-{width}x{height}.jpg",
+            "tag_ids": [],
+            "tags": ["E2E"],
+            "is_mature": False,
+        }
 
     async def _serve(self) -> tuple[web.AppRunner, int]:
         app = web.Application()
@@ -306,6 +343,7 @@ class FakeTwitch:
                     process.wait(timeout=IO_TIMEOUT)
                     log_reader.join(timeout=IO_TIMEOUT)
             finally:
+                asyncio.run_coroutine_threadsafe(self.eventsub.close(), self._loop).result(IO_TIMEOUT)
                 asyncio.run_coroutine_threadsafe(runner.cleanup(), self._loop).result(IO_TIMEOUT + 1)
         finally:
             self._loop.call_soon_threadsafe(self._loop.stop)

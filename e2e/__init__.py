@@ -1,6 +1,7 @@
-"""XingyuBot 的 E2E：以暫時資料庫與假 Discord 啟動 Web API，連同 domalyze_frontend 跑 HTTP 與瀏覽器情境。
+"""XingyuBot 的 API、瀏覽器、Discord 與 Twitch 情境使用暫時資料庫與本機服務替身。
 
 執行：`uv run python -m e2e [--no-browser] [--cov-out 路徑] [--api-port 14100] [--frontend-port 3100]`
 
-`--no-browser` 不啟動 frontend 與 chromium，只跑 API 情境。
+`--no-browser` 略過瀏覽器情境。EventSub 需要 `E2E_REDIS_URL` 指向專用的本機 Redis，
+例如 `redis://127.0.0.1:6390/0`。每輪開始前會清空該 Redis 資料庫。未設定時會略過 EventSub。
 """

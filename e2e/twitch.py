@@ -1,5 +1,6 @@
 """為本輪 Twitch 聊天室情境準備假憑證、獨立頻道與共用子行程。"""
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from starlib.database import (
     TwitchChannelAudit,
     TwitchChatCommand,
     TwitchEnforcementLog,
+    TwitchEventResponse,
     TwitchModerationFilter,
 )
 from starlib.database.postgresql.client import SQLRepository
@@ -31,7 +33,8 @@ from tests.runtime.harness import child_env
 def chat_bot(
     db: SQLRepository,
     channels: tuple[Chatter, ...],
-    settings: tuple[TwitchChatCommand | TwitchModerationFilter, ...],
+    settings: tuple[TwitchChatCommand | TwitchModerationFilter | TwitchEventResponse, ...],
+    topics: dict[int, str],
 ) -> Iterator[FakeTwitch]:
     url = db.engine.url
     assert_test_database(url.database)
@@ -43,6 +46,7 @@ def chat_bot(
         DB_USER=url.username,
         DB_PASSWORD=url.password,
         DB_NAME=url.database,
+        REDIS_URL=os.environ["REDIS_URL"],
     )
     try:
         broadcaster = db.get_oauth_client(APIType.Twitch, BROADCASTER_CLIENT_SEQ)
@@ -92,7 +96,7 @@ def chat_bot(
         session.commit()
 
     try:
-        with FakeTwitch(channels, broadcaster_client_id).run(env) as twitch:
+        with FakeTwitch(channels, broadcaster_client_id, topics).run(env) as twitch:
             yield twitch
     finally:
         with Session(db.engine) as session:
@@ -101,6 +105,7 @@ def chat_bot(
                 TwitchChatCommand,
                 TwitchModerationFilter,
                 TwitchEnforcementLog,
+                TwitchEventResponse,
                 TwitchChannelAudit,
                 TwitchAutomodBlock,
                 TwitchBotJoinChannel,

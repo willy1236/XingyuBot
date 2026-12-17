@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from e2e.args import TIMEOUT_ACTION, TIMEOUT_PAGE, Args, StartupError
 from e2e.context import SESSION_COOKIE, Ctx, Failure
+from e2e.redis_env import prepare_redis
 
 #: 要收覆蓋的伺服器端目錄
 COVERED_DIRS = ("starServer", "starlib", "starDiscord")
@@ -27,6 +28,7 @@ class Result:
     seconds: float
     step: str = ""
     message: str = ""
+    skipped: bool = False
 
 
 def _prepare_env(args: Args) -> None:
@@ -68,6 +70,8 @@ def _start_coverage(args: Args):
 
 
 def _format(result: Result) -> str:
+    if result.skipped:
+        return f"  略過  {result.name}：{result.message}"
     if result.ok:
         return f"  通過  {result.name}  ({result.seconds:.1f}s)"
     return f"  失敗  {result.name}  ({result.seconds:.1f}s)\n        步驟：{result.step}\n        {result.message}"
@@ -103,18 +107,19 @@ def _run_scenario(scenario, ctx: Ctx) -> Result:
 
 
 def run(args: Args) -> int:
-    from starlib import runtime
-    from tests.helpers import temp_db
-
     try:
         from e2e.services import preflight
 
         checked = preflight(args)
+        redis = prepare_redis()
     except StartupError as e:
         print(f"\nE2E 無法啟動：{e}", file=sys.stderr)
         return 2
 
     _prepare_env(args)
+    from starlib import runtime
+    from tests.helpers import temp_db
+
     cov = _start_coverage(args)
     services = []
     patches = None
@@ -170,10 +175,12 @@ def run(args: Args) -> int:
         ]
         if args.browser:
             _prewarm(args)
-        results = _run_scenarios(args, session_id, rt.db, selected, bot, fake_oauth.moderators, discord_fake)
+        results = _run_scenarios(args, session_id, rt.db, selected, bot, fake_oauth.moderators, discord_fake, redis)
         passed = sum(r.ok for r in results)
-        print(f"\n總結：{passed}/{len(results)} 個情境通過")
-        exit_code = 0 if results and passed == len(results) else 1
+        skipped = sum(r.skipped for r in results)
+        summary = f"，{skipped} 個略過" if skipped else ""
+        print(f"\n總結：{passed}/{len(results) - skipped} 個情境通過{summary}")
+        exit_code = 0 if results and passed + skipped == len(results) else 1
     except StartupError as e:
         print(f"\nE2E 無法啟動：{e}", file=sys.stderr)
     except Exception:  # noqa: BLE001
@@ -186,6 +193,8 @@ def run(args: Args) -> int:
             discord_fake.stop()
         if patches is not None:
             patches.undo()
+        if redis is not None:
+            redis.close()
         cov.stop()
         cov.save()
         temp_db.drop(*([sqldb.engine] if runtime.is_initialized() else []))
@@ -210,7 +219,7 @@ def _prewarm(args: Args) -> None:
     print(f"E2E：dashboard 路由預熱完成（{time.monotonic() - t0:.0f}s）")
 
 
-def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, discord_fake) -> list[Result]:
+def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, discord_fake, redis) -> list[Result]:
     import contextlib
 
     import httpx
@@ -235,11 +244,17 @@ def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, d
             pw = stack.enter_context(sync_playwright())
             browser = pw.chromium.launch(headless=not args.headed)
             stack.callback(browser.close)
+        eventsub = redis is not None and any(s.requires_redis for s in selected)
         for scenario in selected:
+            if scenario.requires_redis and redis is None:
+                result = Result(scenario.name, False, 0, message="未設定 E2E_REDIS_URL", skipped=True)
+                results.append(result)
+                print(_format(result), flush=True)
+                continue
             if scenario.kind == "twitch" and twitch is None:
                 from e2e.scenarios.twitch_chat import start_chat
 
-                twitch = stack.enter_context(start_chat(db))
+                twitch = stack.enter_context(start_chat(db, eventsub=eventsub))
             browser_context = None
             if scenario.kind == "dashboard":
                 browser_context = browser.new_context(ignore_https_errors=True)
@@ -258,7 +273,18 @@ def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, d
                         }
                     ]
                 )
-            ctx = Ctx(args, session_id, http, db, bot, moderators, browser_context, discord=discord_fake, twitch=twitch)
+            ctx = Ctx(
+                args,
+                session_id,
+                http,
+                db,
+                bot,
+                moderators,
+                browser_context,
+                discord=discord_fake,
+                twitch=twitch,
+                redis=redis,
+            )
             result = _run_scenario(scenario, ctx)
             if browser_context is not None:
                 browser_context.close()

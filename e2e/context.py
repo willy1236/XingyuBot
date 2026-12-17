@@ -13,6 +13,8 @@ import httpx
 from e2e.args import TIMEOUT_ACTION, TIMEOUT_PAGE, Args
 
 if TYPE_CHECKING:
+    from redis import Redis
+
     from e2e.fake_twitch import FakeTwitch
     from starlib.database.postgresql.client import SQLRepository
 
@@ -45,6 +47,7 @@ class Ctx:
     browser_context: Any = None  # playwright BrowserContext；API 情境不需要
     discord: Any = None  # fake_discord.FakeDiscord：送指令、訊息，看 bot 發出的 REST
     twitch: FakeTwitch | None = None
+    redis: Redis | None = None
     current_step: str = "（尚未開始）"
     last_request: str = ""
     _page: Any = field(default=None, repr=False)

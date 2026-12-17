@@ -12,6 +12,7 @@ from starlib.database import (
     TwitchChannelAudit,
     TwitchChatCommand,
     TwitchEnforcementLog,
+    TwitchEventResponse,
     TwitchModerationFilter,
 )
 from tests.helpers.dashboard_setup import make_twitch_session
@@ -26,7 +27,7 @@ LINK_FILTER = Chatter(920000117, "e2e_filter", "broadcaster")
 STREAM_INFO = Chatter(920000118, "e2e_stream", "broadcaster")
 
 
-def start_chat(db):
+def start_chat(db, *, eventsub: bool):
     vip = TwitchChatCommand(
         twitch_id=CUSTOM.id,
         name="viphello",
@@ -44,7 +45,20 @@ def start_chat(db):
         stages=[{"action": "delete", "duration": None}],
         silent=True,
     )
-    return chat_bot(db, (CUSTOM, ADD_COMMAND, LINK_FILTER, STREAM_INFO), (vip, public, link))
+    channels, topics = (CUSTOM, ADD_COMMAND, LINK_FILTER, STREAM_INFO), {}
+    settings: tuple[TwitchChatCommand | TwitchModerationFilter | TwitchEventResponse, ...] = (vip, public, link)
+    if eventsub:
+        from e2e.scenarios.eventsub import EVENT_CHANNELS, INVALID, RAID, RAID_TEMPLATE, TOPICS
+
+        channels += EVENT_CHANNELS
+        topics = TOPICS
+        settings += (
+            TwitchEventResponse(twitch_id=RAID.id, event_kind="raid", enabled=True, template=RAID_TEMPLATE),
+            TwitchEventResponse(
+                twitch_id=INVALID.id, event_kind="stream_online", enabled=True, template="E2E 開台回應"
+            ),
+        )
+    return chat_bot(db, channels, settings, topics)
 
 
 @scenario("twitch")

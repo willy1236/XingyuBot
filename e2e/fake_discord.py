@@ -127,9 +127,14 @@ class FakeDiscord:
 
     def restart(self, *, register_jobs: bool = False) -> Any:
         """保留 Discord 資料，讓新的 DiscordBot 重新 IDENTIFY 並由 on_ready 還原介面。"""
+        from starlib.messaging import bus
+
         self.stop()
         if self._thread is not None and self._thread.is_alive():
             raise RuntimeError("舊 DiscordBot 未在時限內關閉")
+        # 假 Discord 在同一 process 模擬重啟，新的 bot 需要和真正重啟一樣取得新的 bus。
+        with bus._default_lock:
+            bus._default_bus = None
         self._register_jobs = register_jobs
         return self.start(self._runtime, self._on_created)
 
