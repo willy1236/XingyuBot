@@ -19,7 +19,6 @@ from starlib import sclient, sqldb
 from starlib.instance import main_guild_id
 from starlib.utils import nowtz
 
-from . import config
 from .db import run_db
 from .errors import DashboardError
 from .ops import PAGE_SIZE, require_bot_owner
