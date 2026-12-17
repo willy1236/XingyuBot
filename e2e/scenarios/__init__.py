@@ -27,6 +27,6 @@ def scenario(kind: str):
 
 
 def load_all() -> list[Scenario]:
-    from e2e.scenarios import api, dashboard, permissions  # noqa: F401  import 時註冊
+    from e2e.scenarios import api, dashboard, discord_commands, permissions  # noqa: F401  import 時註冊
 
     return REGISTRY
