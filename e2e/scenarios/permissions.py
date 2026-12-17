@@ -255,6 +255,7 @@ def permission_matrix(ctx: Ctx) -> None:
                             f"{route.label} 以有權限的 {allowed.name} 身分請求 {url} 也被權限檢查擋下：{_describe(response)}，"
                             "矩陣的前提（請求本身是對的）不成立"
                         )
+            ctx.step("彙整結果")
             _report(violations, f"權限矩陣（{len(guarded)} 條路由、{requests} 個請求）")
     finally:
         client.close()
@@ -425,6 +426,7 @@ def permission_scoped(ctx: Ctx) -> None:
 
             if writes := watch.since(mark):
                 bad.append(f"被擋下的請求寫入了資料庫：{sorted(set(writes))}")
+            ctx.step("彙整結果")
             _report(bad, "權限矩陣以外的案例")
     finally:
         client.close()
