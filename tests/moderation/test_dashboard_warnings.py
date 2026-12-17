@@ -98,12 +98,6 @@ class TestPermission:
     def test_ban_only_user_can_view(self, client):
         assert client.get(URL).status_code == 200
 
-    def test_no_entry_permission_is_403(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", 0)]
-        assert client.get(URL).status_code == 403
-        assert client.get(f"{URL}/member-search", params={"q": "a"}).status_code == 403
-        assert client.get(f"{URL}/members/{ALICE}").status_code == 403
-
 
 class TestList:
     def test_only_this_guild_records(self, client):

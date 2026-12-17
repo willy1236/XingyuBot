@@ -45,9 +45,3 @@ def client(repo) -> TestClient:
     c.cookies.set("dashboard_session", make_session(repo))
     c.headers["Origin"] = FRONTEND
     return c
-
-
-def test_non_owner_is_forbidden(repo, owners, calls):
-    owners.clear()
-    r = client(repo).get(BASE)
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")

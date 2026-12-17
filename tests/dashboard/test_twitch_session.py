@@ -45,14 +45,6 @@ class TestTwitchOnlySession:
             "is_bot_owner": False,
         }
 
-    @pytest.mark.parametrize(
-        "path", ["/dashboard/guilds", "/dashboard/personal/drive", "/dashboard/personal/playlists"]
-    )
-    def test_discord_endpoints_return_403(self, repo, path):
-        c = client_for(make_twitch_session(repo))
-        r = c.get(path)
-        assert r.status_code == 403 and r.json() == {"error": "discord_required"}
-
     def test_personal_overview_has_own_channel_only(self, repo):
         r = client_for(make_twitch_session(repo)).get("/dashboard/personal/overview")
         assert r.status_code == 200

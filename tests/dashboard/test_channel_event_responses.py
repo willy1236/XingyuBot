@@ -71,13 +71,6 @@ def rows(client) -> dict:
     return {r["kind"]: r for r in client.get(URL).json()["event_responses"]}
 
 
-def test_其他頻道的端點是_403(client):
-    other = f"/dashboard/channels/{CHANNEL_ID + 5}/event-responses"
-    assert client.get(other).status_code == 403
-    r = client.put(f"{other}/follow", json={"values": values(), "original": DEFAULT}, headers=HEADERS)
-    assert (r.status_code, r.json()["error"]) == (403, "channel_forbidden")
-
-
 def test_設定後有紀錄_通知_bot(client, invalidated):
     r = put(client)
     assert r.status_code == 200

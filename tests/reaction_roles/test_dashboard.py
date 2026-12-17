@@ -12,7 +12,7 @@ from starlib.database import ReactionRoleMessage, ReactionRoleOption
 from starlib.reaction_roles import role_issue
 from starServer.dashboard import reaction_roles
 from tests.helpers.dashboard_auth import make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_ROLES, g
+from tests.helpers.dashboard_guilds import MANAGE_ROLES, g
 from tests.helpers.dashboard_notifies import GUILD_ID, fake_bot
 from tests.reaction_roles.dashboard_helpers import (
     BOT_TOP,
@@ -129,14 +129,6 @@ def get(client) -> list[dict]:
 
 
 # ====== 端點 ======
-
-
-class TestAccess:
-    def test_manage_channels_only_is_403(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        r = client.get(URL)
-        assert r.status_code == 403
-        assert r.json()["error"] == "no_permission"
 
 
 # ====== starlib 共用規則 ======

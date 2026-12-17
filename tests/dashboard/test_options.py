@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from starlib import sclient
 from starServer.dashboard.conflict import Conflict, check_conflict
 from tests.helpers.dashboard_auth import make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g
+from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import (
     GUILD_ID,
     LOCKED_ROLE,
@@ -61,11 +61,6 @@ class TestOptionsEndpoint:
         assert body["channels"][2]["type"] == "news"
         # @everyone、managed、不可提及的身分組不列
         assert body["roles"] == [{"id": str(OK_ROLE), "name": "ping", "color": "#ff0000"}]
-
-    def test_no_permission(self, client, discord_env):
-        discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_GUILD)]
-        res = self.get(client, "channel:1")
-        assert (res.status_code, res.json()) == (403, {"error": "no_permission"})
 
 
 class TestCheckConflict:

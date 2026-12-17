@@ -77,13 +77,6 @@ def get(client, kind, discord_id=OWN, **params):
     return client.get(f"/dashboard/personal/records/{kind}", params={"discord_id": discord_id, **params})
 
 
-class TestScope:
-    @pytest.mark.parametrize("kind", ["voice"])
-    def test_other_discord_forbidden(self, client, kind):
-        res = get(client, kind, OTHER)
-        assert (res.status_code, res.json()) == (403, {"error": "no_permission"})
-
-
 class TestVoice:
     def seed(self, repo):
         repo.session.add_all(

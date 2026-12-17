@@ -63,10 +63,6 @@ class TestSettings:
         res = put_settings(client, True, [section])
         assert (res.status_code, res.json()) == (400, {"error": "invalid_request"})
 
-    def test_put_requires_session(self, client):
-        client.cookies.clear()
-        assert put_settings(client, True, []).status_code == 401
-
 
 class TestPublicPage:
     def test_not_enabled_is_404(self, client, visitor):

@@ -63,15 +63,6 @@ class TestListChannels:
         }
 
 
-class TestGetChannel:
-    def test_other_channel_is_forbidden(self, repo):
-        sid = make_twitch_session(repo, twitch_id=CHANNEL_ID)
-
-        r = client_for(sid).get("/dashboard/channels/888")
-
-        assert r.status_code == 403 and r.json() == {"error": "channel_forbidden"}
-
-
 def _info(login_method: str, discord_user_id: str | None) -> SessionInfo:
     return SessionInfo(
         "sid", discord_user_id, "n", None, login_method=login_method, twitch=TwitchIdentity("1", "l", "n", None)

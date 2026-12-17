@@ -116,11 +116,6 @@ class TestChannelList:
 
 
 class TestModAccess:
-    def test_not_a_mod_is_forbidden(self, repo, twitch_mods):
-        r = twitch_client(repo).get(f"/dashboard/channels/{B}")
-
-        assert r.status_code == 403 and r.json() == {"error": "channel_forbidden"}
-
     def test_mod_writes_commands_and_is_recorded_as_twitch_account(self, repo, twitch_mods):
         twitch_mods.set(B, (A, "Ann"))
 

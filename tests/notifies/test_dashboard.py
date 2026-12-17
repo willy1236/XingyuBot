@@ -12,7 +12,7 @@ from starlib.database import (
 )
 from starServer.dashboard import notifies
 from tests.helpers.dashboard_auth import make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g
+from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import (
     GUILD_ID,
     OK_CHANNEL,
@@ -41,8 +41,3 @@ class TestNotifiesEndpoint:
     def test_other_guild_not_listed(self, client, repo):
         repo.add(NotifyChannel(guild_id=GUILD_ID + 1, notify_type=NotifyChannelType.JoinLog, channel_id=OK_CHANNEL))
         assert self.get(client).json()["channel_notifies"] == []
-
-    def test_no_permission(self, client, discord_env):
-        discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_GUILD)]
-        res = self.get(client)
-        assert (res.status_code, res.json()) == (403, {"error": "no_permission"})

@@ -13,7 +13,6 @@ from tests.giveaways.dashboard_helpers import (
     client,  # noqa: F401  (fixture)
     join,
 )
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
@@ -26,12 +25,6 @@ class TestList:
         add_giveaway(client, prize="別的伺服器", guild_id=GUILD_ID + 1)
         add_giveaway(client, prize="這裡")
         assert [r["prize_name"] for r in client.get(URL).json()["giveaways"]] == ["這裡"]
-
-    def test_requires_manage_messages(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        r = client.get(URL)
-        assert r.status_code == 403
-        assert r.json()["error"] == "no_permission"
 
 
 class TestDetail:

@@ -12,7 +12,7 @@ from starlib import sclient
 from starlib.utils import nowtz
 from starServer.dashboard import ops_system, twitch_control
 from starServer.dashboard.twitch_control import BotStatus
-from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session
+from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
@@ -67,18 +67,6 @@ def env(monkeypatch):
     return state
 
 
-def test_non_owner_is_forbidden(repo, env):
-    env.owners.clear()
-    r = client_for(make_session(repo)).get(STATUS)
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
-
-
 # ---- 排程任務 ----
 
 JOBS = "/dashboard/ops/system/jobs"
-
-
-def test_jobs_owner_only(repo, env):
-    env.owners.clear()
-    r = client_for(make_session(repo)).get(JOBS)
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")

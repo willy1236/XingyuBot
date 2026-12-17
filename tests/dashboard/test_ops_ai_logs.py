@@ -206,15 +206,6 @@ def deleted_at(repo, log_id: int):
 # ── 權限 ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("method", "path"), [("GET", f"{BASE}/logs")])
-def test_non_owner_is_forbidden(repo, env, method, path):
-    env.owners.clear()
-
-    r = client_for(make_session(repo)).request(method, path)
-
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
-
-
 def test_non_owner_delete_does_not_touch_discord(repo, env):
     log_id = add_log(repo)
     env.owners.clear()

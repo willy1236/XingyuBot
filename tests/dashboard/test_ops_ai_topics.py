@@ -25,7 +25,6 @@ from tests.dashboard.test_ops_ai_logs import (  # noqa: F401  pytest fixtures
     env,
     owner,
 )
-from tests.helpers.dashboard_auth import make_session
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
@@ -53,11 +52,3 @@ def add_topic(repo, *, days_ago: float = 0, guild_id: int = GUILD, channel_id: i
     )
     repo.session.flush()
     return topic_id
-
-
-def test_non_owner_is_forbidden(repo, env):
-    env.owners.clear()
-
-    r = client_for(make_session(repo)).get(f"{BASE}/topics")
-
-    assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")

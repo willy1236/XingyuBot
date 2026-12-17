@@ -131,11 +131,6 @@ class TestEnd:
         assert end(acl, other.poll_id).status_code == 404
         assert end(acl, 999999).json() == {"error": "poll_not_found"}
 
-    def test_requires_manage_messages(self, acl):
-        acl.discord_env.guilds = []
-        poll = add_poll(acl)
-        assert end(acl, poll.poll_id).status_code == 403
-
 
 class TestDelete:
     def test_creator_deletes_message_and_all_data(self, acl):

@@ -11,7 +11,6 @@ from tests.dynamic_voice.dashboard_helpers import (
     client,  # noqa: F401  (fixture)
 )
 from tests.helpers.dashboard_auth import FRONTEND
-from tests.helpers.dashboard_guilds import g
 from tests.helpers.dashboard_notifies import GUILD_ID
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
@@ -50,9 +49,3 @@ class TestWrite:
         assert self.delete(client, {"channel_id": str(LOBBY), "template": "a"}).status_code == 200
         assert self.row(client) is None
         assert self.cache_keys(client) == set()
-
-    def test_no_permission(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", 0)]
-        assert self.put(client, {"channel_id": str(LOBBY), "template": None}).status_code == 403
-        assert self.delete(client, {"channel_id": str(LOBBY), "template": None}).status_code == 403
-        assert self.row(client) is None

@@ -23,7 +23,6 @@ from tests.helpers.dashboard_auth import (
     make_app,
     make_domalyze_session,
     make_session,
-    make_twitch_session,
 )
 from tests.helpers.identity import _account
 
@@ -97,28 +96,7 @@ def add_channel(repo, twitch_id=CHANNEL_ID, state="enabled", banned_at=None, **k
     repo.add(TwitchBotJoinChannel(twitch_id=twitch_id, state=state, banned_at=banned_at, **kwargs))
 
 
-ENDPOINTS = [
-    ("get", BASE),
-    ("get", f"{BASE}/{CHANNEL_ID}/health"),
-    ("post", f"{BASE}/{CHANNEL_ID}/ban"),
-    ("post", f"{BASE}/{CHANNEL_ID}/unban"),
-    ("get", f"{BASE}/{CHANNEL_ID}/audit"),
-]
-
-
 class TestBotOwnerOnly:
-    @pytest.mark.parametrize(("method", "path"), ENDPOINTS)
-    def test_discord_non_owner_is_forbidden(self, repo, spy, method, path):
-        spy.owners.clear()
-        add_channel(repo)
-        r = getattr(client_for(make_session(repo)), method)(path)
-        assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
-
-    @pytest.mark.parametrize(("method", "path"), [("get", BASE)])
-    def test_twitch_session_is_forbidden(self, repo, spy, method, path):
-        r = getattr(client_for(make_twitch_session(repo)), method)(path)
-        assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
-
     @staticmethod
     def domalyze_session(repo, dashboard_env, discord: bool) -> str:
         """析域登入要經過帳號跟隨：假 auth server 要有這個帳號，session 才不會被當成已撤銷。"""

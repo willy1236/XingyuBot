@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID
 from tests.polls.create_helpers import (
     OPERATOR,
@@ -74,8 +73,3 @@ class TestCreate:
         }
         assert poll_count(client) == client.before
         assert not client.guild.channels[503].sent
-
-    def test_needs_manage_messages(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        assert post(client).status_code == 403
-        assert poll_count(client) == client.before

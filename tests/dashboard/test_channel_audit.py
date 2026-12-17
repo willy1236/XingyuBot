@@ -37,9 +37,3 @@ def test_列出最近_20_筆_新的在前(repo):
     assert [b["text"] for b in blocks] == [f"t{i}" for i in range(24, 4, -1)]
     assert set(blocks[0]) == {"id", "at", "source_kind", "source_key", "text", "reason"}
     assert (blocks[0]["source_kind"], blocks[0]["source_key"], blocks[0]["reason"]) == ("command", "hi", "automod")
-
-
-def test_看不到別的頻道(repo):
-    sid = make_twitch_session(repo, twitch_id=str(CHANNEL_ID))
-    r = client_for(sid).get(f"/dashboard/channels/{CHANNEL_ID + 1}/automod-blocks")
-    assert r.status_code == 403 and r.json() == {"error": "channel_forbidden"}

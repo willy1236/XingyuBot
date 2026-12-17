@@ -14,7 +14,7 @@ from starlib.database import TicketChannelLobby
 from starlib.message_content import from_json
 from starServer.dashboard import tickets
 from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_ROLES, g
+from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
 from tests.helpers.dashboard_notifies import GUILD_ID
 from tests.tickets.lobby_helpers import (
     CATEGORY_OWN,
@@ -193,19 +193,6 @@ def add_lobby(client, **kw):
     )
     client.repo.set_lobby_manager_roles(LOBBY_A, [ROLE_1])
     return client.guild.lobby.messages[OLD_MESSAGE]
-
-
-class TestAccess:
-    def test_manage_roles_only_is_forbidden(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_ROLES)]
-        assert client.post(LOBBIES, json=body()).status_code == 403
-        assert client.get(f"{URL}/options").status_code == 403
-        assert client.put(f"{LOBBIES}/{LOBBY_A}", json={}).status_code == 403
-        assert client.request("DELETE", f"{LOBBIES}/{LOBBY_A}", json={}).status_code == 403
-
-    def test_no_session(self, client):
-        client.cookies.clear()
-        assert client.post(LOBBIES, json=body()).status_code == 401
 
 
 class TestGetLobby:

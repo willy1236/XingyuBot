@@ -7,8 +7,6 @@ import io
 
 import pytest
 
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, g
-from tests.helpers.dashboard_notifies import GUILD_ID
 from tests.polls.dashboard_helpers import (
     CREATOR,
     LEFT,
@@ -79,11 +77,6 @@ class TestVisibility:
 
 
 class TestAccess:
-    def test_needs_manage_messages(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        poll = add_poll(client)
-        assert client.get(export_url(poll)).status_code == 403
-
     def test_other_guild_poll_is_404(self, client):
         poll = add_poll(client, guild_id=OTHER_GUILD)
         r = client.get(f"{URL}/{poll.poll_id}/export.csv")

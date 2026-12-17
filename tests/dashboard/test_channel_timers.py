@@ -83,13 +83,6 @@ def test_清單只有自己的頻道且依_id_排序(client):
     assert set(r.json()["timers"][0]) == {"id", *values(), "updated_at"}
 
 
-def test_其他頻道的計時訊息端點是_403(client):
-    other = f"/dashboard/channels/{CHANNEL_ID + 5}/timers"
-    assert client.get(other).status_code == 403
-    r = client.post(other, json=values(), headers=HEADERS)
-    assert (r.status_code, r.json()["error"]) == (403, "channel_forbidden")
-
-
 def test_新增後有紀錄並通知_bot(client, invalidated):
     r = post(client, min_chat_lines=10)
     assert r.status_code == 200

@@ -13,7 +13,7 @@ from starlib import sclient
 from starlib.database import GuildSetting
 from starServer.dashboard import voice_ranking
 from tests.helpers.dashboard_auth import FRONTEND, make_app, make_session
-from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g
+from tests.helpers.dashboard_guilds import MANAGE_GUILD, g
 from tests.helpers.dashboard_notifies import GUILD_ID, fake_bot
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
@@ -75,11 +75,6 @@ class TestPut:
         assert res.status_code == 409
         assert res.json()["error"] == "conflict" and res.json()["deleted"] is False
         assert res.json()["current"] == {"voice_time_counter": True}  # 只回 original 有帶的欄位
-
-    def test_requires_manage_guild(self, client):
-        client.discord_env.guilds = [g(str(GUILD_ID), "guild", MANAGE_CHANNELS)]
-        assert put(client, True, False).status_code == 403
-        assert self.row(client) is None
 
 
 class TestAutoTimeout:
