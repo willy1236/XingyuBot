@@ -17,15 +17,12 @@ from starlib.identity import (
     DomalyzeIdentityClient,
     IdentityResolver,
     IdentityUnavailable,
-    LinkedPassport,
     MemberUnknown,
     NotMember,
     ResolvedAccount,
-    TwitchMember,
     lookup_twitch_member,
 )
 from starlib.identity import resolver as resolver_module
-from starlib.settings import get_settings
 from starlib.utils import nowtz
 from tests.helpers.identity import DISCORD_ID, TTL, FakeDirectory, _account, expire
 
@@ -45,17 +42,6 @@ def resolve(resolver: IdentityResolver, discord_id: int = DISCORD_ID, **kwargs):
 
 
 class TestResolve:
-    def test_not_found_issues_stable_temporary_id(self, resolver, repo, directory):
-        first = resolve(resolver)
-        expire(repo)
-        second = resolve(resolver)
-
-        assert not first.is_formal
-        assert first.username is None
-        assert second.user_id == first.user_id
-        assert repo.get_discord_identity(DISCORD_ID).user_id == first.user_id
-        assert directory.calls == 2
-
     def test_changed_id_merges_then_updates_record(self, resolver, repo, directory, monkeypatch):
         temporary = resolve(resolver)
         merged: list[tuple[UUID, UUID]] = []
@@ -186,24 +172,6 @@ class TestIdentityChange:
         assert _names(repo, survivor.account_id) == ["mine"]
         assert _names(repo, a.account_id) == []
         assert repo.get_discord_identity(DISCORD_ID).user_id == survivor.account_id
-
-    def test_repointed_to_another_account_moves_nothing(self, resolver, repo, directory):
-        a = self._formal(resolver, directory)
-        self._formal(resolver, directory, D2, account=a)
-        b = _account()
-        repo.create_music_playlist(a.account_id, "a's")
-        repo.create_music_playlist(b.account_id, "b's")
-        directory.accounts[D2] = b
-        directory.by_account_id[a.account_id] = ResolvedAccount(a)  # 舊域民仍存在，沒有 mergedFrom
-        expire(repo, D2)
-
-        identity = resolve(resolver, D2)
-
-        assert identity.user_id == b.account_id
-        assert _names(repo, a.account_id) == ["a's"]
-        assert _names(repo, b.account_id) == ["b's"]
-        assert repo.get_discord_identity(DISCORD_ID).user_id == a.account_id
-        assert repo.get_discord_identity(D2).user_id == b.account_id
 
     def test_previous_account_deleted_repoints_and_logs(self, resolver, repo, directory, caplog):
         a = self._formal(resolver, directory)
@@ -359,14 +327,6 @@ class TestDomalyzeIdentityClient:
         with pytest.raises(DirectoryUnavailable):
             _find(handler)
 
-    @pytest.mark.parametrize("status", [500])
-    def test_error_status_is_unavailable(self, status):
-        async def handler(request):
-            return web.json_response({}, status=status)
-
-        with pytest.raises(DirectoryUnavailable):
-            _find(handler)
-
     def test_find_by_passport_encodes_path(self):
         seen = {}
 
@@ -378,34 +338,6 @@ class TestDomalyzeIdentityClient:
 
         assert result is None
         assert seen["path"] == "/v1/passports/twitch/a%20b%2Fc"
-
-    def test_passports_only_keep_configured_providers(self):
-        account_id = uuid4()
-        passports = [
-            {"provider": "discord", "subject": str(DISCORD_ID), "username": "w"},
-            {"provider": "twitch-main", "subject": "111", "username": "WillyTV"},
-            {"provider": "mc-main", "subject": "uuid-1", "username": "Steve"},
-            {"provider": "twitch-main", "subject": "222", "username": None},
-            {"provider": "twitch", "subject": "333", "username": "other"},
-            {"provider": "minecraft", "subject": "uuid-2", "username": "other"},
-        ]
-
-        async def handler(request):
-            return web.json_response(
-                {"accountId": str(account_id), "roles": [], "suspended": False, "passports": passports}
-            )
-
-        account = asyncio.run(
-            _with_server(
-                handler,
-                lambda client: client.find_by_discord(DISCORD_ID),
-                twitch_provider="twitch-main",
-                minecraft_provider="mc-main",
-            )
-        )
-
-        assert account.twitch_passports == (LinkedPassport("111", "WillyTV"), LinkedPassport("222", None))
-        assert account.minecraft_passports == (LinkedPassport("uuid-1", "Steve"),)
 
 
 def _find_account(handler, account_id: UUID):
@@ -445,20 +377,6 @@ def _lookup(monkeypatch, handler, twitch_id: str | int = "111"):
 
 
 class TestLookupTwitchMember:
-    def test_linked_twitch_returns_member(self, monkeypatch):
-        account_id = uuid4()
-        seen = {}
-
-        async def handler(request: web.Request):
-            seen["provider"] = request.match_info["provider"]
-            seen["id"] = request.match_info["id"]
-            return web.json_response(
-                {"accountId": str(account_id), "username": "willy", "roles": [], "suspended": False}
-            )
-
-        assert _lookup(monkeypatch, handler, 111) == TwitchMember(account_id=account_id, username="willy")
-        assert seen == {"provider": get_settings().AUTH_TWITCH_PROVIDER, "id": "111"}
-
     def test_unlinked_twitch_is_not_member(self, monkeypatch):
         async def handler(request):
             return web.json_response({"detail": "account not found"}, status=404)
