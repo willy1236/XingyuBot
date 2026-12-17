@@ -35,6 +35,7 @@ from starlib.instance import (
     report_channel as report_channel_id,
 )
 from starlib.messaging import get_bus
+from starlib.settings import get_settings
 from starlib.utils import nowtz
 
 from . import scheduler_status
@@ -47,11 +48,17 @@ def _truncate(text: str, limit: int = 1000) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def _command_mention(bot: discord.Bot, name: str) -> str:
+    """已註冊指令的可點擊提及；指令不存在時退回純文字。"""
+    command = bot.get_application_command(name)
+    return command.mention if command else f"/{name}"
+
+
 class DiscordBot(discord.Bot):
     _COG_PATH = Path("./starDiscord/cmds")
 
     def __init__(self, bot_code, rt: runtime.Runtime):
-        super().__init__(owner_id=419131103836635136, intents=discord.Intents.all(), help_command=None)
+        super().__init__(owner_ids=get_settings().OWNER_IDS, intents=discord.Intents.all(), help_command=None)
 
         self.debug_mode = debug_mode
         self.bot_code = bot_code
@@ -109,7 +116,7 @@ class DiscordBot(discord.Bot):
 
     @property
     def mention_owner(self):
-        return f"<@{self.owner_id}>"
+        return " ".join(f"<@{owner_id}>" for owner_id in self.owner_ids or ())
 
     def _report_channel(self, channel_id: int | None, purpose: str) -> discord.abc.Messageable | None:
         """取得回報用頻道；頻道不存在時只記 log，回報失敗不應再引發例外。"""
@@ -373,9 +380,10 @@ class DiscordBot(discord.Bot):
     def about_embed(self):
         embed = BotEmbed.bot(
             self,
-            description="你好~我是星羽，你可以輸入 </help:1067700245015834638> 來查看所有指令的用法\n\n希望我能在discord上幫助到你喔~\n有任何建議、需求、協助與合作可以使用 </feedback:1067700244848058386> 指令\n\n支援伺服器：https://discord.gg/P4jqdcMxkH",
+            description=f"你好~我是星羽，你可以輸入 {_command_mention(self, 'help')} 來查看所有指令的用法\n\n希望我能在discord上幫助到你喔~\n有任何建議、需求、協助與合作可以使用 {_command_mention(self, 'feedback')} 指令\n\n支援伺服器：https://discord.gg/P4jqdcMxkH",
         )
-        embed.set_footer(text="此機器人由 威立 負責維護")
+        if maintainer := get_settings().MAINTAINER_NAME:
+            embed.set_footer(text=f"此機器人由 {maintainer} 負責維護")
         return embed
 
 

@@ -38,8 +38,11 @@ OTHER_GUILD_NAME = "E2E 別的伺服器"
 OTHER_MEMBER = 9100000000001102
 OTHER_CHANNEL = 9100000000001201
 
-#: bot owner：不在任何伺服器內；啟動時指定給 `DiscordBot`
+#: bot 擁有者：e2e/runner.py 以 OWNER_IDS 設定這兩個帳號，都是主伺服器（OTHER_GUILD_ID）的成員，沒有任何伺服器權限
 BOT_OWNER = 9100000000000099
+OWNER_MEMBER_1 = BOT_OWNER
+OWNER_MEMBER_2 = 9100000000000098
+OWNER_IDS = (OWNER_MEMBER_1, OWNER_MEMBER_2)
 
 #: GUILD_ID 裡「剛好只有一項權限」的成員，驗各區塊的權限不會互相通用
 SINGLE_PERMISSION_MEMBERS = {
@@ -110,7 +113,12 @@ def default_guilds() -> list[GuildSpec]:
         GuildSpec(
             OTHER_GUILD_ID,
             OTHER_GUILD_NAME,
-            (MemberSpec(BOT_ID, "星羽", ADMIN, bot=True), MemberSpec(OTHER_MEMBER, "Other One", ADMIN)),
+            (
+                MemberSpec(BOT_ID, "星羽", ADMIN, bot=True),
+                MemberSpec(OTHER_MEMBER, "Other One", ADMIN),
+                MemberSpec(OWNER_MEMBER_1, "Owner One"),
+                MemberSpec(OWNER_MEMBER_2, "Owner Two"),
+            ),
             (ChannelSpec(OTHER_CHANNEL, "別處", 0, 1),),
         ),
     ]

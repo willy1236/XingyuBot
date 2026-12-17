@@ -270,8 +270,8 @@ def _database_url_from_settings(entry: Entry) -> URL:
     from sqlalchemy.engine import URL
 
     settings: AppSettings = _load_settings()
-    required = (*_DB_SETTINGS, "BOT_CODE") if entry is Entry.DISCORD else _DB_SETTINGS
-    missing = [name for name in required if getattr(settings, name) in (None, "")]
+    required = (*_DB_SETTINGS, "BOT_CODE", "OWNER_IDS") if entry is Entry.DISCORD else _DB_SETTINGS
+    missing = [name for name in required if getattr(settings, name) in (None, "", [])]
     if missing:
         raise StartupError(f"缺少設定：{', '.join(missing)}（環境變數與 env 檔都沒有）")
     return URL.create(

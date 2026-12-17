@@ -16,9 +16,9 @@ import discord
 from fastapi import APIRouter, Depends
 
 from starlib import sclient, sqldb
+from starlib.instance import main_guild_id
 from starlib.utils import nowtz
 
-from . import config
 from .db import run_db
 from .errors import DashboardError
 from .ops import PAGE_SIZE, require_bot_owner
@@ -60,7 +60,7 @@ def _live() -> dict[str, Any] | None:
     if bot is None or not bot.is_ready():
         return None
     guilds = sorted(bot.guilds, key=lambda g: g.me.joined_at if g.me and g.me.joined_at else nowtz(), reverse=True)
-    main = config.main_guild_id()
+    main = main_guild_id()
     return {
         "main_guild_id": None if main is None else str(main),
         "guild_count": len(guilds),
@@ -328,7 +328,7 @@ async def common_members(a: str = "", b: str = "", _: SessionInfo = Depends(requ
     """錯誤：400 invalid_id、same_guild；503 bot_unavailable；404 guild_not_found（含沒有設定主伺服器）；
     409 member_cache_loading（任一邊成員快取還沒載完）。"""
     guild_a = _parse_id(a)
-    main = config.main_guild_id()
+    main = main_guild_id()
     if b:
         guild_b = _parse_id(b)
     elif main is None:

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from e2e.args import TIMEOUT_ACTION, TIMEOUT_PAGE, Args, StartupError
 from e2e.context import SESSION_COOKIE, Ctx, Failure
+from e2e.fakes import OWNER_IDS
 from e2e.redis_env import prepare_redis
 
 #: 要收覆蓋的伺服器端目錄
@@ -40,6 +41,9 @@ def _prepare_env(args: Args) -> None:
         DASHBOARD_OIDC_CLIENT_SECRET="e2e-secret",
         DASHBOARD_OIDC_REDIRECT_URI=f"{args.api_url}/oauth/domalyze",
         HAPPYCAMP_GUILD="[9100000000001001]",
+        # 固定為空：E2E 的 bot 代號是 4，DEBUG_GUILDS 有值時全域指令會改註冊到 debug 伺服器，結果隨本機設定改變
+        DEBUG_GUILDS="[]",
+        OWNER_IDS=json.dumps(list(OWNER_IDS)),
         MPLBACKEND="Agg",
     )
 
@@ -75,6 +79,38 @@ def _format(result: Result) -> str:
     if result.ok:
         return f"  通過  {result.name}  ({result.seconds:.1f}s)"
     return f"  失敗  {result.name}  ({result.seconds:.1f}s)\n        步驟：{result.step}\n        {result.message}"
+
+
+def _run_isolated(scenario) -> Result:
+    """`@scenario(kind, env={...})` 的情境：設定在 import 時讀取，所以另開子 process，帶著自己的環境變數跑完。"""
+    import subprocess
+
+    from e2e.isolated import RESULT_PREFIX
+    from e2e.services import ROOT
+
+    started = time.monotonic()
+    env = {**os.environ, **scenario.env, "PYTHONUTF8": "1"}
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "e2e.isolated", scenario.name],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=240,
+        )
+    except subprocess.TimeoutExpired:
+        return Result(scenario.name, False, time.monotonic() - started, "子 process", "子 process 超過 240 秒沒有結束")
+    seconds = time.monotonic() - started
+    for line in done.stdout.splitlines():
+        if line.startswith(RESULT_PREFIX):
+            data = json.loads(line[len(RESULT_PREFIX) :])
+            return Result(scenario.name, data["ok"], seconds, data["step"], data["message"])
+    tail = "\n".join((done.stdout + done.stderr).splitlines()[-15:])
+    return Result(
+        scenario.name, False, seconds, "子 process", f"子 process 結束（exit {done.returncode}）沒有回報結果：\n{tail}"
+    )
 
 
 def _run_scenario(scenario, ctx: Ctx) -> Result:
@@ -248,6 +284,11 @@ def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, d
         for scenario in selected:
             if scenario.requires_redis and redis is None:
                 result = Result(scenario.name, False, 0, message="未設定 E2E_REDIS_URL", skipped=True)
+                results.append(result)
+                print(_format(result), flush=True)
+                continue
+            if scenario.env:
+                result = _run_isolated(scenario)
                 results.append(result)
                 print(_format(result), flush=True)
                 continue

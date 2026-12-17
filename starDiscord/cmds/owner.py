@@ -421,9 +421,10 @@ class owner(Cog_Extension):
     @commands.slash_command(description="獲取指定伺服器與主伺服器的共通成員", guild_ids=debug_guilds)
     @commands.is_owner()
     async def findmember(self, ctx: discord.ApplicationContext, guildid: discord.Option(str, name="伺服器id")):
+        guild_main = await self.respond_main_guild(ctx)
+        if guild_main is None:
+            return
         guild = self.bot.get_guild(int(guildid))
-        guild_main = self.bot.get_guild(happycamp_guild[0])
-        assert isinstance(guild_main, discord.Guild)
         if not guild:
             await ctx.respond("伺服器未找到")
             return

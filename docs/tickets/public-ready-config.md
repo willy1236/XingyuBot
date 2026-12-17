@@ -88,7 +88,7 @@
 | # | 卡號 | 進度 | 標題 | 依賴 | 並行組 | 備註 |
 |---|---|---|---|---|---|---|
 | 1 | B-01 | 實作完成 | [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表 | 無 | A | 地基卡 |
-| 2 | A-01 | 未完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
+| 2 | A-01 | 實作完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
 | 3 | B-02 | 未完成 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
 | 4 | E-01 | 未完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
 | 5 | A-02 | 未完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
@@ -181,6 +181,10 @@ flowchart LR
 
 ### A-01 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯
 
+**進度**：實作完成（2026-12-18）
+- commit：c1ff30bc、e8ad343d、bc08533d、0fc6f9e4、eaf2645b
+- 未驗：【人工】正式機補環境檔後驗收
+
 **使用者價值**：公開部署者用自己的帳號當擁有者，不會看到不屬於自己的署名與指令連結；維護者的 bot 在環境檔補設後行為不變。
 
 **範圍**
@@ -188,14 +192,14 @@ flowchart LR
 - 不包含：悄悄話、人數紀錄、彩蛋的功能判斷改寫（A-05 讀這張卡加的欄位）；資料庫設定表（A-02）；`bot_event.py:296`、`command.py:127,148,172` 的主伺服器判斷改成讀設定列（A-03、A-04，A-01 只先換成 `main_guild_id()`，行為不變）。
 
 **驗收條件**
-- [ ] 【整合】`runtime.init(Entry.DISCORD)` 在沒設 `OWNER_IDS`、或設成 `[]` 時以 `StartupError` 結束並指出缺哪個鍵；`Entry.TWITCH`、`Entry.SCRIPT` 不受影響。以子 process 測試。
-- [ ] 【E2E】`OWNER_IDS` 設兩個 ID：兩個帳號都能執行 `@commands.is_owner()` 的指令，第三個帳號被拒；後台的擁有者判斷（`starServer/dashboard/auth.py:216`）與投票的擁有者判斷同樣生效。這是權限判斷，三個呼叫面各一條斷言。
-- [ ] 【單元】只設 `EASTER_EGG_BOT_ID` 沒設 `EASTER_EGG_FOOTER`（或反過來）時，設定載入失敗並指出缺哪個。
-- [ ] 【整合】`MAINTAINER_NAME` 有設時，`about_embed` 的頁尾與 `help` 的 `/drive` 說明顯示它；沒設時，頁尾不顯示署名，`/drive` 說明保留「請使用 /drive」、只省略「或洽…」。
-- [ ] 【整合】`about_embed` 的 help 與 feedback 連結都來自 bot 已註冊的指令；找不到時各自退回純文字 `/help`、`/feedback`。
-- [ ] 【E2E】`HAPPYCAMP_GUILD` 為空清單時 bot 啟動，收到一般伺服器訊息、處理成員加入與審核紀錄事件、叫用 `/findmember`，都沒有 `IndexError`；事件監聽器整段略過，指令回「未設定主伺服器」。
-- [ ] 【整合】掃描測試：`starDiscord/` 與 `starServer/` 的原始碼沒有 `happycamp_guild[0]`。
-- [ ] 【整合】`tests/ai_chat/test_pipeline_regressions.py` 內「禁言不等 AI 回覆」的斷言在 A-01 完成時仍通過（它原本替換 `bot_event.happycamp_guild` 啟用防制，`bot_event.py:296` 換成 `main_guild_id()` 後會失效，所以在這張卡一併改成替換 `main_guild_id`）。
+- [x] 【整合】`runtime.init(Entry.DISCORD)` 在沒設 `OWNER_IDS`、或設成 `[]` 時以 `StartupError` 結束並指出缺哪個鍵；`Entry.TWITCH`、`Entry.SCRIPT` 不受影響。以子 process 測試。
+- [x] 【E2E】`OWNER_IDS` 設兩個 ID：兩個帳號都能執行 `@commands.is_owner()` 的指令，第三個帳號被拒；後台的擁有者判斷（`starServer/dashboard/auth.py:216`）與投票的擁有者判斷同樣生效。這是權限判斷，三個呼叫面各一條斷言。
+- [x] 【單元】只設 `EASTER_EGG_BOT_ID` 沒設 `EASTER_EGG_FOOTER`（或反過來）時，設定載入失敗並指出缺哪個。
+- [x] 【整合】`MAINTAINER_NAME` 有設時，`about_embed` 的頁尾與 `help` 的 `/drive` 說明顯示它；沒設時，頁尾不顯示署名，`/drive` 說明保留「請使用 /drive」、只省略「或洽…」。
+- [x] 【整合】`about_embed` 的 help 與 feedback 連結都來自 bot 已註冊的指令；找不到時各自退回純文字 `/help`、`/feedback`。
+- [x] 【E2E】`HAPPYCAMP_GUILD` 為空清單時 bot 啟動，收到一般伺服器訊息、處理成員加入與審核紀錄事件、叫用 `/findmember`，都沒有 `IndexError`；事件監聽器整段略過，指令回「未設定主伺服器」。
+- [x] 【整合】掃描測試：`starDiscord/` 與 `starServer/` 的原始碼沒有 `happycamp_guild[0]`。
+- [x] 【整合】`tests/ai_chat/test_pipeline_regressions.py` 內「禁言不等 AI 回覆」的斷言在 A-01 完成時仍通過（它原本替換 `bot_event.happycamp_guild` 啟用防制，`bot_event.py:296` 換成 `main_guild_id()` 後會失效，所以在這張卡一併改成替換 `main_guild_id`）。
 - [ ] 【人工】維護者在正式機環境檔補完六個鍵後重啟，署名、help 與 feedback 連結、擁有者指令與現況一致。
 
 **實作設計**
@@ -219,6 +223,8 @@ flowchart LR
 **依賴**：無。
 
 **風險 / 實作注意**
+- 禁言測試所在的 `tests/ai_chat/test_pipeline_regressions.py` 需要 gitignore 的 `starlib/ai_chat/persona.md`，沒有時整檔 10 條失敗，與這張卡無關；從 `persona.example.md` 複製後 11 條全過。
+- 主伺服器取不到時，`Cog_Extension.respond_main_guild` 統一回覆「未設定主伺服器」（沒設定）或「找不到主伺服器」（bot 不在其中）。
 - 正式機環境檔漏設 `OWNER_IDS` 會讓 bot 起不來，這是設計。部署步驟見「部署與回退」。
 - 彩蛋文案內的 help 連結（`bot_event.py:373`）也要換成純文字，與 A-05 的改動同一處，由 A-05 做；這張卡只加設定欄位。
 - `mention_owner` 改成多人後，`help.py:215` 的 Twitch 說明文字與 DM、回報流程要各實測一次。

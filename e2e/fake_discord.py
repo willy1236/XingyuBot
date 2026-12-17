@@ -27,7 +27,7 @@ from aiohttp import WSMsgType, web
 from discord import Permissions
 from discord.http import HTTPClient, Route
 
-from e2e.fakes import BOT_ID, BOT_OWNER, GuildSpec, MemberSpec
+from e2e.fakes import BOT_ID, GuildSpec, MemberSpec
 
 TOKEN = "e2e-fake-token"
 READY_TIMEOUT = 60
@@ -107,6 +107,9 @@ class FakeDiscord:
         self._channel_of_token: dict[str, str] = {}
         self._last_by_token: dict[str, dict] = {}
         self._token_to_interaction: dict[str, str] = {}
+        self._running_events = 0
+        #: 事件監聽器拋出的例外：(事件名稱, 例外的 repr)；情境用來確認「沒有 IndexError」
+        self.listener_errors: list[tuple[str, str]] = []
 
     # ---- 啟動與結束 ----
     def start(self, rt, on_created=None) -> Any:
@@ -182,20 +185,30 @@ class FakeDiscord:
 
         bot = DiscordBot("4", rt)
         bot.auto_sync_commands = False  # 不對 Discord 同步指令
-        bot.owner_id = BOT_OWNER
         bot.scheduler.start = partial(bot.scheduler.start, paused=True)
         if on_created is not None:
             on_created(bot)  # cog 載入與 on_ready 會讀 sclient.bot，要在這之前就掛上
         run_event = bot._run_event
 
         async def track_message(coro, event_name, *args, **kwargs):
-            await run_event(coro, event_name, *args, **kwargs)
+            self._running_events += 1
+            try:
+                await run_event(coro, event_name, *args, **kwargs)
+            finally:
+                self._running_events -= 1
             if event_name == "on_message" and coro.__name__ == "on_message" and coro.__module__.endswith(".bot_event"):
                 future = self._message_done.get(args[0].id)
                 if future is not None and not future.done():
                     future.set_result(None)
 
         bot._run_event = track_message
+        real_on_error = bot.on_error
+
+        async def record_error(event_method, *args, **kwargs):
+            self.listener_errors.append((event_method, repr(sys.exc_info()[1])))
+            await real_on_error(event_method, *args, **kwargs)
+
+        bot.on_error = record_error
         bot.load_all_extensions()
         if self._register_jobs:
             sys.modules[type(bot.cogs["task"]).__module__].debug_mode = False
@@ -615,6 +628,43 @@ class FakeDiscord:
     def press(self, guild_id: int, channel_id: int, user_id: int, message_id: int, custom_id: str) -> Reply:
         """以 user_id 的身分按下訊息上的按鈕，回傳 bot 對這次互動的回覆。"""
         return self._run(self._press(guild_id, channel_id, user_id, message_id, custom_id))
+
+    def member_join(self, guild_id: int, user_id: int, name: str = "New Member") -> None:
+        """派送 GUILD_MEMBER_ADD：user_id 加入伺服器（不在固定資料裡的人也可以）；等所有事件監聽器跑完才回傳。"""
+        self._run(self._member_join(guild_id, user_id, name))
+
+    def audit_log_entry(self, guild_id: int, action: int, user_id: int, target_id: int | None = None) -> None:
+        """派送 GUILD_AUDIT_LOG_ENTRY_CREATE：user_id 在伺服器做了 action（discord.AuditLogAction 的值）。
+        user_id 必須是伺服器的成員（py-cord 只在使用者已快取時才觸發 on_audit_log_entry）。等監聽器跑完才回傳。"""
+        self._run(self._audit_log_entry(guild_id, action, user_id, target_id))
+
+    async def _settle(self) -> None:
+        """派送事件後等到沒有監聽器在跑：先讓 gateway 把事件交給 bot，再等執行中的監聽器結束。"""
+        await asyncio.sleep(0.3)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + REPLY_TIMEOUT
+        while self._running_events and loop.time() < deadline:
+            await asyncio.sleep(0.05)
+
+    async def _member_join(self, guild_id: int, user_id: int, name: str) -> None:
+        guild = self._guild(guild_id)
+        spec = next((m for m in guild.members if m.id == user_id), None) or MemberSpec(user_id, name)
+        await self._dispatch("GUILD_MEMBER_ADD", {**self._member_payload(guild, spec), "guild_id": str(guild_id)})
+        await self._settle()
+
+    async def _audit_log_entry(self, guild_id: int, action: int, user_id: int, target_id: int | None) -> None:
+        await self._dispatch(
+            "GUILD_AUDIT_LOG_ENTRY_CREATE",
+            {
+                "id": self._snowflake(),
+                "guild_id": str(guild_id),
+                "user_id": str(user_id),
+                "target_id": None if target_id is None else str(target_id),
+                "action_type": action,
+                "changes": [],
+            },
+        )
+        await self._settle()
 
     def _guild(self, guild_id: int) -> GuildSpec:
         return next(g for g in self.guilds if g.id == guild_id)

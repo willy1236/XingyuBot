@@ -124,7 +124,7 @@ class command(Cog_Extension):
 
                     await user.add_roles(new_role, reason="指令:加身分組")
                     added_user.append(user.mention)
-                    if ctx.guild.id == happycamp_guild[0] and not user.get_role(877934319249797120):
+                    if ctx.guild.id == main_guild_id() and not user.get_role(877934319249797120):
                         divider_role = ctx.guild.get_role(877934319249797120)
                         await user.add_roles(divider_role, reason="指令:加身分組")
 
@@ -145,7 +145,9 @@ class command(Cog_Extension):
     @commands.bot_has_permissions(manage_roles=True)
     async def save(self, ctx: discord.ApplicationContext):
         await ctx.defer()
-        guild = self.bot.get_guild(happycamp_guild[0])
+        guild = await self.respond_main_guild(ctx)
+        if guild is None:
+            return
         if not guild.get_role(877934319249797120):
             await ctx.respond("錯誤：找不到「加身分組」身分組", delete_after=5)
             return
@@ -169,7 +171,9 @@ class command(Cog_Extension):
     @commands.is_owner()
     async def rsmove(self, ctx):
         await ctx.defer()
-        guild = self.bot.get_guild(happycamp_guild[0])
+        guild = await self.respond_main_guild(ctx)
+        if guild is None:
+            return
         if not guild.get_role(877934319249797120):
             await ctx.respond('錯誤：找不到"加身分組"', delete_after=5)
             return
@@ -667,7 +671,9 @@ class command(Cog_Extension):
         if guild_id:
             guild = self.bot.get_guild(guild_id)
             resgistration = sclient.sqldb.get_registration_by_guildid(guild_id)
-            role_guild = self.bot.get_guild(happycamp_guild[0])
+            role_guild = await self.respond_main_guild(ctx)
+            if role_guild is None:
+                return
             role = role_guild.get_role(resgistration.role_id)
 
             if role:
@@ -728,7 +734,9 @@ class command(Cog_Extension):
     async def batchset(self, ctx, role: discord.Option(discord.Role, name="要批量驗證的身分組")):
         await ctx.defer()
         results_text = []
-        role_guild = self.bot.get_guild(happycamp_guild[0])
+        role_guild = await self.respond_main_guild(ctx)
+        if role_guild is None:
+            return
         from starlib.database.postgresql.models import DiscordUser
 
         for member in role.members:
