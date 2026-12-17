@@ -163,3 +163,8 @@ def get_settings() -> AppSettings:
     except (ValueError, OSError) as exc:
         # SettingsError（清單欄位不是合法 JSON）與 env 檔讀不到、解不開
         raise RuntimeError(f"Invalid environment settings: {exc}") from exc
+
+
+def is_production() -> bool:
+    """正式環境只由 `APP_ENV=production` 決定；資料庫建表或檢查版本、之後依環境分流的行為都用這一個判斷。"""
+    return get_settings().APP_ENV == "production"

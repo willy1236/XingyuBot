@@ -216,6 +216,7 @@ def init(
         from . import instance
 
         db = _connect_database(database_url or _database_url_from_settings(entry), entry)
+        _check_schema_version(db)
         if prepare_db is not None:
             prepare_db(db)
         _check_required_credentials(entry, db)
@@ -323,6 +324,48 @@ def _connect_database(url: str | URL, entry: Entry) -> SQLRepository:
                 raise StartupError(f"資料庫連線失敗：{str(exc.orig).strip().splitlines()[0]}") from exc
             log.warning("資料庫連線失敗，%d 秒後重試", _DB_RETRY_INTERVAL)
             time.sleep(_DB_RETRY_INTERVAL)
+
+
+def _check_schema_version(db: SQLRepository) -> None:
+    """正式環境只檢查資料庫版本，升版由維護者先跑 `scripts/db_migrate.py upgrade`；非正式環境的表由 create_all 建，沒有版本。"""
+    from sqlalchemy import text
+
+    from .settings import is_production
+
+    if not is_production():
+        return
+
+    import migrations
+    from migrations.models import METADATA
+
+    with db.engine.connect() as conn:
+        if conn.execute(text("SELECT to_regclass('alembic_version') IS NOT NULL")).scalar_one():
+            versions = set(conn.execute(text("SELECT version_num FROM alembic_version")).scalars())
+        else:
+            versions = set()
+        tables = {f"{t.schema}.{t.name}" for md in METADATA for t in md.tables.values()}
+        has_tables = not tables.isdisjoint(
+            conn.execute(text("SELECT schemaname || '.' || tablename FROM pg_tables")).scalars()
+        )
+
+    head = migrations.head_revision()
+    if not versions:
+        if has_tables:
+            raise StartupError(
+                "資料庫已有資料表但沒有版本紀錄，請先執行 `scripts/db_migrate.py stamp-baseline` 標記起點"
+            )
+        raise StartupError("資料庫是空的，請先執行 `scripts/db_migrate.py upgrade` 建立資料表")
+    if versions == {head}:
+        return
+    if versions <= migrations.known_revisions():
+        raise StartupError(
+            f"資料庫版本 {'、'.join(sorted(versions))} 落後程式的 {head}，請先執行 `scripts/db_migrate.py upgrade`"
+        )
+    log.warning(
+        "資料庫 revision %s 程式不認得（程式的 head 是 %s），可能是較新的版本升過後回退；照常啟動",
+        "、".join(sorted(versions - migrations.known_revisions())),
+        head,
+    )
 
 
 def _check_required_credentials(entry: Entry, db: SQLRepository) -> None:

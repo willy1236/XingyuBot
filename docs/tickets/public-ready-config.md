@@ -89,7 +89,7 @@
 |---|---|---|---|---|---|---|
 | 1 | B-01 | 實作完成 | [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表 | 無 | A | 地基卡 |
 | 2 | A-01 | 實作完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
-| 3 | B-02 | 未完成 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
+| 3 | B-02 | 進行中 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
 | 4 | E-01 | 未完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
 | 5 | A-02 | 未完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
 | 6 | A-03 | 未完成 | 任何有設定的伺服器能用關鍵字防制與暱稱身分組 | A-02、E-01 | C | |
@@ -252,6 +252,10 @@ flowchart LR
 - 前端：無。
 
 **依賴**：B-01。
+
+**進度**：進行中（2026-12-18）
+- commit：啟動版本檢查與 create_sqldb 分流（本 commit）
+- 續做：testing-strategy.md、deploy-twitch-split.md、db-migration.md 更新；各任務卡「手動 ALTER」處加一行指向 migration；合併 public-ready-config-migration 後完整驗收
 
 **風險 / 實作注意**
 - 版本檢查寫錯會讓正式機啟動失敗；兩個 service 啟動順序見 `docs/deploy-twitch-split.md`。

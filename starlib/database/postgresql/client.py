@@ -24,7 +24,7 @@ from sqlalchemy.orm.scoping import ScopedSession
 from sqlmodel import Session, SQLModel, col, create_engine, delete, select, update
 
 from starlib.exceptions import *
-from starlib.settings import get_settings
+from starlib.settings import get_settings, is_production
 from starlib.utils import convert_tz, nowtz
 
 from .cache import CacheStore
@@ -3679,16 +3679,20 @@ CONNECT_TIMEOUT = 3
 
 
 def create_sqldb(url: str | URL) -> SQLRepository:
-    """連資料庫、建 schema 與資料表。失敗時拋出例外，重試由呼叫端決定。"""
+    """連資料庫；非正式環境另外建 schema 與資料表。正式環境的結構只由 migration 建立，版本由 `runtime` 檢查。
+
+    失敗時拋出例外，重試由呼叫端決定。
+    """
     engine = create_engine(url, echo=False, pool_pre_ping=True, connect_args={"connect_timeout": CONNECT_TIMEOUT})
     try:
-        schemas = {table.schema for table in SQLModel.metadata.tables.values() if table.schema}
-        with engine.connect() as conn:
-            for schema in schemas:
-                conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
-            conn.commit()
+        if not is_production():
+            schemas = {table.schema for table in SQLModel.metadata.tables.values() if table.schema}
+            with engine.connect() as conn:
+                for schema in schemas:
+                    conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
+                conn.commit()
 
-        SQLModel.metadata.create_all(engine)
+            SQLModel.metadata.create_all(engine)
     except Exception:
         engine.dispose()
         raise
