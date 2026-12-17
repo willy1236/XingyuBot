@@ -261,7 +261,8 @@ flowchart LR
 ### E-01 [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料
 
 **進度**：進行中（2026-12-18）
-- 續做：實作 `e2e/fake_discord.py` 的共用能力與 `e2e/fakes.py` 的固定資料。
+- commit：`badb346e` 起。
+- 續做：合併工作分支最新 tip，再用標準 runner 跑八條 E-01 驗收與無瀏覽器 E2E 回歸。
 - 未驗：八條 E-01 驗收與無瀏覽器 E2E 回歸。
 
 **使用者價值**：A-03、A-04、A-07 的驗收主要是 E2E，都要用到假 Discord 目前沒有的能力。集中在這一張卡，這幾張卡才不會同時改 `fake_discord.py`、`fakes.py` 而互相衝突。
@@ -301,6 +302,8 @@ flowchart LR
 - `sync_commands()` 對 py-cord 內部的呼叫順序要實測；若 `GET` 之外還有其他必要路徑，假 REST 對未支援的路徑回 404（`fake_discord.py` 現況），照需要補。
 - 依 `docs/testing-strategy.md` 的規則，E2E 假服務只連 127.0.0.1，這張卡不能破壞這個保證。
 - 成員移動紀錄沿用 `FakeDiscord.requests`，既有情境與 E-01 鎖定驗收皆從此讀取 `RestCall`。
+- A-03 可用跨伺服器成員 `FRIEND`、`ROLE_KEYWORD_EXEMPT`、`ROLE_KEYWORD_STRICT`、`ROLE_NICKNAME` 與主伺服器管理紀錄頻道 `OTHER_CHANNEL_MOD_LOG`。
+- A-04 可用 `ROLE_DIVIDER`、`ROLE_JAIL`、主伺服器的 `OTHER_VOICE_LOBBY` 與 `OTHER_VOICE_JAIL`；`FRIEND` 初始位於 `OTHER_VOICE_LOBBY`。
 
 ### A-02 [共用] 伺服器功能設定表、載入模組與寫入腳本
 

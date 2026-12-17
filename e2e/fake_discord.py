@@ -24,8 +24,9 @@ from functools import partial
 from typing import Any
 
 from aiohttp import WSMsgType, web
-from discord import Permissions
+from discord import Permissions, SlashCommand, UserCommand
 from discord.http import HTTPClient, Route
+from discord.utils import MISSING
 
 from e2e.fakes import BOT_ID, GuildSpec, MemberSpec
 
@@ -34,6 +35,8 @@ READY_TIMEOUT = 60
 REPLY_TIMEOUT = 15
 _NO_COLORS = {"primary_color": 0, "secondary_color": None, "tertiary_color": None}
 _TIME = "2026-01-01T00:00:00+00:00"
+_DM_CHANNEL_ID = 9100000000002001
+_COMMAND_ROUTE = re.compile(r"/applications/(?P<app>\d+)(?:/guilds/(?P<guild>\d+))?/commands")
 
 
 @dataclass(frozen=True)
@@ -91,13 +94,22 @@ class FakeDiscord:
         self._seq = 0
         self._zlib = zlib.compressobj()
         self._next_id = 9300000000000000
+        self._next_command_id = 9199000000000000
+        self._registered_commands: dict[int | None, list[dict]] = {}
         # 互動 id -> 等回覆的 future 與已收到的回覆
         self._waiting: dict[str, asyncio.Future] = {}
         self._replies: dict[str, Reply] = {}
         self._messages: dict[str, dict] = {}
         self._rest_errors: dict[tuple[str, str], int] = {}
         self._channels: dict[str, dict] = {}
-        self._member_roles: dict[tuple[int, int], set[str]] = {}
+        self._member_roles = {
+            (guild.id, member.id): {str(role) for role in member.roles}
+            for guild in guilds
+            for member in guild.members
+            if member.roles
+        }
+        self._member_nicks: dict[tuple[int, int], str | None] = {}
+        self._member_updates: dict[tuple[int, int], list[asyncio.Task]] = {}
         self._presence: asyncio.Event | None = None
         self._runtime = None
         self._on_created = None
@@ -202,6 +214,17 @@ class FakeDiscord:
                     future.set_result(None)
 
         bot._run_event = track_message
+        schedule_event = bot._schedule_event
+
+        def track_member_update(coro, event_name, *args, **kwargs):
+            task = schedule_event(coro, event_name, *args, **kwargs)
+            if event_name == "on_member_update":
+                after = args[1]
+                if (listeners := self._member_updates.get((after.guild.id, after.id))) is not None:
+                    listeners.append(task)
+            return task
+
+        bot._schedule_event = track_member_update
         real_on_error = bot.on_error
 
         async def record_error(event_method, *args, **kwargs):
@@ -330,7 +353,15 @@ class FakeDiscord:
             + [c for c in self._channels.values() if c["guild_id"] == str(g.id)],
             "threads": [],
             "presences": [],
-            "voice_states": [],
+            "voice_states": [
+                {
+                    "user_id": str(member.id),
+                    "channel_id": str(member.voice_channel_id),
+                    "session_id": f"voice-{member.id}",
+                }
+                for member in g.members
+                if member.voice_channel_id is not None
+            ],
             "stage_instances": [],
             "guild_scheduled_events": [],
         }
@@ -339,7 +370,8 @@ class FakeDiscord:
         roles = [str(self._role_for(g, m.permissions))] if m.permissions else []
         return {
             "user": _user(m.id, m.name, m.bot),
-            "roles": roles + [str(role) for role in m.roles] + sorted(self._member_roles.get((g.id, m.id), set())),
+            "roles": roles + sorted(self._member_roles.get((g.id, m.id), set())),
+            "nick": self._member_nicks.get((g.id, m.id)),
             "joined_at": _TIME,
             "deaf": False,
             "mute": False,
@@ -409,6 +441,13 @@ class FakeDiscord:
             return ok({"url": f"ws://127.0.0.1:{self._port}/gw", "shards": 1})
         if path == "/soundboard-default-sounds":
             return ok([])
+        command_route = _COMMAND_ROUTE.fullmatch(path)
+        if command_route is not None and method in {"GET", "PUT"}:
+            application_id, guild = command_route.groups()
+            guild_id = int(guild) if guild is not None else None
+            if method == "PUT":
+                self._store_commands(application_id, guild_id, body)
+            return ok(self._registered_commands.get(guild_id, []))
         if len(parts) == 6 and parts[0] == "guilds" and parts[2] == "members" and parts[4] == "roles":
             roles = self._member_roles.setdefault((int(parts[1]), int(parts[3])), set())
             if method == "PUT":
@@ -496,6 +535,30 @@ class FakeDiscord:
             if method == "DELETE":
                 return web.Response(status=204)
         return ok({"message": f"假 Discord 尚未支援 {method} {path}", "code": 0}, 404)
+
+    def _store_commands(self, application_id: str, guild_id: int | None, commands: list[dict]) -> None:
+        existing = {
+            (command["name"], command["type"]): command["id"] for command in self._registered_commands.get(guild_id, [])
+        }
+        scope = {"guild_id": str(guild_id)} if guild_id is not None else {}
+        registered = []
+        for command in commands:
+            kind = command.get("type", SlashCommand.type)
+            command_id = existing.get((command["name"], kind))
+            if command_id is None:
+                self._next_command_id += 1
+                command_id = str(self._next_command_id)
+            registered.append(
+                {
+                    **command,
+                    **scope,
+                    "id": command_id,
+                    "application_id": application_id,
+                    "type": kind,
+                    "version": command_id,
+                }
+            )
+        self._registered_commands[guild_id] = registered
 
     def _guild_of_channel(self, channel_id: str) -> str | None:
         if channel := self._channels.get(channel_id):
@@ -609,17 +672,33 @@ class FakeDiscord:
 
         self._run(clear())
 
-    def command(
+    def sync_commands(self) -> None:
+        """手動同步全域與測試伺服器的指令，含重啟後已移除的伺服器指令。"""
+        self._run(self.bot.sync_commands(check_guilds=[guild.id for guild in self.guilds]))
+
+    def registered_commands(self, guild_id: int | None) -> frozenset[str]:
+        """取全域或指定伺服器最近同步的指令名稱。"""
+        return frozenset(command["name"] for command in self._registered_commands.get(guild_id, []))
+
+    def invoke_command(
         self,
-        guild_id: int,
+        guild_id: int | None,
         user_id: int,
         name: str,
         options: dict[str, Any] | None = None,
         channel_id: int | None = None,
     ) -> Reply:
-        """以 user_id 的身分在伺服器執行斜線指令，例如 `command(g, u, "server setting", {"語音時數統計": True})`。
+        """以 user_id 的身分執行斜線指令，guild_id=None 表示私訊。
         等到 bot 回覆（含先 defer 再補上的回覆）才回傳；逾時視為失敗。"""
         return self._run(self._command(guild_id, user_id, name, options or {}, channel_id))
+
+    command = invoke_command
+
+    def invoke_user_command(
+        self, name: str, *, guild_id: int, channel_id: int, invoker_id: int, target_id: int
+    ) -> Reply:
+        """在伺服器內執行使用者右鍵指令並等待回覆。"""
+        return self._run(self._user_command(name, guild_id, channel_id, invoker_id, target_id))
 
     def message(self, guild_id: int, channel_id: int, user_id: int, content: str) -> int:
         """送出 MESSAGE_CREATE，等訊息監聽器完成，即使沒有對外回覆也能確認事件已處理。"""
@@ -632,6 +711,12 @@ class FakeDiscord:
     def member_join(self, guild_id: int, user_id: int, name: str = "New Member") -> None:
         """派送 GUILD_MEMBER_ADD：user_id 加入伺服器（不在固定資料裡的人也可以）；等所有事件監聽器跑完才回傳。"""
         self._run(self._member_join(guild_id, user_id, name))
+
+    def update_member(
+        self, guild_id: int, user_id: int, *, nick: str | None = MISSING, roles: list[int] | None = None
+    ) -> None:
+        """更新固定成員，等待 GUILD_MEMBER_UPDATE 的監聽器完成。nick=None 會清除暱稱。"""
+        self._run(self._update_member(guild_id, user_id, nick, roles))
 
     def audit_log_entry(self, guild_id: int, action: int, user_id: int, target_id: int | None = None) -> None:
         """派送 GUILD_AUDIT_LOG_ENTRY_CREATE：user_id 在伺服器做了 action（discord.AuditLogAction 的值）。
@@ -651,6 +736,33 @@ class FakeDiscord:
         spec = next((m for m in guild.members if m.id == user_id), None) or MemberSpec(user_id, name)
         await self._dispatch("GUILD_MEMBER_ADD", {**self._member_payload(guild, spec), "guild_id": str(guild_id)})
         await self._settle()
+
+    async def _update_member(self, guild_id: int, user_id: int, nick: str | None, roles: list[int] | None) -> None:
+        guild = self._guild(guild_id)
+        member = next(m for m in guild.members if m.id == user_id)
+        key = (guild_id, user_id)
+        if key in self._member_updates:
+            raise RuntimeError(f"成員 {user_id} 的更新仍在處理中")
+        if nick is not MISSING:
+            self._member_nicks[key] = nick
+        if roles is not None:
+            self._member_roles[key] = {str(role) for role in roles}
+
+        listeners: list[asyncio.Task] = []
+        self._member_updates[key] = listeners
+        observed = asyncio.create_task(
+            self.bot.wait_for("member_update", check=lambda before, after: (after.guild.id, after.id) == key)
+        )
+        try:
+            async with asyncio.timeout(REPLY_TIMEOUT):
+                payload = {**self._member_payload(guild, member), "guild_id": str(guild_id)}
+                await self._dispatch("GUILD_MEMBER_UPDATE", payload)
+                await observed
+                # wait_for 在 dispatch 內就解除等待，監聽器排程完才會讓控制權回到這裡。
+                await asyncio.gather(*listeners)
+        finally:
+            observed.cancel()
+            self._member_updates.pop(key, None)
 
     async def _audit_log_entry(self, guild_id: int, action: int, user_id: int, target_id: int | None) -> None:
         await self._dispatch(
@@ -709,9 +821,24 @@ class FakeDiscord:
             self._message_done.pop(message_id, None)
         return message_id
 
-    def _interaction(self, guild_id: int, channel_id: int, user_id: int, kind: int, data: dict, **extra) -> dict:
-        guild = self._guild(guild_id)
-        author, member, bits = self._author(guild, user_id)
+    def _dm_user(self, user_id: int) -> dict:
+        for guild in self.guilds:
+            for member in guild.members:
+                if member.id == user_id:
+                    return _user(member.id, member.name, member.bot)
+        return _user(user_id, "DM User")
+
+    def _interaction(self, guild_id: int | None, channel_id: int, user_id: int, kind: int, data: dict, **extra) -> dict:
+        if guild_id is None:
+            context = {"user": self._dm_user(user_id), "context": 1}
+        else:
+            _, member, bits = self._author(self._guild(guild_id), user_id)
+            context = {
+                "guild_id": str(guild_id),
+                "member": {**member, "permissions": str(bits)},
+                "guild_locale": "zh-TW",
+                "context": 0,
+            }
         interaction_id, token = self._snowflake(), f"tok{self._snowflake()}"
         self._token_to_interaction[token] = interaction_id
         self._channel_of_token[token] = str(channel_id)
@@ -721,16 +848,13 @@ class FakeDiscord:
             "type": kind,
             "token": token,
             "version": 1,
-            "guild_id": str(guild_id),
             "channel_id": str(channel_id),
             "data": data,
-            "member": {**member, "permissions": str(bits)},
             "app_permissions": str(Permissions.all().value),
             "locale": "zh-TW",
-            "guild_locale": "zh-TW",
             "entitlements": [],
             "authorizing_integration_owners": {},
-            "context": 0,
+            **context,
             **extra,
         }
 
@@ -748,30 +872,55 @@ class FakeDiscord:
         finally:
             self._waiting.pop(interaction["id"], None)
 
-    async def _command(self, guild_id: int, user_id: int, name: str, options: dict, channel_id: int | None) -> Reply:
+    def _command_data(self, name: str, guild_id: int | None, kind: int) -> dict:
+        debug = self.bot.debug_guilds
+        scope = debug[0] if debug else guild_id
+        candidates = [
+            command
+            for command in self.bot.pending_application_commands
+            if command.name == name and command.type == kind
+        ]
+        command = next((c for c in candidates if scope in (c.guild_ids or [])), None)
+        command = command or next((c for c in candidates if c.guild_ids is None), None)
+        if not candidates:
+            raise LookupError(f"bot 沒有載入指令 {name}")
+        data = {"id": str(command.id if command and command.id else BOT_ID), "name": name, "type": kind}
+        if debug or (command and command.guild_ids):
+            data["guild_id"] = str(scope)
+        return data
+
+    def _resolved_users(self, guild_id: int | None, user_ids: list[int]) -> dict:
+        users, members = {}, {}
+        for user_id in user_ids:
+            if guild_id is None:
+                users[str(user_id)] = self._dm_user(user_id)
+            else:
+                author, member, _ = self._author(self._guild(guild_id), user_id)
+                member.pop("user")
+                users[str(user_id)] = author
+                members[str(user_id)] = member
+        return {"users": users, **({"members": members} if members else {})}
+
+    async def _command(
+        self, guild_id: int | None, user_id: int, name: str, options: dict, channel_id: int | None
+    ) -> Reply:
         words = name.split()
-        guild = self._guild(guild_id)
-        channel = channel_id or guild.channels[0].id
-        command = next((c for c in self.bot.pending_application_commands if c.name == words[0]), None)
-        if command is None:
-            raise LookupError(f"bot 沒有載入指令 /{words[0]}")
+        if channel_id is None:
+            channel_id = _DM_CHANNEL_ID if guild_id is None else self._guild(guild_id).channels[0].id
+        data = self._command_data(words[0], guild_id, SlashCommand.type)
         leaf: list[dict] = [_option(k, v) for k, v in options.items()]
         for depth in range(len(words) - 1, 0, -1):
             leaf = [{"name": words[depth], "type": 1 if depth == len(words) - 1 else 2, "options": leaf}]
-        data: dict[str, Any] = {"id": str(command.id or 1), "name": words[0], "type": 1, "options": leaf}
-        resolved_users, resolved_members = {}, {}
-        for value in options.values():
-            if isinstance(value, UserOption):
-                author, member, _ = self._author(guild, value.id)
-                member.pop("user")
-                resolved_users[str(value.id)] = author
-                resolved_members[str(value.id)] = member
-        if resolved_users:
-            data["resolved"] = {"users": resolved_users, "members": resolved_members}
-        debug = getattr(self.bot, "debug_guilds", None)
-        if debug:  # bot 以 debug_guilds 註冊指令時，比對要求 data.guild_id 在其中
-            data["guild_id"] = str(debug[0])
-        return await self._await_reply(self._interaction(guild_id, channel, user_id, 2, data))
+        data["options"] = leaf
+        if user_ids := [value.id for value in options.values() if isinstance(value, UserOption)]:
+            data["resolved"] = self._resolved_users(guild_id, user_ids)
+        return await self._await_reply(self._interaction(guild_id, channel_id, user_id, 2, data))
+
+    async def _user_command(self, name: str, guild_id: int, channel_id: int, invoker_id: int, target_id: int) -> Reply:
+        data = self._command_data(name, guild_id, UserCommand.type)
+        data["target_id"] = str(target_id)
+        data["resolved"] = self._resolved_users(guild_id, [target_id])
+        return await self._await_reply(self._interaction(guild_id, channel_id, invoker_id, 2, data))
 
     async def _press(self, guild_id: int, channel_id: int, user_id: int, message_id: int, custom_id: str) -> Reply:
         message = self._messages.get(str(message_id)) or self._message(str(channel_id), {})
