@@ -72,6 +72,40 @@ def test_clear_twitch_live_keeps_newer_record(repo):
     assert stored(session, YOUTUBE_ID).value == T0 + timedelta(hours=3)
 
 
+@pytest.mark.integration
+def test_claim_twitch_live_wins_when_record_is_null(repo):
+    r, session = repo
+    session.execute(
+        CommunityCache.__table__.insert().values(notify_type=TWITCH_LIVE, community_id=YOUTUBE_ID, value=None)
+    )
+    assert r.claim_twitch_live(YOUTUBE_ID, T0) is True
+    assert stored(session, YOUTUBE_ID).value == T0
+
+
+@pytest.mark.integration
+def test_claim_community_cache_still_loses_on_null_record(repo):
+    """YouTube 用的搶佔不變：空值搶不到。"""
+    r, session = repo
+    session.execute(
+        CommunityCache.__table__.insert().values(notify_type=TWITCH_LIVE, community_id=YOUTUBE_ID, value=None)
+    )
+    assert r.claim_community_cache(TWITCH_LIVE, YOUTUBE_ID, T0) is False
+    assert stored(session, YOUTUBE_ID).value is None
+
+
+@pytest.mark.integration
+def test_clear_twitch_live_clears_null_record_and_ignores_other_types(repo):
+    r, session = repo
+    session.execute(
+        CommunityCache.__table__.insert().values(notify_type=TWITCH_LIVE, community_id=YOUTUBE_ID, value=None)
+    )
+    other = NotifyCommunityType.Youtube
+    r.claim_community_cache(other, YOUTUBE_ID, T0)
+    r.clear_twitch_live(YOUTUBE_ID, T0)
+    assert stored(session, YOUTUBE_ID) is None
+    assert stored(session, YOUTUBE_ID, other) is not None
+
+
 # ---- Discord 端 handler ----
 
 import asyncio  # noqa: E402
@@ -144,6 +178,23 @@ def test_online_redelivered_notifies_even_when_claim_lost(cog, db, monkeypatch):
     db.claim_twitch_live.return_value = False
     set_channel(monkeypatch, make_channel())
     run(cog.on_stream_online(online_event(), REDELIVERED))
+    db.claim_twitch_live.assert_called_once()
+    cog.bot.send_notify_communities.assert_awaited_once()
+
+
+@pytest.fixture
+def sentry_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr(twitch_live_notify, "capture_exception_safe", lambda *a, **k: calls.append((a, k)))
+    return calls
+
+
+def test_online_send_failure_is_reported_and_still_notifies(cog, db, monkeypatch, sentry_calls):
+    channel = make_channel()
+    channel.send.side_effect = RuntimeError("boom")
+    set_channel(monkeypatch, channel)
+    run(cog.on_stream_online(online_event(), NEW))
+    assert len(sentry_calls) == 1
     db.claim_twitch_live.assert_called_once()
     cog.bot.send_notify_communities.assert_awaited_once()
 

@@ -16,6 +16,7 @@ from tests.dashboard.test_channel_moderation import (
 
 DELETE = {"action": "delete", "duration": None}
 BAN = {"action": "ban", "duration": None}
+THREE_STAGES = [DELETE, {"action": "timeout", "duration": 10}, {"action": "timeout", "duration": 120}]
 
 
 def filter_fields(client, kind):
@@ -65,3 +66,16 @@ def test_距上次犯規超過五分鐘回到第一段(seed_penalties, configure
 
     assert chat.deletions == [(channel_id, BOT, message.id) for message in (first, after_reset)]
     assert chat.timeouts == [(channel_id, BOT, ALICE, 600)]
+
+
+def test_第三次起一律使用第三段(seed_penalties, configure, start_chat, channel_id):
+    seed_penalties(stages=THREE_STAGES)
+    configure()
+    chat = start_chat()
+    first = chat.send()
+    for _ in range(4):
+        chat.now += 11
+        chat.send()
+
+    assert chat.deletions == [(channel_id, BOT, first.id)]
+    assert chat.timeouts == [(channel_id, BOT, ALICE, seconds) for seconds in (10, 120, 120, 120)]

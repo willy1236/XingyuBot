@@ -202,6 +202,24 @@ class TestIdentityChange:
         assert _names(repo, a.account_id) == ["a's"]
         assert _names(repo, d.account_id) == []
 
+    def test_repointed_to_another_account_moves_nothing(self, resolver, repo, directory):
+        a = self._formal(resolver, directory)
+        self._formal(resolver, directory, D2, account=a)
+        b = _account()
+        repo.create_music_playlist(a.account_id, "a's")
+        repo.create_music_playlist(b.account_id, "b's")
+        directory.accounts[D2] = b
+        directory.by_account_id[a.account_id] = ResolvedAccount(a)  # 舊域民仍存在，沒有 mergedFrom
+        expire(repo, D2)
+
+        identity = resolve(resolver, D2)
+
+        assert identity.user_id == b.account_id
+        assert _names(repo, a.account_id) == ["a's"]
+        assert _names(repo, b.account_id) == ["b's"]
+        assert repo.get_discord_identity(DISCORD_ID).user_id == a.account_id
+        assert repo.get_discord_identity(D2).user_id == b.account_id
+
     def test_cannot_check_previous_account_keeps_record_and_backs_off(self, resolver, repo, directory):
         a = self._formal(resolver, directory)
         repo.create_music_playlist(a.account_id, "a's")
