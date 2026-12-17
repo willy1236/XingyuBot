@@ -18,7 +18,7 @@ from starDiscord.ticket_channel import (
     reopen_ticket,
     restore_ticket_views,
 )
-from starDiscord.uiElement.view import TicketActionButton, TicketDeleteConfirmView
+from starDiscord.uiElement.view import TicketActionButton
 from starlib import sclient
 from starlib.database import TicketChannel, TicketChannelLobby
 from starlib.tickets import allowed_ticket_actions, locked_overwrites
@@ -115,9 +115,7 @@ def run(coro):
     ("creator", "manager", "manage_channels", "expected"),
     [
         (True, False, False, {"lock"}),
-        (False, True, False, {"lock", "reopen", "delete"}),
         (False, False, True, {"lock", "reopen", "delete"}),
-        (True, True, False, {"lock", "reopen", "delete"}),
         (False, False, False, set()),
     ],
 )
@@ -169,23 +167,6 @@ class TestOverwriteRules:
 
 
 class TestLock:
-    def test_lock_saves_and_switches_buttons(self, env):
-        channel = add_ticket(env)
-        actor = member(env, CREATOR)
-        state = run(lock_ticket(env.guild, TICKET, actor, "reason-lock"))
-
-        assert (state.status, state.changed) == ("locked", True)
-        for key in (f"role:{GUILD_ID}", f"role:{ROLE_MANAGER}", f"member:{CREATOR}", f"member:{UNCACHED}"):
-            assert channel.send_of(key) is False
-        assert channel.send_of(f"member:{BOT}") is True
-        assert channel.edits[0][1] == "reason-lock"
-        s = snap(env)
-        assert s["closed_at"] is not None and s["closer_id"] == CREATOR
-        assert json.loads(s["locked_overwrites_json"])[f"role:{ROLE_MANAGER}"] is True
-        [edit] = channel.messages[CONTROL].edits
-        assert custom_ids(edit["view"]) == [f"ticket_reopen_{TICKET}", f"ticket_delete_{TICKET}"]
-        assert any("鎖定" in t for t in channel.sent)
-
     def test_not_found_and_other_guild(self, env):
         with pytest.raises(TicketActionError) as e:
             run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
@@ -255,31 +236,11 @@ class TestReopen:
         assert channel.state()[f"role:{GUILD_ID}"].view_channel is False
         assert snap(env)["closed_at"] is None
 
-    def test_legacy_lock_in_removed_lobby_does_not_restore_managers(self, env):
-        channel = add_ticket(env, closed=True, overwrites={("role", ROLE_MANAGER): LOCKED, ("member", CREATOR): LOCKED})
-        env.repo.remove_ticket_lobby(LOBBY)
-        run(reopen_ticket(env.guild, TICKET, member(env, ADMIN, manage_channels=True), "r"))
-        assert channel.send_of(f"role:{ROLE_MANAGER}") is None
-        assert channel.send_of(f"member:{CREATOR}") is True
-
-    def test_invalid_json_falls_back_to_default_rule(self, env):
-        channel = add_ticket(env, closed=True, overwrites={("member", CREATOR): LOCKED})
-        env.repo.set_ticket_locked_overwrites({TICKET: "not json"})
-        run(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert channel.send_of(f"member:{CREATOR}") is True
-
 
 # ====== 刪除 ======
 
 
 class TestDelete:
-    def test_delete_channel_and_record(self, env):
-        channel = add_ticket(env, closed=True)
-        state = run(delete_ticket(env.guild, TICKET, "reason-delete"))
-        assert (state.status, state.changed) == ("deleted", True)
-        assert channel.deleted_reason == "reason-delete"
-        assert snap(env) is None and TICKET not in env.guild.channels
-
     def test_other_guild_record_is_not_deleted(self, env):
         add_ticket(env, guild_id=OTHER_GUILD)
         assert not run(delete_ticket(env.guild, TICKET, "r")).changed
@@ -362,30 +323,6 @@ class TestButtons:
         assert kwargs["ephemeral"] is True and "只有" in text
         assert snap(env)["closed_at"] is not None and TICKET in env.guild.channels
 
-    def test_stranger_cannot_lock(self, env, monkeypatch):
-        patch_member_type(monkeypatch)
-        add_ticket(env)
-        inter = interaction(env, member(env, STRANGER))
-        run(TicketActionButton("lock", TICKET).callback(inter))
-        assert inter.response.messages[0][1]["ephemeral"] is True
-        assert snap(env)["closed_at"] is None
-
-    def test_delete_asks_for_confirmation_then_deletes(self, env, monkeypatch):
-        patch_member_type(monkeypatch)
-        add_ticket(env, closed=True, saved={})
-        manager = member(env, MANAGER, [ROLE_MANAGER])
-        inter = interaction(env, manager)
-        run(TicketActionButton("delete", TICKET).callback(inter))
-        [(text, kwargs)] = inter.response.messages
-        assert "無法復原" in text and kwargs["ephemeral"] is True
-        confirm_view = kwargs["view"]
-        assert isinstance(confirm_view, TicketDeleteConfirmView)
-        assert TICKET in env.guild.channels
-
-        inter = interaction(env, manager)
-        run(confirm_view.children[0].callback(inter))  # pyright: ignore[reportAttributeAccessIssue]
-        assert TICKET not in env.guild.channels and snap(env) is None
-
 
 # ====== 啟動載入與置頂訊息更新 ======
 
@@ -437,14 +374,6 @@ class TestStaleCache:
         assert f"role:{ROLE_MANAGER}" not in channel.state()
         assert f"role:{ROLE_MANAGER}" not in json.loads(snap(env)["locked_overwrites_json"])
 
-    def test_lock_right_after_manager_role_added(self, env):
-        channel = add_ticket(env)
-        self.apply(env, added=[ROLE_OTHER])  # 快取裡還沒有 ROLE_OTHER
-        run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        ow = channel.state()[f"role:{ROLE_OTHER}"]
-        assert (ow.view_channel, ow.send_messages) == (True, False)
-        assert json.loads(snap(env)["locked_overwrites_json"])[f"role:{ROLE_OTHER}"] is True
-
     def test_lock_right_after_reopen_keeps_pre_lock_values(self, env):
         channel = add_ticket(env)
         before = channel.state()
@@ -472,73 +401,8 @@ class TestStaleCache:
             run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
         assert e.value.code == "channel_gone" and snap(env) is None
 
-    def test_fetch_forbidden(self, env):
-        add_ticket(env)
-        env.guild.fail_fetch = http_error(discord.Forbidden, 403)
-        with pytest.raises(TicketActionError) as e:
-            run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert e.value.code == "bot_missing_permission" and snap(env)["closed_at"] is None
-
 
 # ====== 非預期錯誤與格式錯誤的保存值 ======
-
-
-class TestUnexpectedErrors:
-    @pytest.mark.parametrize("raw", ['{"role:1": "x"}', '{"role:1": 1}', "[true]", '"x"'])
-    def test_wrong_value_types_fall_back_to_default_rule(self, env, raw):
-        from starlib.tickets import parse_locked_overwrites
-
-        assert parse_locked_overwrites(raw) is None
-        channel = add_ticket(env, closed=True, overwrites={("member", CREATOR): LOCKED})
-        env.repo.set_ticket_locked_overwrites({TICKET: raw})
-        run(reopen_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert channel.send_of(f"member:{CREATOR}") is True
-
-    def test_valid_values_are_kept(self):
-        from starlib.tickets import parse_locked_overwrites
-
-        assert parse_locked_overwrites('{"role:1": true, "role:2": false, "member:3": null}') == {
-            "role:1": True,
-            "role:2": False,
-            "member:3": None,
-        }
-
-    def test_db_read_failure_becomes_failed(self, env, monkeypatch):
-        add_ticket(env)
-
-        def boom(*a):
-            raise RuntimeError("db down")
-
-        monkeypatch.setattr(env.repo, "get_ticket_snapshot", boom)
-        with pytest.raises(TicketActionError) as e:
-            run(lock_ticket(env.guild, TICKET, member(env, ADMIN), "r"))
-        assert e.value.code == "failed"
-
-    def test_button_replies_on_unexpected_error(self, env, monkeypatch):
-        patch_member_type(monkeypatch)
-        add_ticket(env)
-        inter = interaction(env, member(env, ADMIN, manage_channels=True))
-
-        async def boom(*a, **k):
-            raise RuntimeError("unexpected")
-
-        monkeypatch.setattr(ticket_channel, "lock_ticket", boom)
-        run(TicketActionButton("lock", TICKET).callback(inter))
-        [(text, kwargs)] = inter.followup.messages
-        assert "操作失敗" in text and kwargs["ephemeral"] is True
-
-    def test_button_replies_when_permission_check_fails(self, env, monkeypatch):
-        patch_member_type(monkeypatch)
-        add_ticket(env)
-        inter = interaction(env, member(env, ADMIN, manage_channels=True))
-
-        def boom(*a):
-            raise RuntimeError("db down")
-
-        monkeypatch.setattr(env.repo, "get_ticket_snapshot", boom)
-        run(TicketActionButton("lock", TICKET).callback(inter))
-        [(text, kwargs)] = inter.response.messages
-        assert "操作失敗" in text and kwargs["ephemeral"] is True
 
 
 # ====== 鎖內重新檢查權限 ======

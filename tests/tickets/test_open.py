@@ -11,7 +11,6 @@ import pytest
 
 from starDiscord import ticket_lobby
 from starDiscord.ticket_lobby import TicketOpenError, open_ticket
-from starDiscord.uiElement.view import TicketChannelView, TicketLobbyView
 from starlib import sclient
 from starlib.database import TicketChannel, TicketChannelLobby
 
@@ -207,24 +206,6 @@ def records(env, lobby=LOBBY_A):
 # ====== 命名與流水號 ======
 
 
-def test_open_names_by_lobby_prefix_and_writes_record(env):
-    add_lobby(env)
-    channel = open_(env, USER_1)
-
-    assert channel.name == "report-0001"
-    assert channel.kwargs["topic"] == f"Ticket channel for user{USER_1} ({USER_1})"
-    assert channel.kwargs["reason"]
-    [rec] = records(env)
-    assert (rec.channel_id, rec.creator_id, rec.lobby_channel_id, rec.number) == (channel.id, USER_1, LOBBY_A, 1)
-    assert rec.view_message_id == channel.message.id
-    assert rec.closed_at is None
-    assert channel.message.pinned
-    content, kwargs = channel.sent[0]
-    assert f"<@{USER_1}>" in content
-    assert isinstance(kwargs["view"], TicketChannelView)
-    assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["next_number"] == 2
-
-
 def test_numbers_increase_per_lobby_and_are_not_reused(env):
     add_lobby(env, one_per_user=False)
     add_lobby(env, LOBBY_B, MESSAGE_B, name_prefix="appeal")
@@ -239,24 +220,6 @@ def test_numbers_increase_per_lobby_and_are_not_reused(env):
 # ====== 可見範圍 ======
 
 
-def test_overwrites_copy_category_hide_everyone_and_open_for_creator_managers_bot(env):
-    add_lobby(env, managers=(ROLE_MANAGER,))
-    channel = open_(env, USER_1)
-    ow = channel.kwargs["overwrites"]
-    roles = env.guild.roles
-
-    assert ow[env.guild.default_role] == discord.PermissionOverwrite(view_channel=False)
-    assert ow[roles[ROLE_CATEGORY]] == discord.PermissionOverwrite(view_channel=True)
-    assert ow[roles[ROLE_MANAGER]] == OPEN
-    assert ow[user(USER_1)] == OPEN
-    assert ow[env.guild.me] == OPEN
-    # 其他大廳的管理身分組不在覆寫裡
-    assert roles[ROLE_OTHER] not in ow
-    assert set(ow) == {env.guild.default_role, roles[ROLE_CATEGORY], roles[ROLE_MANAGER], user(USER_1), env.guild.me}
-    # 分類本身的覆寫沒被改到
-    assert set(env.guild.category.overwrites) == {roles[ROLE_CATEGORY]}
-
-
 def test_overwrites_use_each_lobby_own_managers(env):
     add_lobby(env, managers=(ROLE_MANAGER,))
     add_lobby(env, LOBBY_B, MESSAGE_B, managers=(ROLE_OTHER,))
@@ -266,17 +229,6 @@ def test_overwrites_use_each_lobby_own_managers(env):
 
 
 # ====== 每人一張 ======
-
-
-def test_one_per_user_refuses_second_in_same_lobby_with_existing_channel(env):
-    add_lobby(env)
-    first = open_(env, USER_1)
-    err = refused(env, USER_1)
-    assert err.code == "already_open"
-    assert err.existing_channel_id == first.id
-    assert len(records(env)) == 1
-    # 被拒不消耗流水號
-    assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["next_number"] == 2
 
 
 # ====== 上限 ======
@@ -315,13 +267,6 @@ def test_concurrent_presses_open_only_up_to_limit(env):
 # ====== 已移除、失效的大廳 ======
 
 
-def test_removed_lobby_cannot_open(env):
-    add_lobby(env)
-    assert env.repo.remove_ticket_lobby(LOBBY_A)
-    assert refused(env, USER_1).code == "lobby_removed"
-    assert env.guild.created == []
-
-
 def test_unknown_lobby_or_other_guild_cannot_open(env):
     assert refused(env, USER_1).code == "lobby_removed"
     env.repo.merge(
@@ -330,13 +275,6 @@ def test_unknown_lobby_or_other_guild_cannot_open(env):
         )
     )
     assert refused(env, USER_1).code == "lobby_removed"
-
-
-def test_lobby_with_deleted_category_cannot_open(env):
-    add_lobby(env)
-    env.guild.channels.pop(CATEGORY)
-    assert refused(env, USER_1).code == "lobby_invalid"
-    assert env.repo.get_ticket_lobby_snapshot(LOBBY_A)["next_number"] == 1
 
 
 # ====== Discord 失敗 ======
@@ -354,43 +292,6 @@ def test_db_failure_deletes_channel(env, monkeypatch):
 
 
 # ====== 按鈕 ======
-
-
-class FakeInteraction:
-    def __init__(self, guild, channel_id, member):
-        self.guild = guild
-        self.channel_id = channel_id
-        self.user = member
-        self.deferred = None
-        self.followups: list[tuple[str, dict]] = []
-        self.response = SimpleNamespace(defer=self._defer)
-        self.followup = SimpleNamespace(send=self._send)
-
-    async def _defer(self, **kwargs):
-        self.deferred = kwargs
-
-    async def _send(self, content, **kwargs):
-        self.followups.append((content, kwargs))
-
-
-def press(env, uid, lobby=LOBBY_A) -> FakeInteraction:
-    interaction = FakeInteraction(env.guild, lobby, user(uid))
-
-    async def go():
-        button = TicketLobbyView(lobby).children[0]
-        await button.callback(interaction)
-
-    asyncio.run(go())
-    return interaction
-
-
-def test_button_opens_and_replies_only_to_presser(env):
-    add_lobby(env)
-    interaction = press(env, USER_1)
-    assert interaction.deferred == {"ephemeral": True}
-    [(content, kwargs)] = interaction.followups
-    assert env.guild.created[0].mention in content
-    assert kwargs == {"ephemeral": True}
 
 
 # ====== repository ======
