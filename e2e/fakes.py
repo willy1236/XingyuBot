@@ -33,8 +33,8 @@ OTHER_GUILD_NAME = "E2E 別的伺服器"
 OTHER_MEMBER = 9100000000001102
 OTHER_CHANNEL = 9100000000001201
 
-#: bot owner：不在任何伺服器內；`DiscordBot` 固定以這個 ID 為 owner（starDiscord/bot.py）
-BOT_OWNER = 419131103836635136
+#: bot owner：不在任何伺服器內；啟動時指定給 `DiscordBot`
+BOT_OWNER = 9100000000000099
 
 #: GUILD_ID 裡「剛好只有一項權限」的成員，驗各區塊的權限不會互相通用
 SINGLE_PERMISSION_MEMBERS = {

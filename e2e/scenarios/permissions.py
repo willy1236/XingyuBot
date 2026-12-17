@@ -397,6 +397,15 @@ def permission_scoped(ctx: Ctx) -> None:
                 "bot_not_in_guild",
             )
 
+            ctx.step("bot owner 進得了營運區")
+            _expect(
+                bad,
+                "bot_owner 的 /ops/channels",
+                client.send(people["bot_owner"], "GET", "/dashboard/ops/channels"),
+                200,
+                None,
+            )
+
             ctx.step("公開路由有自己的門檻")
             anon = people["anon"]
             _expect(

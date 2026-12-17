@@ -21,7 +21,7 @@ from typing import Any
 from aiohttp import WSMsgType, web
 from discord.http import HTTPClient, Route
 
-from e2e.fakes import BOT_ID, GuildSpec, MemberSpec
+from e2e.fakes import BOT_ID, BOT_OWNER, GuildSpec, MemberSpec
 
 TOKEN = "e2e-fake-token"
 READY_TIMEOUT = 60
@@ -144,6 +144,7 @@ class FakeDiscord:
 
         bot = DiscordBot("4", rt)
         bot.auto_sync_commands = False  # 不對 Discord 同步指令
+        bot.owner_id = BOT_OWNER
         if on_created is not None:
             on_created(bot)  # cog 載入與 on_ready 會讀 sclient.bot，要在這之前就掛上
         bot.load_all_extensions()
