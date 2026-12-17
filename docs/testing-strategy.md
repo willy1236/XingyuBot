@@ -26,6 +26,7 @@ uv run python -m e2e --headed                # 瀏覽器情境顯示視窗
 前置條件：
 
 - **PostgreSQL**：`tests/` 大部分測試用 `.env.development` 的本機 DB。`repo` fixture 把每個測試包在外層交易裡，結束時整個 rollback，不會留下資料。E2E 另建一個暫時資料庫，結束時刪除，不碰開發資料。
+- **資料庫結構**：測試與 E2E 的資料庫（`APP_ENV` 不是 `production`）一律由 `create_all` 建表，不跑 migration。`tests/db_migration/` 保證 migration 與 model 一致：一庫 `upgrade` 到 head、另一庫 `create_all`，用 `tests/helpers/schema_signature.py` 比對零差異；改 model、CHECK 約束或 `server_default` 而沒寫 migration，這條測試會變紅。要驗證 migration 本身，用名稱含 `_test` 的暫時資料庫，不要對 `create_all` 建好的開發庫跑 `upgrade`（表已存在）。
 - **Redis**：`tests/messaging/` 需要 `REDIS_URL`，沒設定或連不上時自動 skip。E2E 另用 `E2E_REDIS_URL`，見下節。
 - **E2E 的 https 憑證**：`database/localhost+2.pem` 與 `localhost+2-key.pem`，用 mkcert 產生，不進版控。
 - **E2E 的瀏覽器情境**：需要 `uv run playwright install chromium`，以及放在主 checkout 旁邊的 `domalyze_frontend`（已執行 `pnpm install`）；放在別處時用 `XINGYU_E2E_FRONTEND` 指定。該專案已有 `next dev` 在跑時 E2E 會拒絕啟動，請自行結束它。

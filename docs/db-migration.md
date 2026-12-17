@@ -38,6 +38,10 @@ Alembic 的 autogenerate 看不出 CHECK 約束與 `server_default` 的差異。
    - model 已刪、資料庫還留著的欄位或表：baseline 不會刪它們；決定保留（寫進差異清單）或下一個 migration 以 `--allow-drop` 處理。
 4. `stamp-baseline`（正式機）：`uv run python scripts/db_migrate.py stamp-baseline --yes-this-database`，只寫入版本表，不改任何資料表；再用 `current` 確認為 `0001_baseline`。
 
+## 環境與啟動檢查
+
+只有 `APP_ENV=production` 靠 migration 管理結構：啟動時只檢查版本，不建表、不升版，落後 head 或沒有版本表時啟動失敗並提示該跑的指令（`upgrade` 或 `stamp-baseline`）。其他環境（`development`、測試、E2E）不跑 migration，也不檢查版本，表由 `create_all` 建；開發庫因此沒有版本表，`upgrade` 無法直接套上去（表已存在）。要驗證 migration，用暫時資料庫或重建開發庫。
+
 ## 版本表
 
 版本表是預設的 `public.alembic_version`；`schema_signature` 與比對測試都排除它。
