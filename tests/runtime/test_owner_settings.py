@@ -114,7 +114,7 @@ def test_about_embed_footer_shows_the_maintainer_name_only_when_configured():
     h.snippet(code + "assert '測試維護者' in (embed.footer.text or ''), embed.footer.text", env)
 
     code, env = _about(None, {})
-    h.snippet(code + "assert '威立' not in (embed.footer.text or ''), embed.footer.text", env)
+    h.snippet(code + "assert embed.footer is None, embed.footer", env)
 
 
 def test_about_embed_links_come_from_registered_commands_and_fall_back_to_plain_text():

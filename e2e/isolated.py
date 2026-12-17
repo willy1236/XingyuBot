@@ -33,9 +33,9 @@ def main(name: str) -> int:
     from sqlalchemy import delete, select
 
     from e2e import fake_discord, fakes
-    from starlib import runtime, sclient, sqldb  # noqa: F401
     from starlib.database import AccessToken, APIType, Credential
     from tests.helpers import seed, temp_db
+    from tests.helpers.bot_registry import register_bot
 
     def prepare(repo) -> None:
         seed.prepare(repo)
@@ -49,11 +49,12 @@ def main(name: str) -> int:
 
     discord_fake = None
     ctx = None
+    rt = None
     try:
         rt = temp_db.init_runtime(prepare)
-        temp_db.assert_test_database(sqldb.engine.url.database)
+        temp_db.assert_test_database(rt.db.engine.url.database)
         discord_fake = fake_discord.FakeDiscord(fakes.default_guilds())
-        bot = discord_fake.start(rt, on_created=lambda b: setattr(sclient, "bot", b))
+        bot = discord_fake.start(rt, on_created=register_bot)
         args = Args(Path("isolated.coverage"), 0, 0, (), False, False)
         ctx = Ctx(args, "", None, rt.db, bot, discord=discord_fake)  # type: ignore[arg-type]
         scenario.run(ctx)
@@ -68,7 +69,7 @@ def main(name: str) -> int:
     finally:
         if discord_fake is not None:
             discord_fake.stop()
-        temp_db.drop(*([sqldb.engine] if runtime.is_initialized() else []))
+        temp_db.drop(*([rt.db.engine] if rt is not None else []))
 
 
 if __name__ == "__main__":
