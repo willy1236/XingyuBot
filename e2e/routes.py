@@ -2,7 +2,7 @@
 
 路由取自跑起來的 app（不是 openapi，那份會漏掉 `include_in_schema=False` 的路由），權限由路由掛的 dependency 判斷。
 新增路由時：
-- 掛了已知的權限 dependency：自動納入矩陣。
+- 伺服器、頻道與個人區：按路徑比對預期權限與實際掛載的 dependency。
 - 只掛「登入就好」的 dependency：必須登記在 `SESSION_ONLY` 或 `HANDLER_CHECKED`，寫明為什麼不需要更多權限。
 - 什麼都沒掛：必須登記在 `PUBLIC`，寫明為什麼可以公開。
 沒登記的一律讓矩陣失敗，訊息指出方法與路徑。
@@ -17,6 +17,16 @@ from enum import StrEnum
 from typing import Any
 
 from fastapi.routing import APIRoute, iter_route_contexts
+
+from tests.helpers.dashboard_setup import (
+    BAN,
+    KICK,
+    MANAGE_CHANNELS,
+    MANAGE_GUILD,
+    MANAGE_MESSAGES,
+    MANAGE_ROLES,
+    MODERATE,
+)
 
 
 class Kind(StrEnum):
@@ -130,6 +140,100 @@ HANDLER_CHECKED: dict[tuple[str, str], str] = {
 }
 
 
+# server-dashboard-roles-tickets-moderation-spec.md、server-dashboard-polls-spec.md 的權限表
+GUILD_ROOT = "/dashboard/guilds/{guild_id}"
+GUILD_ENTRY_BITS = (MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_GUILD, MANAGE_MESSAGES, KICK, BAN, MODERATE)
+GUILD_SECTIONS = {
+    "/channel-notifies": (MANAGE_CHANNELS,),
+    "/community-notifies": (MANAGE_CHANNELS,),
+    "/dynamic-voice": (MANAGE_CHANNELS,),
+    "/giveaways": (MANAGE_MESSAGES,),
+    "/notifies": (MANAGE_CHANNELS,),
+    "/polls": (MANAGE_MESSAGES,),
+    "/reaction-roles": (MANAGE_ROLES,),
+    "/settings": (MANAGE_GUILD,),
+    "/tickets": (MANAGE_CHANNELS,),
+    "/warnings": GUILD_ENTRY_BITS,
+}
+GUILD_ACTIONS = {
+    ("GET", "/options"): (MANAGE_CHANNELS,),
+    ("POST", "/preview"): (MANAGE_CHANNELS,),
+    ("DELETE", "/warnings/{warning_id}"): (KICK, BAN, MANAGE_MESSAGES),
+}
+
+# twitch-mod-collaboration-spec.md〈mod 能做什麼〉及 twitch-chat-moderation-spec.md 的管理權限
+CHANNEL_ROOT = "/dashboard/channels/{twitch_id}"
+CHANNEL_SECTIONS = (
+    "/audit",
+    "/automod-blocks",
+    "/blocked-terms",
+    "/commands",
+    "/enforcement",
+    "/event-responses",
+    "/moderation",
+    "/regulars",
+    "/stream-info",
+    "/timers",
+)
+CHANNEL_ACCESS = {
+    ("GET", ""): False,
+    ("GET", "/forward"): False,
+    ("GET", "/forward/options"): True,
+    ("PUT", "/forward"): True,
+    ("POST", "/disable"): True,
+    ("POST", "/delete-data"): True,
+    ("PUT", "/mod-collab"): True,
+}
+
+# personal-area-spec.md〈工具〉允許未連結帳號讀取既有資料，但鎖住修改。
+PERSONAL_ROOT = "/dashboard/personal"
+PERSONAL_TOOLS = ("/drive", "/netbird", "/playlists", "/public")
+PERSONAL_RECORDS = ("/records", "/voice-ranking")
+
+
+def _under(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(prefix + "/")
+
+
+def _expected_guard(route: Route) -> Guard | None:
+    key = (route.method, route.template)
+    if key in PUBLIC:
+        return Guard(Kind.PUBLIC)
+    if key in HANDLER_CHECKED or key in (("GET", "/dashboard/guilds"), ("POST", "/dashboard/personal/link-click")):
+        return Guard(Kind.DISCORD_SESSION)
+    if key in SESSION_ONLY:
+        return Guard(Kind.ANY_SESSION)
+
+    if _under(route.template, GUILD_ROOT):
+        path = route.template.removeprefix(GUILD_ROOT)
+        bits = GUILD_ACTIONS.get((route.method, path))
+        if bits is None:
+            bits = next((bits for prefix, bits in GUILD_SECTIONS.items() if _under(path, prefix)), None)
+        if bits is not None:
+            return Guard(Kind.SECTION, bits=tuple(sorted(bits)))
+    if _under(route.template, CHANNEL_ROOT):
+        path = route.template.removeprefix(CHANNEL_ROOT)
+        owner_only = CHANNEL_ACCESS.get((route.method, path))
+        if owner_only is not None:
+            return Guard(Kind.CHANNEL, owner_only=owner_only)
+        if any(_under(path, prefix) for prefix in CHANNEL_SECTIONS):
+            return Guard(Kind.CHANNEL)
+    if _under(route.template, PERSONAL_ROOT):
+        path = route.template.removeprefix(PERSONAL_ROOT)
+        if any(_under(path, prefix) for prefix in PERSONAL_TOOLS):
+            return Guard(Kind.PERSONAL, write=route.method != "GET")
+        if route.method == "GET" and any(_under(path, prefix) for prefix in PERSONAL_RECORDS):
+            return Guard(Kind.PERSONAL)
+    if _under(route.template, "/dashboard/ops"):
+        return Guard(Kind.OPS)
+    return None
+
+
+def _declared_guard(route: Route) -> Guard:
+    bits = tuple(sorted(route.bits)) if route.kind is Kind.SECTION else ()
+    return Guard(route.kind, bits=bits, write=route.write, owner_only=route.owner_only)
+
+
 # ---- 列舉 ----
 
 
@@ -203,19 +307,17 @@ def classification_problems(routes: list[Route]) -> list[str]:
     problems = []
     keys = {(r.method, r.template): r for r in routes}
     for r in routes:
-        key = (r.method, r.template)
         if r.unknown:
             problems.append(
                 f"{r.label}：掛了矩陣不認得的 dependency {list(r.unknown)}，請在 e2e/routes.py 的 _guard_of 分類"
             )
-        elif r.kind is Kind.PUBLIC and key not in PUBLIC:
-            problems.append(f"{r.label}：沒有任何權限 dependency，也不在 PUBLIC 公開清單。漏掛權限？")
-        elif r.kind in (Kind.ANY_SESSION, Kind.DISCORD_SESSION) and key not in SESSION_ONLY | HANDLER_CHECKED:
-            problems.append(f"{r.label}：只驗登入，沒有登記在 SESSION_ONLY 或 HANDLER_CHECKED。漏掛權限？")
+        expected = _expected_guard(r)
+        if expected is None:
+            problems.append(f"{r.label}：權限對照表沒有對應規則")
+        elif (actual := _declared_guard(r)) != expected:
+            problems.append(f"{r.label}：預期權限 {expected}，實際掛載 {actual}")
     for registry, name in ((PUBLIC, "PUBLIC"), (SESSION_ONLY, "SESSION_ONLY"), (HANDLER_CHECKED, "HANDLER_CHECKED")):
         for key in registry:
             if key not in keys:
                 problems.append(f"{name} 登記了不存在的路由 {key[0]} {key[1]}，請移除")
-            elif name == "PUBLIC" and keys[key].kind is not Kind.PUBLIC:
-                problems.append(f"{key[0]} {key[1]} 已經有權限 dependency，請從 PUBLIC 移除")
     return problems
