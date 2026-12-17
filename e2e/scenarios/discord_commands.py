@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
-from threading import Event
-from time import monotonic
 from unittest.mock import patch
 
 from sqlalchemy import delete
 from sqlmodel import select
 
-from e2e.context import Ctx, Failure
+from e2e.context import Ctx, Failure, wait_until
 from e2e.fake_discord import UserOption
 from e2e.fake_gemini import FACT, REPLY, gemini
 from e2e.fakes import (
@@ -41,17 +39,6 @@ def _contains(ctx: Ctx, text: str, expected: str, what: str) -> None:
 def _buttons(ctx: Ctx, message_id: int) -> dict[str, str]:
     message = ctx.discord.message_snapshot(message_id)
     return {button["label"]: button["custom_id"] for row in message["components"] for button in row["components"]}
-
-
-def _until(check, what: str, timeout: float = 5):
-    deadline = monotonic() + timeout
-    waiter = Event()
-    while not (result := check()):
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise Failure(f"{what}：{timeout} 秒內未發生")
-        waiter.wait(min(remaining, 0.05))
-    return result
 
 
 def _voice_counter(ctx: Ctx) -> bool | None:
@@ -231,7 +218,7 @@ def moderation_commands(ctx: Ctx) -> None:
 def missing_optional_credentials(ctx: Ctx) -> None:
     ctx.step("缺氣象及 LINE 憑證時，DiscordBot 與其他排程照常啟動")
     bot = ctx.discord.restart(register_jobs=True)
-    jobs = _until(lambda: {job.id for job in bot.scheduler.get_jobs()}, "非氣象排程登記")
+    jobs = wait_until(lambda: {job.id for job in bot.scheduler.get_jobs()}, "非氣象排程登記")
     ctx.expect("apex_map_rotation" in jobs, True, "缺氣象憑證仍登記其他功能的排程")
     weather_jobs = {"forecast_update", "weather_check", "earthquake_check", "weather_warning_check"}
     ctx.expect(sorted(jobs & weather_jobs), [], "缺氣象憑證時不登記氣象排程")
@@ -328,7 +315,7 @@ def ticket_buttons(ctx: Ctx) -> None:
             ctx.discord.press(
                 GUILD_ID, cid, TICKET_MANAGER, confirm.message_id, confirmation["確認刪除（對話無法復原）"]
             )
-            _until(lambda: ctx.db.get_ticket_channel(cid) is None, "確認刪除後移除票單資料列")
+            wait_until(lambda: ctx.db.get_ticket_channel(cid) is None, "確認刪除後移除票單資料列")
             ctx.expect(
                 sum(c.method == "DELETE" and c.path == f"/channels/{cid}" for c in ctx.discord.requests[mark:]),
                 1,
@@ -386,7 +373,7 @@ def ai_mention(ctx: Ctx) -> None:
                     if (call.body.get("message_reference") or {}).get("message_id") == request_id
                 ]
                 ctx.expect(sent.body.get("allowed_mentions", {}).get("parse"), [], "AI 回覆不再 ping 使用者")
-                _until(
+                wait_until(
                     lambda: (
                         notices.TEXTS["memory_hint"] in ctx.discord.message_snapshot(log.reply_message_id)["content"]
                     ),

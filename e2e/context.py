@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from threading import Event
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -10,6 +13,7 @@ import httpx
 from e2e.args import TIMEOUT_ACTION, TIMEOUT_PAGE, Args
 
 if TYPE_CHECKING:
+    from e2e.fake_twitch import FakeTwitch
     from starlib.database.postgresql.client import SQLRepository
 
 SESSION_COOKIE = "dashboard_session"
@@ -17,6 +21,17 @@ SESSION_COOKIE = "dashboard_session"
 
 class Failure(Exception):
     """情境的斷言失敗，訊息寫明預期與實際。"""
+
+
+def wait_until[T](check: Callable[[], T | None], what: str, timeout: float = 5) -> T:
+    deadline = monotonic() + timeout
+    waiter = Event()
+    while not (result := check()):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise Failure(f"{what}：{timeout} 秒內未發生")
+        waiter.wait(min(remaining, 0.05))
+    return result
 
 
 @dataclass
@@ -29,6 +44,7 @@ class Ctx:
     moderators: Any = None  # tests.helpers.dashboard_setup.FakeModerators：Twitch mod 名單
     browser_context: Any = None  # playwright BrowserContext；API 情境不需要
     discord: Any = None  # fake_discord.FakeDiscord：送指令、訊息，看 bot 發出的 REST
+    twitch: FakeTwitch | None = None
     current_step: str = "（尚未開始）"
     last_request: str = ""
     _page: Any = field(default=None, repr=False)

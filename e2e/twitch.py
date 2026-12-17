@@ -1,4 +1,4 @@
-"""Twitch 情境共用的假憑證、頻道與獨立子行程。"""
+"""為本輪 Twitch 聊天室情境準備假憑證、獨立頻道與共用子行程。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -7,25 +7,32 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete
 from sqlmodel import Session
 
-from e2e.fake_twitch import BOT_ID, BOT_TOKEN, CLIENT_ID, Chatter, FakeTwitch
+from e2e.fake_twitch import BOT_ID, BOT_TOKEN, CLIENT_ID, Chatter, FakeTwitch, broadcaster_token
 from starlib.database import (
     APIType,
     Credential,
     CredentialType,
     OAuthClient,
     OAuthToken,
+    TwitchAutomodBlock,
     TwitchBotJoinChannel,
+    TwitchChannelAudit,
     TwitchChatCommand,
+    TwitchEnforcementLog,
+    TwitchModerationFilter,
 )
 from starlib.database.postgresql.client import SQLRepository
+from starlib.twitch_tokens import BROADCASTER_CLIENT_SEQ, ENABLE_SCOPES, STREAM_INFO_SCOPES
 from tests.helpers.temp_db import assert_test_database
 from tests.runtime.harness import child_env
 
-CHANNEL = Chatter(920000111, "e2e_streamer", "broadcaster")
-
 
 @contextmanager
-def chat_bot(db: SQLRepository, *commands: TwitchChatCommand) -> Iterator[FakeTwitch]:
+def chat_bot(
+    db: SQLRepository,
+    channels: tuple[Chatter, ...],
+    settings: tuple[TwitchChatCommand | TwitchModerationFilter, ...],
+) -> Iterator[FakeTwitch]:
     url = db.engine.url
     assert_test_database(url.database)
     if url.host not in {"127.0.0.1", "localhost"}:
@@ -37,6 +44,12 @@ def chat_bot(db: SQLRepository, *commands: TwitchChatCommand) -> Iterator[FakeTw
         DB_PASSWORD=url.password,
         DB_NAME=url.database,
     )
+    try:
+        broadcaster = db.get_oauth_client(APIType.Twitch, BROADCASTER_CLIENT_SEQ)
+        broadcaster_client_id, broadcaster_credential_id = broadcaster.client_id, broadcaster.credential_id
+    finally:
+        db.release_session()
+    expires = datetime.now(UTC) + timedelta(hours=2)
     with Session(db.engine) as session:
         credential = Credential(type=CredentialType.Oauth2, source=APIType.Twitch, source_seq=2, client_name="E2E bot")
         session.add(credential)
@@ -60,20 +73,45 @@ def chat_bot(db: SQLRepository, *commands: TwitchChatCommand) -> Iterator[FakeTw
                 access_token=BOT_TOKEN,
                 refresh_token="e2e-twitch-bot-refresh",
                 scope=[],
-                expires_at=datetime.now(UTC) + timedelta(hours=2),
+                expires_at=expires,
             )
         )
-        session.add(TwitchBotJoinChannel(twitch_id=CHANNEL.id, state="enabled", login=CHANNEL.login))
-        session.add_all(commands)
+        for channel in channels:
+            session.add(TwitchBotJoinChannel(twitch_id=channel.id, state="enabled", login=channel.login))
+            session.add(
+                OAuthToken(
+                    user_id=str(channel.id),
+                    client_credential_id=broadcaster_credential_id,
+                    access_token=broadcaster_token(channel.id),
+                    refresh_token="e2e-broadcaster-refresh",
+                    scope=ENABLE_SCOPES + STREAM_INFO_SCOPES,
+                    expires_at=expires,
+                )
+            )
+        session.add_all(settings)
         session.commit()
 
     try:
-        with FakeTwitch(CHANNEL).run(env) as twitch:
+        with FakeTwitch(channels, broadcaster_client_id).run(env) as twitch:
             yield twitch
     finally:
         with Session(db.engine) as session:
-            session.execute(delete(TwitchChatCommand).where(TwitchChatCommand.twitch_id == CHANNEL.id))
-            session.execute(delete(TwitchBotJoinChannel).where(TwitchBotJoinChannel.twitch_id == CHANNEL.id))
+            channel_ids = [channel.id for channel in channels]
+            for model in (
+                TwitchChatCommand,
+                TwitchModerationFilter,
+                TwitchEnforcementLog,
+                TwitchChannelAudit,
+                TwitchAutomodBlock,
+                TwitchBotJoinChannel,
+            ):
+                session.execute(delete(model).where(model.twitch_id.in_(channel_ids)))
+            session.execute(
+                delete(OAuthToken).where(
+                    OAuthToken.client_credential_id == broadcaster_credential_id,
+                    OAuthToken.user_id.in_([str(channel_id) for channel_id in channel_ids]),
+                )
+            )
             session.execute(delete(OAuthToken).where(OAuthToken.client_credential_id == client_id))
             session.execute(delete(OAuthClient).where(OAuthClient.credential_id == client_id))
             session.execute(delete(Credential).where(Credential.id == client_id))

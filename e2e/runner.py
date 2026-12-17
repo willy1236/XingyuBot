@@ -228,6 +228,7 @@ def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, d
             )
         )
         browser = None
+        twitch = None
         if args.browser:
             from playwright.sync_api import sync_playwright
 
@@ -235,6 +236,10 @@ def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, d
             browser = pw.chromium.launch(headless=not args.headed)
             stack.callback(browser.close)
         for scenario in selected:
+            if scenario.kind == "twitch" and twitch is None:
+                from e2e.scenarios.twitch_chat import start_chat
+
+                twitch = stack.enter_context(start_chat(db))
             browser_context = None
             if scenario.kind == "dashboard":
                 browser_context = browser.new_context(ignore_https_errors=True)
@@ -253,7 +258,7 @@ def _run_scenarios(args: Args, session_id: str, db, selected, bot, moderators, d
                         }
                     ]
                 )
-            ctx = Ctx(args, session_id, http, db, bot, moderators, browser_context, discord=discord_fake)
+            ctx = Ctx(args, session_id, http, db, bot, moderators, browser_context, discord=discord_fake, twitch=twitch)
             result = _run_scenario(scenario, ctx)
             if browser_context is not None:
                 browser_context.close()
