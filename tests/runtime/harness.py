@@ -53,6 +53,8 @@ _SETTINGS = {
     "MENTION_EVERYONE_CHANNEL": "7",
     "VIP_ADMIN_CHANNEL": "8",
     "AUTH_SERVICE_KEY": "acceptance-key",
+    # Discord 進入點必填；假 ID，不是任何真實帳號
+    "OWNER_IDS": "[9100000000000501]",
     "AUTH_INTERNAL_URL": "http://127.0.0.1:9",
     # 不碰本機正在用的 Redis
     "REDIS_URL": "redis://127.0.0.1:1/0",

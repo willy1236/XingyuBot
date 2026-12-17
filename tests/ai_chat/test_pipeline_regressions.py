@@ -240,7 +240,7 @@ def test_meatball_timeout_does_not_wait_for_the_ai_reply(bot, enable_ai, monkeyp
     enable_ai(guild.id)
     channel = make_channel(guild)
     member = make_member(guild)
-    monkeypatch.setattr(bot_event, "happycamp_guild", [guild.id])
+    monkeypatch.setattr(bot_event, "main_guild_id", lambda: guild.id)
     msg = make_message(channel, member, f"{bot.user.mention} 貢丸好吃嗎", mentions=[bot.user])
     timed_out_when_model_ran = []
 
