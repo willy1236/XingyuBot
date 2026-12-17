@@ -37,6 +37,7 @@ def _prepare_env(args: Args) -> None:
         DASHBOARD_OIDC_CLIENT_ID="e2e-client",
         DASHBOARD_OIDC_CLIENT_SECRET="e2e-secret",
         DASHBOARD_OIDC_REDIRECT_URI=f"{args.api_url}/oauth/domalyze",
+        MPLBACKEND="Agg",
     )
 
 

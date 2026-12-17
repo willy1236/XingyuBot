@@ -25,6 +25,8 @@ BOT_ID = 9100000000000100
 
 CHANNEL_GENERAL = 9100000000000201
 CHANNEL_ANNOUNCE = 9100000000000202
+CHANNEL_VOICE = 9100000000000203
+TICKET_CATEGORY = 9100000000000204
 ROLE_MEMBER = 9100000000000301
 
 #: 第二個伺服器：bot 在裡面，但 USER 不是成員
@@ -61,7 +63,7 @@ class MemberSpec:
 class ChannelSpec:
     id: int
     name: str
-    #: Discord channel type：0 文字、5 公告
+    #: Discord channel type：0 文字、2 語音、4 分類、5 公告
     type: int = 0
     position: int = 0
 
@@ -91,7 +93,12 @@ def default_guilds() -> list[GuildSpec]:
                 MemberSpec(FRIEND, "Friend"),
                 *(MemberSpec(uid, f"只有 {key}", bits) for key, (uid, bits) in SINGLE_PERMISSION_MEMBERS.items()),
             ),
-            (ChannelSpec(CHANNEL_GENERAL, "一般", 0, 1), ChannelSpec(CHANNEL_ANNOUNCE, "公告", 5, 2)),
+            (
+                ChannelSpec(CHANNEL_GENERAL, "一般", 0, 1),
+                ChannelSpec(CHANNEL_ANNOUNCE, "公告", 5, 2),
+                ChannelSpec(CHANNEL_VOICE, "語音大廳", 2, 3),
+                ChannelSpec(TICKET_CATEGORY, "票單分類", 4, 4),
+            ),
             roles=((ROLE_MEMBER, "成員"),),
         ),
         GuildSpec(

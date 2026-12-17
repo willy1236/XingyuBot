@@ -15,6 +15,8 @@ import asyncio
 import json
 import threading
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,6 +85,7 @@ class FakeDiscord:
         self._waiting: dict[str, asyncio.Future] = {}
         self._replies: dict[str, Reply] = {}
         self._messages: dict[str, dict] = {}
+        self._rest_errors: dict[tuple[str, str], int] = {}
         self._lock: asyncio.Lock | None = None
         self._channel_of_token: dict[str, str] = {}
         self._last_by_token: dict[str, dict] = {}
@@ -221,8 +224,12 @@ class FakeDiscord:
 
         distinct = sorted({m.permissions for m in g.members if m.permissions})
         roles = [role(g.id, "@everyone", 0, 0)]
-        roles += [role(self._role_for(g, bits), f"權限 {bits}", bits, i + 1) for i, bits in enumerate(distinct)]
         roles += [role(rid, name, 0, 50 + i) for i, (rid, name) in enumerate(g.roles)]
+        bot_bits = {m.permissions for m in g.members if m.bot}
+        roles += [
+            role(self._role_for(g, bits), f"權限 {bits}", bits, 100 + i if bits in bot_bits else i + 1)
+            for i, bits in enumerate(distinct)
+        ]
         return {
             "id": str(g.id),
             "name": g.name,
@@ -252,6 +259,7 @@ class FakeDiscord:
                     "position": c.position,
                     "permission_overwrites": [],
                     "guild_id": str(g.id),
+                    **({"bitrate": 64000, "user_limit": 0} if c.type == 2 else {}),
                 }
                 for c in g.channels
             ],
@@ -326,6 +334,8 @@ class FakeDiscord:
         def ok(obj: Any, status: int = 200) -> web.Response:
             return web.Response(body=json.dumps(obj).encode(), status=status, content_type="application/json")
 
+        if status := self._rest_errors.get((method, path)):
+            return ok({"message": f"E2E Discord HTTP {status}", "code": 0}, status)
         if path == "/users/@me":
             return ok(_user(BOT_ID, "星羽", True))
         if path in ("/gateway", "/gateway/bot"):
@@ -335,10 +345,18 @@ class FakeDiscord:
         if parts[0] == "channels" and parts[2:3] == ["messages"] and method == "POST":
             channel_id = parts[1]
             return ok(self._message(channel_id, body, self._guild_of_channel(channel_id)))
-        if parts[0] == "channels" and parts[2:3] == ["messages"] and len(parts) == 4 and method == "PATCH":
-            message = self._messages.get(parts[3]) or self._message(parts[1], body)
-            message.update({k: v for k, v in (body or {}).items() if k in ("content", "embeds", "components")})
-            return ok(message)
+        if parts[0] == "channels" and parts[2:3] == ["messages"] and len(parts) == 4:
+            message = self._messages.get(parts[3])
+            if message is None or message["channel_id"] != parts[1]:
+                return ok({"message": "Unknown Message", "code": 10008}, 404)
+            if method == "GET":
+                return ok(message)
+            if method == "PATCH":
+                message.update({k: v for k, v in (body or {}).items() if k in ("content", "embeds", "components")})
+                return ok(message)
+            if method == "DELETE":
+                del self._messages[parts[3]]
+                return web.Response(status=204)
         if parts[0] == "channels" and method == "DELETE":
             return web.Response(status=204)
         if parts[0] == "channels" and "reactions" in parts and method == "PUT":
@@ -411,6 +429,44 @@ class FakeDiscord:
             and c.path.endswith("/messages")
             and (channel_id is None or c.path.split("/")[2] == str(channel_id))
         ]
+
+    @contextmanager
+    def reject(self, method: str, path: str, status: int) -> Iterator[None]:
+        """指定的 Discord REST 請求在此區塊內固定回傳錯誤，包含 client 的重試。"""
+        key = (method, path)
+        self._rest_errors[key] = status
+        try:
+            yield
+        finally:
+            del self._rest_errors[key]
+
+    def message_snapshot(self, message_id: int) -> dict:
+        async def snapshot() -> dict:
+            return json.loads(json.dumps(self._messages[str(message_id)]))
+
+        return self._run(snapshot())
+
+    @contextmanager
+    def message_scope(self) -> Iterator[None]:
+        async def ids() -> set[str]:
+            return set(self._messages)
+
+        async def clear_new(before: set[str]) -> None:
+            for message_id in self._messages.keys() - before:
+                del self._messages[message_id]
+
+        before = self._run(ids())
+        try:
+            yield
+        finally:
+            self._run(clear_new(before))
+
+    def seed_message(self, channel_id: int, content: str) -> int:
+        async def create() -> int:
+            channel = str(channel_id)
+            return int(self._message(channel, {"content": content}, self._guild_of_channel(channel))["id"])
+
+        return self._run(create())
 
     def command(
         self,

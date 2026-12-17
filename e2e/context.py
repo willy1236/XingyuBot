@@ -39,11 +39,15 @@ class Ctx:
     # ---- API ----
     def api(self, method: str, path: str, *, expect: int = 200, **kwargs) -> Any:
         """呼叫 API 並回傳 JSON；HTTP 狀態不是預期值就失敗，訊息含狀態與回應內容。"""
+        response = self.request(method, path, expect=expect, **kwargs)
+        return response.json() if response.content else None
+
+    def request(self, method: str, path: str, *, expect: int = 200, **kwargs) -> httpx.Response:
         response = self.http.request(method, path, **kwargs)
         self.last_request = f"{method} {path} → HTTP {response.status_code}"
         if response.status_code != expect:
             raise Failure(f"{method} {path} 回 HTTP {response.status_code}（預期 {expect}）：{response.text[:300]}")
-        return response.json() if response.content else None
+        return response
 
     def expect(self, actual: Any, expected: Any, what: str) -> None:
         if actual != expected:
