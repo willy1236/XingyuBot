@@ -10,11 +10,13 @@ import discord
 
 from tests.helpers.dashboard_setup import (
     ADMIN,
+    BAN,
     KICK,
     MANAGE_CHANNELS,
     MANAGE_GUILD,
     MANAGE_MESSAGES,
     MANAGE_ROLES,
+    MODERATE,
     USER_ID,
 )
 
@@ -45,6 +47,8 @@ SINGLE_PERMISSION_MEMBERS = {
     "roles": (9100000000000403, MANAGE_ROLES),
     "guild": (9100000000000404, MANAGE_GUILD),
     "kick": (9100000000000405, KICK),
+    "ban": (9100000000000406, BAN),
+    "moderate": (9100000000000407, MODERATE),
 }
 
 EVERYTHING = discord.Permissions.all()
