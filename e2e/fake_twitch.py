@@ -107,6 +107,12 @@ class FakeTwitch:
         asyncio.run_coroutine_threadsafe(self._send(outgoing), self._loop).result(IO_TIMEOUT)
         return message_id
 
+    def whisper(self, text: str, *, user: Chatter) -> None:
+        """以 user 的身分私訊 bot（IRC WHISPER）。"""
+        tags = f"badges=;color=;display-name={user.login};emotes=;message-id=1;thread-id=1;turbo=0;user-id={user.id};user-type="
+        outgoing = f"@{tags} :{user.login}!{user.login}@127.0.0.1 WHISPER {BOT_LOGIN} :{text}\r\n"
+        asyncio.run_coroutine_threadsafe(self._send(outgoing), self._loop).result(IO_TIMEOUT)
+
     def reply(self, message_id: str, *, timeout: float = IO_TIMEOUT) -> str | None:
         with self._condition:
             self._condition.wait_for(lambda: message_id in self._replies or self._exited, timeout)

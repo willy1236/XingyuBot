@@ -12,6 +12,7 @@ from starlib.instance import *
 from starlib.instance import guild_registration
 from starlib.message_content import from_message, to_json
 from starlib.messaging import get_bus
+from starlib.settings import get_settings
 from starlib.utils import nowtz
 
 from ..ai_chat.pipeline import Handling, handle_message
@@ -319,14 +320,17 @@ class event(Cog_Extension):
         # 關鍵字觸發
         if message.content.startswith("!") and message.author != self.bot.user:
             word = message.content.lstrip("!")
-            if word == "azusa":
-                bot_user = self.bot.get_user(1203368856647630878)
-                assert bot_user
+            settings = get_settings()
+            if word == "azusa" and settings.EASTER_EGG_BOT_ID is not None and settings.EASTER_EGG_FOOTER:
+                bot_user = self.bot.get_user(settings.EASTER_EGG_BOT_ID)
+                if bot_user is None:
+                    log.warning("彩蛋帳號不在快取內", extra={"user_id": settings.EASTER_EGG_BOT_ID})
+                    return
                 embed = BotEmbed.user(
                     user=bot_user,
-                    description="你好~我是假裝成星羽的Azusa，是一個discord機器人喔~\n你不可以輸入 </help:1067700245015834638> 來查看所有指令的用法\n\n希望我能在discord上幫助到你喔~\n有任何建議與需求不可以使用 </feedback:1067700244848058386> 指令\n\n支援伺服器：https://discord.gg/ye5yrZhYGF",
+                    description="你好~我是假裝成星羽的Azusa，是一個discord機器人喔~\n你不可以輸入 /help 來查看所有指令的用法\n\n希望我能在discord上幫助到你喔~\n有任何建議與需求不可以使用 /feedback 指令",
                 )
-                embed.set_footer(text="此機器人由 XX12 負責搞事")
+                embed.set_footer(text=settings.EASTER_EGG_FOOTER)
                 await message.reply(embed=embed)
             # elif word in keywords:
             #     await message.reply(keywords[word])

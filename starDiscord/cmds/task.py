@@ -9,7 +9,7 @@ from apscheduler.triggers.date import DateTrigger
 from discord.ext import commands
 from pydantic import ValidationError
 
-from starlib import runtime, sclient, sqldb, twitch_enforcement, utils, website_stats
+from starlib import guild_features, runtime, sclient, sqldb, twitch_enforcement, utils, website_stats
 from starlib.ai_chat import log as ai_log
 from starlib.ai_chat import safety_events as ai_safety_events
 from starlib.ai_chat import topics as ai_topics
@@ -24,6 +24,7 @@ from starlib.database import (
 from starlib.exceptions import APINetworkError
 from starlib.instance import *
 from starlib.providers.social.models import YoutubeVideo
+from starlib.settings import get_settings
 
 from ..bot import DiscordBot
 from ..extension import Cog_Extension
@@ -367,19 +368,21 @@ class task(Cog_Extension):
                 max_instances=1,
             )
 
-            if self.bot.user and self.bot.user.id == 589744540240314368:
+            for birthday in guild_features.birthdays():
                 scheduler.add_job(
                     self.birthday_task,
                     "cron",
-                    id="birthday_task",
+                    id=f"birthday_{birthday.guild_id}",
                     name="生日訊息",
-                    month=10,
-                    day=16,
-                    hour=8,
-                    minute=0,
+                    args=[birthday.guild_id],
+                    month=birthday.month,
+                    day=birthday.day,
+                    hour=birthday.hour,
+                    minute=birthday.minute,
                     second=0,
                     misfire_grace_time=60,
                 )
+            if get_settings().USER_COUNT_RECORDING:
                 scheduler.add_job(
                     record_users_count,
                     "cron",
@@ -717,10 +720,16 @@ class task(Cog_Extension):
         sqldb.batch_merge(records_to_update)
         voice_times.clear()
 
-    async def birthday_task(self):
-        channel = self.bot.get_channel(566533708371329026)
-        assert channel, "Channel not found"
-        await channel.send("今天是個特別的日子，別忘記了喔⭐")
+    async def birthday_task(self, guild_id: int):
+        birthday = next((b for b in guild_features.birthdays() if b.guild_id == guild_id), None)
+        if birthday is None:
+            log.warning("生日設定列不存在", extra={"guild_id": guild_id})
+            return
+        channel = self.bot.get_channel(birthday.channel_id)
+        if channel is None:
+            log.warning("生日訊息頻道不存在", extra={"guild_id": guild_id, "channel_id": birthday.channel_id})
+            return
+        await channel.send(birthday.message)  # type: ignore[union-attr]
 
     async def new_years_eve_task(self):
         channel = self.bot.get_channel(643764975663448064)
