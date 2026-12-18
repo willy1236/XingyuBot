@@ -102,6 +102,7 @@ class FakeDiscord:
         self._messages: dict[str, dict] = {}
         self._rest_errors: dict[tuple[str, str], int] = {}
         self._channels: dict[str, dict] = {}
+        self._created_roles: dict[int, list[dict]] = {}
         self._member_roles = {
             (guild.id, member.id): {str(role) for role in member.roles}
             for guild in guilds
@@ -317,6 +318,7 @@ class FakeDiscord:
             role(self._role_for(g, bits), f"權限 {bits}", bits, 100 + i if bits in bot_bits else i + 1)
             for i, bits in enumerate(distinct)
         ]
+        roles.extend(self._created_roles.get(g.id, []))
         return {
             "id": str(g.id),
             "name": g.name,
@@ -448,6 +450,23 @@ class FakeDiscord:
             if method == "PUT":
                 self._store_commands(application_id, guild_id, body)
             return ok(self._registered_commands.get(guild_id, []))
+        if len(parts) == 3 and parts[0] == "guilds" and parts[2] == "roles" and method == "POST":
+            guild_id = int(parts[1])
+            role = {
+                "name": "new role",
+                "permissions": "0",
+                "color": 0,
+                "colors": _NO_COLORS,
+                "hoist": False,
+                "mentionable": False,
+                **(body or {}),
+                "id": self._snowflake(),
+                "position": 1,
+                "managed": False,
+            }
+            self._created_roles.setdefault(guild_id, []).append(role)
+            await self._dispatch("GUILD_ROLE_CREATE", {"guild_id": parts[1], "role": role})
+            return ok(role, 201)
         if len(parts) == 6 and parts[0] == "guilds" and parts[2] == "members" and parts[4] == "roles":
             roles = self._member_roles.setdefault((int(parts[1]), int(parts[3])), set())
             if method == "PUT":
