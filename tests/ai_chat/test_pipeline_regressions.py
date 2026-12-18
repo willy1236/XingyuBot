@@ -233,27 +233,44 @@ def test_safety_block_cancels_memory_extraction(bot, scene, monkeypatch):
 # ── 觸發判斷 ──────────────────────────────────────────────
 
 
-def test_meatball_timeout_does_not_wait_for_the_ai_reply(bot, enable_ai, monkeypatch):
+def test_a03_keyword_timeout_does_not_wait_for_the_ai_reply(bot, enable_ai):
+    from e2e.fakes import BOT_ID
+    from e2e.guild_features import set_features
+    from starDiscord.ai_chat.agent import reply_agent
     from starDiscord.cmds import bot_event
 
-    guild = make_guild(bot)
-    enable_ai(guild.id)
+    bot.user.id = BOT_ID
+    bot.user.mention = f"<@{BOT_ID}>"
+    guild = make_guild(bot, guild_id=9100000000003311)
     channel = make_channel(guild)
-    member = make_member(guild)
-    monkeypatch.setattr(bot_event, "main_guild_id", lambda: guild.id)
-    msg = make_message(channel, member, f"{bot.user.mention} 貢丸好吃嗎", mentions=[bot.user])
-    timed_out_when_model_ran = []
+    member = make_member(guild, user_id=9100000000003312)
+    reason = "觸發測試關鍵字"
+    set_features(
+        real_sqldb,
+        guild.id,
+        keyword_guard={
+            "pattern": "TestKeyword",
+            "strict_pattern": "TestKeyword",
+            "warning_text": "請遵守測試關鍵字規則",
+            "timeout_reason": reason,
+        },
+    )
+    try:
+        enable_ai(guild.id)
+        msg = mention(bot, channel, member, "TestKeyword")
+        timed_out_when_model_ran = []
 
-    def fn(messages, info):
-        timed_out_when_model_ran.append(member.timeout_for.await_count)
-        return say(messages, info)
+        def fn(messages, info):
+            timed_out_when_model_ran.append(member.timeout_for.await_count)
+            return say(messages, info)
 
-    from starDiscord.ai_chat.agent import reply_agent
+        with reply_agent.override(model=FunctionModel(fn)):
+            asyncio.run(bot_event.event(bot).on_message(msg))
 
-    with reply_agent.override(model=FunctionModel(fn)):
-        asyncio.run(bot_event.event(bot).on_message(msg))
-
-    assert timed_out_when_model_ran == [1]
+        assert timed_out_when_model_ran == [1]
+        assert member.timeout_for.await_args.kwargs["reason"] == reason
+    finally:
+        set_features(real_sqldb, guild.id, keyword_guard=[])
 
 
 def test_hitting_the_request_limit_still_posts_the_collected_proposal(bot, scene, usage, exchanges, monkeypatch):
