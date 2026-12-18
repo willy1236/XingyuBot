@@ -91,7 +91,7 @@
 | 2 | A-01 | 實作完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
 | 3 | B-02 | 實作完成 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
 | 4 | E-01 | 實作完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
-| 5 | A-02 | 未完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
+| 5 | A-02 | 實作完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
 | 6 | A-03 | 未完成 | 任何有設定的伺服器能用關鍵字防制與暱稱身分組 | A-02、E-01 | C | |
 | 7 | A-04 | 未完成 | 任何有設定的伺服器能用分隔線、`/role count default` 名單與懲戒集中營 | A-02、E-01 | C | |
 | 8 | A-05 | 未完成 | 生日訊息、人數紀錄、悄悄話轉發與彩蛋沒設定就關閉 | A-02、A-03 | — | 與 A-03 都改 `bot_event.py` |
@@ -320,17 +320,17 @@ flowchart LR
 - 不包含：各功能的行為改寫（A-03～A-05、A-07）；後台編輯畫面（已定案不做）；執行期熱重載，改設定後要重啟。
 
 **驗收條件**
-- [ ] 【整合】`upgrade` 後建出下面 8 張表；對既有各表建立前後的資料做雜湊比對，內容完全相同（migration 不動既有資料）。
-- [ ] 【整合】每個功能表缺任一必要欄位的 insert 都被資料庫拒絕（`NOT NULL`、`CHECK`），包含：規則、警告文字、禁言原因、VPN 內容為空字串，生日月日時分超出範圍，`keyword_guard_role.mode` 不是 `exempt` 或 `strict`，`keyword_guard_role` 沒有對應的 `keyword_guard` 列。
-- [ ] 【整合】`guild_features.load(db)` 讀回後，各查詢函式對有設定的伺服器回傳完整物件，對沒有設定的伺服器回傳 `None`（或空 tuple）；關鍵字防制規則以 `re.IGNORECASE` 預先編譯，暱稱規則不加旗標。
-- [ ] 【整合】某列規則不是合法的正規表示式時，`load` 拋出的 `StartupError` 指出是哪個伺服器的哪張表，bot 不啟動；不靜默略過。
-- [ ] 【整合】`load` 可重複呼叫：改設定列後再 `load`，查詢結果與 `instance.jail_guilds` 隨之更新，而且 `jail_guilds` 仍是同一個 list 物件。
-- [ ] 【整合】`runtime.init` 對 `Entry.DISCORD` 與 `Entry.TEST` 載入，對 `Entry.TWITCH` 不載入。
-- [ ] 【整合】子 process 啟動，沒有設定列與有設定列兩種情況，啟動 log 的功能清單各自正確（含環境變數的人數紀錄、悄悄話、彩蛋），log 內沒有任何 ID。
-- [ ] 【整合】寫入腳本對同一份設定跑兩次，資料庫內容相同（可重跑）；檔案缺必要欄位、檔案在 repo 內、`APP_ENV=production` 且資料庫版本不等於 head（落後、程式不認得的較新 revision、沒有版本表都算），三種情況都在寫入前中止，資料庫沒有任何寫入。
-- [ ] 【整合】腳本 `--dry-run` 印出各表會寫入的列數後結束，資料庫沒有任何寫入；不帶 `--dry-run` 時，輸入錯的庫名不寫入，輸入正確庫名才寫入。
-- [ ] 【整合】只寫部分功能的檔案不會動到其他功能的既有列。
-- [ ] 【整合】`scripts/guild_features.example.toml` 能被腳本的解析函式讀進來。
+- [x] 【整合】`upgrade` 後建出下面 8 張表；對既有各表建立前後的資料做雜湊比對，內容完全相同（migration 不動既有資料）。
+- [x] 【整合】每個功能表缺任一必要欄位的 insert 都被資料庫拒絕（`NOT NULL`、`CHECK`），包含：規則、警告文字、禁言原因、VPN 內容為空字串，生日月日時分超出範圍，`keyword_guard_role.mode` 不是 `exempt` 或 `strict`，`keyword_guard_role` 沒有對應的 `keyword_guard` 列。
+- [x] 【整合】`guild_features.load(db)` 讀回後，各查詢函式對有設定的伺服器回傳完整物件，對沒有設定的伺服器回傳 `None`（或空 tuple）；關鍵字防制規則以 `re.IGNORECASE` 預先編譯，暱稱規則不加旗標。
+- [x] 【整合】某列規則不是合法的正規表示式時，`load` 拋出的 `StartupError` 指出是哪個伺服器的哪張表，bot 不啟動；不靜默略過。
+- [x] 【整合】`load` 可重複呼叫：改設定列後再 `load`，查詢結果與 `instance.jail_guilds` 隨之更新，而且 `jail_guilds` 仍是同一個 list 物件。
+- [x] 【整合】`runtime.init` 對 `Entry.DISCORD` 與 `Entry.TEST` 載入，對 `Entry.TWITCH` 不載入。
+- [x] 【整合】子 process 啟動，沒有設定列與有設定列兩種情況，啟動 log 的功能清單各自正確（含環境變數的人數紀錄、悄悄話、彩蛋），log 內沒有任何 ID。
+- [x] 【整合】寫入腳本對同一份設定跑兩次，資料庫內容相同（可重跑）；檔案缺必要欄位、檔案在 repo 內、`APP_ENV=production` 且資料庫版本不等於 head（落後、程式不認得的較新 revision、沒有版本表都算），三種情況都在寫入前中止，資料庫沒有任何寫入。
+- [x] 【整合】腳本 `--dry-run` 印出各表會寫入的列數後結束，資料庫沒有任何寫入；不帶 `--dry-run` 時，輸入錯的庫名不寫入，輸入正確庫名才寫入。
+- [x] 【整合】只寫部分功能的檔案不會動到其他功能的既有列。
+- [x] 【整合】`scripts/guild_features.example.toml` 能被腳本的解析函式讀進來。
 
 **實作設計**
 - 資料：以下 8 張表都是 `GuildsSchema`（schema `guilds`）的 SQLModel，沿用 `GuildSetting` 的 `BigInteger` 與 `guild_id` 主鍵寫法（`models.py:1054-1074`）。「一個功能一組表，列存在才代表啟用」，欄位全為 `NOT NULL` 且沒有預設值，所以「開了功能卻缺 ID 或缺文字」寫不進資料庫。
@@ -371,6 +371,12 @@ flowchart LR
 - 前端：無。
 
 **依賴**：B-02（要有 migration 唯一做法與版本檢查）、A-01（共用 `runtime.py` 的必填檢查與 `instance.py`，避免同時改）。
+
+**進度**：實作完成（2026-12-18）
+- commit：`e995ff86`（設定表、migration、載入模組、啟動 log）、`5be55d4b`（寫入腳本、範例、E2E 輔助、啟動 log 與查詢內容測試）
+- 查詢回傳：`KeywordGuard` 帶豁免與嚴格身分組兩組 ID 集合，`role_divider` 回身分組 ID，`role_count_default` 回使用者 ID tuple，`info_vpn` 回內容字串，`Birthday` 帶頻道、月日時分與文案。
+- B-01 的 stamp-baseline 驗收測試改成先 `upgrade` 到 baseline：它原本假設 head 就是 baseline，A-02 是 baseline 之後第一個 migration。
+- 未驗：無，A-02 範圍內的條件都有自動化測試。
 
 **風險 / 實作注意**
 - 現有規則內含 `(\S*|\s*)*` 這種巢狀量詞，在很長的訊息上可能造成正規表示式回溯爆炸。這次不改規則，行為要與現況一致；A-03 用一則長訊息驗證沒有明顯卡頓。規則本身的風險列為後續事項，不在這批卡片。
