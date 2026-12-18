@@ -77,7 +77,7 @@ RestartSec=10
 | 沒有版本表、已有資料表 | 以 `StartupError` 結束，提示 `stamp-baseline` |
 | 版本是程式不認得的 revision（較新的程式升過後回退） | 記 warning 後照常啟動 |
 
-升版由維護者在重啟之前完成：先 `scripts/db_migrate.py upgrade`，再 `systemctl restart`。兩個 unit 的重啟都不升版，所以同時重啟沒有競爭。程式先到、migration 還沒跑時，兩個 service 會依「啟動順序與重啟間隔」重試後停止，補跑 `upgrade` 後 `systemctl reset-failed` 再啟動。操作見 [db-migration.md](db-migration.md)。
+升版由維護者在重啟之前完成：先依 [db-migration.md](db-migration.md) 的「在正式機執行 scripts/ 指令」跑 `upgrade`，再 `systemctl restart`。兩個 unit 的重啟都不升版，所以同時重啟沒有競爭。程式先到、migration 還沒跑時，兩個 service 會依「啟動順序與重啟間隔」重試後停止，補跑 `upgrade` 後 `systemctl reset-failed` 再啟動。操作見 [db-migration.md](db-migration.md)。
 
 ## 上線與回退
 

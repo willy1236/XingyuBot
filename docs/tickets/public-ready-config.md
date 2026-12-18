@@ -285,7 +285,7 @@ flowchart LR
 - [x] 【E2E】`update_member` 改暱稱後，bot 的 `on_member_update` 收到 `before.nick` 與 `after.nick` 不同的事件。
 - [x] 【E2E】`update_member(roles=…)` 之後，該成員下一則訊息事件帶的身分組仍是更新後的內容，`FakeDiscord.restart()` 之後也一樣（結果保留在假資料，不只是送出一次事件）。
 - [x] 【E2E】`invoke_command` 以私訊形式叫用（沒有 `guild_id`、沒有 `member`），bot 的處理函式拿到 `ctx.guild_id is None`。
-- [ ] 【E2E】固定資料齊備：下面「介面」列出的成員、身分組、頻道與語音狀態常數可直接使用；加入後原有的全部 E2E 情境仍通過（回歸檢查，因為新成員會影響依人數或名單的斷言）。
+- [x] 【E2E】固定資料齊備：下面「介面」列出的成員、身分組、頻道與語音狀態常數可直接使用；加入後原有的全部 E2E 情境仍通過（回歸檢查，因為新成員會影響依人數或名單的斷言）。
 
 **實作設計**
 - 介面（`e2e/fake_discord.py`、`e2e/fakes.py`）：
@@ -394,15 +394,15 @@ flowchart LR
 - 違規計數維持寫在使用者身上、不分伺服器：多個伺服器啟用後，同一人的次數是各伺服器合計。
 
 **驗收條件**
-- [ ] 【E2E】有 `keyword_guard` 列的伺服器，一般成員發出符合 `pattern` 的訊息：該成員被禁言 60 秒（原因是設定列的 `timeout_reason`）、頻道收到「提及該成員加上設定列的 `warning_text`」的警告、資料庫的違規計數加一。
-- [ ] 【E2E】`exempt` 身分組成員發同一則訊息：沒有禁言、沒有計數變化。
-- [ ] 【E2E】`strict` 身分組成員發只符合 `strict_pattern` 的訊息：被處罰；一般成員發同一則訊息：不被處罰。
-- [ ] 【E2E】擁有者與 bot 發同一則訊息：不被處罰。
-- [ ] 【E2E】沒有 `keyword_guard` 列的伺服器內任何訊息：不處罰、沒有資料庫寫入。
-- [ ] 【E2E】兩個伺服器各有不同設定（不同規則、不同警告文字）時，各自套用自己的設定，不互相影響；同一成員在兩個伺服器各觸發一次，違規計數合計為二。
-- [ ] 【E2E】有 `nickname_role` 列的伺服器，成員暱稱改成符合規則：得到該身分組；改回不符合：身分組被移除；沒有設定列的伺服器暱稱符合規則：沒有任何身分組變化。
-- [ ] 【整合】`tests/ai_chat/test_pipeline_regressions.py` 內「禁言不等 AI 回覆」的斷言保留，啟用方式改成寫入設定列並 `load`，不再替換 `main_guild_id`。
-- [ ] 【單元】優先順序：同時有豁免與嚴格身分組時，豁免優先；關鍵字防制規則不分大小寫；暱稱規則沿用現況的區分大小寫與 `search`（`bot_event.py:677-680` 不帶 `IGNORECASE`）。
+- [x] 【E2E】有 `keyword_guard` 列的伺服器，一般成員發出符合 `pattern` 的訊息：該成員被禁言 60 秒（原因是設定列的 `timeout_reason`）、頻道收到「提及該成員加上設定列的 `warning_text`」的警告、資料庫的違規計數加一。
+- [x] 【E2E】`exempt` 身分組成員發同一則訊息：沒有禁言、沒有計數變化。
+- [x] 【E2E】`strict` 身分組成員發只符合 `strict_pattern` 的訊息：被處罰；一般成員發同一則訊息：不被處罰。
+- [x] 【E2E】擁有者與 bot 發同一則訊息：不被處罰。
+- [x] 【E2E】沒有 `keyword_guard` 列的伺服器內任何訊息：不處罰、沒有資料庫寫入。
+- [x] 【E2E】兩個伺服器各有不同設定（不同規則、不同警告文字）時，各自套用自己的設定，不互相影響；同一成員在兩個伺服器各觸發一次，違規計數合計為二。
+- [x] 【E2E】有 `nickname_role` 列的伺服器，成員暱稱改成符合規則：得到該身分組；改回不符合：身分組被移除；沒有設定列的伺服器暱稱符合規則：沒有任何身分組變化。
+- [x] 【整合】`tests/ai_chat/test_pipeline_regressions.py` 內「禁言不等 AI 回覆」的斷言保留，啟用方式改成寫入設定列並 `load`，不再替換 `main_guild_id`。
+- [x] 【單元】優先順序：同時有豁免與嚴格身分組時，豁免優先；關鍵字防制規則不分大小寫；暱稱規則沿用現況的區分大小寫與 `search`（`bot_event.py:677-680` 不帶 `IGNORECASE`）。
 
 **實作設計**
 - 後端：`bot_event.py` 的兩個監聽器開頭改成 `guild_features.keyword_guard(message.guild.id)`、`guild_features.nickname_role(after.guild.id)`，`None` 就 return；規則使用 `load` 時預先編譯的物件，不在每則訊息重編；`message.author.get_role(...)` 的判斷改成與設定列內的身分組集合比對。現況邏輯（`bot_event.py:298-314`）：擁有者豁免；豁免身分組→不處罰；嚴格身分組→用較寬的規則；其他→用基本規則；成立就禁言並記數。警告訊息由「成員提及」加上設定列的 `warning_text` 組成，禁言原因與警告卡片的原因都用 `timeout_reason`（現況兩處是同一句，`bot_event.py:317,323`）。
@@ -444,7 +444,7 @@ flowchart LR
 **實作設計**
 - 後端：
   - 懲戒集中營：`@commands.user_command(name="懲戒集中營", guild_ids=jail_guilds)`（同一個 list 物件，見 A-02 指令註冊時機）；處理函式先 `cfg = guild_features.jail(ctx.guild.id)`，`None` 就直接返回、不做任何事；其餘用 `cfg` 的身分組與兩個頻道取代 `command.py:363,370,372` 的常數。持續 20 秒、每 0.5 秒檢查一次維持常數。
-  - 分隔線：`command.py:127-128` 改成 `guild_features.role_divider(ctx.guild.id)`；`:149-185` 兩個指令取主伺服器（`main_guild_id()`）的列，取不到就回現有的錯誤訊息。
+  - 分隔線：`command.py:127-128` 改成 `guild_features.role_divider(ctx.guild.id)`；`:149-185` 兩個指令取主伺服器（`main_guild_id()`）的列，取不到就回「錯誤：找不到分隔線身分組」。
   - 名單：`command.py:79-84` 改讀 `guild_features.role_count_default(ctx.guild.id)`；空時退回 `[ctx.author.id]`。
 - 情境檔：新增 `e2e/scenarios/role_tools.py`；用 E-01 的 `sync_commands`、`registered_commands`、`invoke_user_command`、`MemberSpec.voice_channel_id` 與 A-02 的 `set_features`。改壞 `jail_guilds` 的就地填入（改成複製）時，第一條 E2E 必須變紅。
 - 前端：無。
@@ -472,11 +472,11 @@ flowchart LR
 - 不包含：刪除死碼（A-06）；啟動 log 的功能清單（A-02 的 `describe()` 已涵蓋這幾項）。
 
 **驗收條件**
-- [ ] 【E2E】`FakeDiscord.restart(register_jobs=True)` 重新啟動並註冊排程：沒有 `birthday_message` 列時排程中沒有生日任務；有兩列時有兩個任務，各用自己的頻道、月日時分。
-- [ ] 【整合】觸發某列的生日任務：訊息發到那一列的頻道，內容是那一列的文案；頻道不存在時記 warning，不拋例外中斷排程。
-- [ ] 【E2E】`USER_COUNT_RECORDING=false`（預設）時沒有每日人數紀錄任務；設 `true` 時有；與 bot 帳號 ID 無關。
-- [ ] 【E2E】沒設 `TWITCH_WHISPER_CHANNEL_ID` 時收到 Twitch 悄悄話事件：不發任何 Discord 訊息；設了：發到該頻道。
-- [ ] 【E2E】沒設彩蛋兩個鍵時，頻道內 `!azusa` 沒有回應；設了：回應使用設定的 bot 帳號並使用設定的頁尾，內容不含寫死的指令連結；設定的帳號不在 bot 快取內時記 warning，不拋例外。
+- [x] 【E2E】`FakeDiscord.restart(register_jobs=True)` 重新啟動並註冊排程：沒有 `birthday_message` 列時排程中沒有生日任務；有兩列時有兩個任務，各用自己的頻道、月日時分。
+- [x] 【整合】觸發某列的生日任務：訊息發到那一列的頻道，內容是那一列的文案；頻道不存在時記 warning，不拋例外中斷排程。
+- [x] 【E2E】`USER_COUNT_RECORDING=false`（預設）時沒有每日人數紀錄任務；設 `true` 時有；與 bot 帳號 ID 無關。
+- [x] 【E2E】沒設 `TWITCH_WHISPER_CHANNEL_ID` 時收到 Twitch 悄悄話事件：不發任何 Discord 訊息；設了：發到該頻道。
+- [x] 【E2E】沒設彩蛋兩個鍵時，頻道內 `!azusa` 沒有回應；設了：回應使用設定的 bot 帳號並使用設定的頁尾，內容不含寫死的指令連結；設定的帳號不在 bot 快取內時記 warning，不拋例外。
 - [ ] 【人工】維護者在正式機設定後，生日、人數紀錄、悄悄話與彩蛋與現況一致。
 
 **實作設計**
@@ -489,9 +489,9 @@ flowchart LR
 
 **依賴**：A-02（生日設定列）、A-03（同改 `bot_event.py`）。
 
-**進度**：實作完成（2026-12-18），一項驗收測試待修
+**進度**：實作完成（2026-12-18）
 - 程式：`task.py` 每個生日設定列排一個 `birthday_{guild_id}` 任務、人數紀錄只看 `USER_COUNT_RECORDING`；`birthday_task(guild_id)` 讀設定列，頻道或設定列不存在時 `log.warning` 後 return；`twitch_notify.py` 移除 `DEFAULT_TWITCH_CHANNEL`，悄悄話只發到 `TWITCH_WHISPER_CHANNEL_ID`；`bot_event.py` 彩蛋要兩個鍵都有才回應，帳號不在快取時記 warning，說明文字的指令連結改成純文字。
-- 驗收：`a05/` 11 個情境中 10 個通過。`two_birthday_rows_register_two_jobs_with_own_schedule` 以排程器 `get_jobs()` 的順序（依下次執行時間）比對預期順序，結果隨日期變動，12 月到隔年 3 月初會失敗，需改成與順序無關的比對。
+- 驗收：`a05/` 11 個情境通過（`092d8c63`）。`two_birthday_rows_register_two_jobs_with_own_schedule` 與排程器 `get_jobs()` 的順序無關，不隨日期變動。
 - 悄悄話整條接線（假 IRC、twitch_main、Redis、Discord）的情境 `e2e/scenarios/scheduled_features_whisper_redis.py`（`requires_redis`）已補上，沒有 `E2E_REDIS_URL` 時略過，尚未實際執行。
 - 未驗：【人工】維護者在正式機設定後，生日、人數紀錄、悄悄話與彩蛋與現況一致。
 
@@ -508,11 +508,11 @@ flowchart LR
 - 不包含：資料表與載入（A-02）；更換密碼（維護者在 repo 外自行處理，見「部署與回退」）；`help.py:15` 的署名（A-01）。
 
 **驗收條件**
-- [ ] 【E2E】有 `info_vpn` 列的伺服器：`/info vpn` 回覆標題與設定列的內容。
-- [ ] 【E2E】沒有 `info_vpn` 列的伺服器：`/info vpn` 回覆「沒有這項說明」，回覆內容不含設定列的任何內容。
-- [ ] 【E2E】私訊：`/info vpn` 回覆「沒有這項說明」，不含任何內容。
-- [ ] 【E2E】`/info vpn01`（安裝教學）在上述三種情境都照常回覆。
-- [ ] 【單元】`info_data["vpn"]`（`help.py:13`）只剩標題與固定說明行，沒有任何房間名稱、密碼或網路識別碼；程式與測試的字串裡都沒有私人內容，測試用假文字。
+- [x] 【E2E】有 `info_vpn` 列的伺服器：`/info vpn` 回覆標題與設定列的內容。
+- [x] 【E2E】沒有 `info_vpn` 列的伺服器：`/info vpn` 回覆「沒有這項說明」，回覆內容不含設定列的任何內容。
+- [x] 【E2E】私訊：`/info vpn` 回覆「沒有這項說明」，不含任何內容。
+- [x] 【E2E】`/info vpn01`（安裝教學）在上述三種情境都照常回覆。
+- [x] 【單元】`info_data["vpn"]`（`help.py:13`）只剩標題與固定說明行，沒有任何房間名稱、密碼或網路識別碼；程式與測試的字串裡都沒有私人內容，測試用假文字。
 - [ ] 【人工】維護者換好密碼並寫入新內容後，在主伺服器 `/info vpn` 顯示新內容。
 
 **實作設計**
@@ -543,9 +543,9 @@ flowchart LR
 - 不包含：`LICENSE.md` 的著作權人名稱（授權聲明）；git 歷史（已定案不重寫）；`.env.development`（不在版控）；`domalyze.net` 預設網域；`help.py` 的私人網路內容（A-07）。
 
 **驗收條件**
-- [ ] 【整合】新增一個測試，掃描 `git ls-files` 內的檔案（排除 `uv.lock`），出現 17～20 位連續數字就失敗；允許清單只有兩個明確的數值（以數值比對，不綁定檔案，因為這份任務卡本身也會寫到其中一個）：bigint 上限（`9223372036854775807`，`scripts/migrate_identity.py:80` 用到）與 `starServer/dashboard/samples.py:24` 的示意成員 ID。其餘一律不允許。
-- [ ] 【整合】測試與 E2E 裡的假 ID 統一為 16 位的 `91…` 系列假值（`e2e/runner.py:42` 已是這個格式）；`test_snowflake_ids_above_2_53_survive` 仍然使用大於 2^53（`9007199254740992`，16 位）的假值並通過。
-- [ ] 【整合】全部測試與 E2E 通過。
+- [x] 【整合】新增一個測試，掃描 `git ls-files` 內的檔案（排除 `uv.lock`），出現 17～20 位連續數字就失敗；允許清單只有兩個明確的數值（以數值比對，不綁定檔案，因為這份任務卡本身也會寫到其中一個）：bigint 上限（`9223372036854775807`，`scripts/migrate_identity.py:80` 用到）與 `starServer/dashboard/samples.py:24` 的示意成員 ID。其餘一律不允許。
+- [x] 【整合】測試與 E2E 裡的假 ID 統一為 16 位的 `91…` 系列假值（`e2e/runner.py:42` 已是這個格式）；`test_snowflake_ids_above_2_53_survive` 仍然使用大於 2^53（`9007199254740992`，16 位）的假值並通過。
+- [x] 【整合】全部測試與 E2E 通過。
 - [ ] 【人工】維護者用自己持有的真實 ID 清單與自己的帳號名稱在整個 repo 搜尋（`LICENSE.md` 除外），零命中；名稱不能寫進測試，所以這條不寫自動測試。
 
 **實作設計**
@@ -555,10 +555,10 @@ flowchart LR
 
 **依賴**：A-03、A-04、A-05（它們已改完同一批檔案，避免重複改）。
 
-**進度**：實作完成（2026-12-18），一項驗收測試待修
+**進度**：實作完成（2026-12-18）
 - 程式：`bot_event.py`、`task.py`、`debug.py` 的死碼與帶 ID 的註解區塊已刪（含 `MySelectMenus` 系列與 `/test` 指令）；TRPG 選項改為「劇情開始：米爾」；`.env.example`、`twitch-bot-process-split.md`、`sql_scratch.py` 與 tests、E2E 的真實或長位數 ID 全換成 16 位 `91…` 假值；測試與 helper 內的維護者帳號名稱換成中性假名，repo 內除 `LICENSE.md` 外零命中。
-- 驗收：`tests/repo_hygiene` 7 個中 6 個通過。`test_tracked_files_contain_no_17_to_20_digit_numbers_except_allowlist` 失敗，原因是驗收測試檔自己的第 62 行參數用了 18 位數字，被自己的掃描命中，需把該範例改成組字串或不連續寫出，其餘檔案零命中。
-- 全套 `tests` 1273 通過、1 失敗：`test_auth.py::TestSession::test_sliding_renewal` 在全套順序下失敗（discord http 狀態污染），單檔與 `tests/dashboard` 單獨跑都通過，A-06 之前的 commit 同樣失敗，與這張卡無關。非瀏覽器 E2E 69 通過、4 略過。
+- 驗收：`tests/repo_hygiene` 7 個通過（`588fe944`）。掃描測試的範例在執行時組字串，不讓測試檔自己被命中，其餘檔案零命中。
+- 全套 `tests`：`test_auth.py::TestSession::test_sliding_renewal` 在全套順序下失敗，起因是 A-01 起 bot 的 `owner_ids` 來自設定，pytest 環境為空，`is_owner` 改走 `application_info()`，而 `tests/core/test_startup_errors.py` 呼叫 `main.run_discord_bot` 後留下沒有初始化 http 的 `sclient.bot`。測試以 `monkeypatch` 預先登記 `sclient.bot` 讓它結束時還原；產品不受影響，正式機的 Discord 進入點必填 `OWNER_IDS`。修正後全套 `tests` 通過，非瀏覽器 E2E 69 通過、4 略過。
 
 **風險 / 實作注意**
 - 這張卡要改的測試檔數量多，每一個都要確認不依賴假 ID 的位數；實作者先列出所有 17～20 位數字所在檔案，再動手。
@@ -584,17 +584,7 @@ flowchart TD
 
 ### 在正式機跑 `scripts/` 指令的方式
 
-人工 shell 不能用 `set -a; . /etc/xingyubot/env` 載入環境檔：bash 會去掉值裡的雙引號、展開 `$`，同一個檔案 systemd 讀得到、shell 讀不到。實測 `DASHBOARD_ALLOWED_ORIGINS=["https://a.example"]` 會變成 `[https://a.example]`，`get_settings()` 解析清單欄位失敗（`starlib/settings.py:127-151`），密碼含 `$` 時還會被悄悄改掉。一律讓 systemd 解析同一個檔案，並以服務使用者執行：
-
-```sh
-sudo systemd-run --pty --wait --uid=<服務使用者> \
-  -p EnvironmentFile=/etc/xingyubot/env -p WorkingDirectory=<暫存目錄> \
-  -E APP_ENV=production <暫存目錄>/.venv/bin/python scripts/db_migrate.py current
-```
-
-- `--pty` 必須有：seed 腳本與寫入類子指令要在 TTY 輸入庫名確認，沒有 TTY 會拒絕執行。
-- 一律用暫存目錄的 `.venv/bin/python`，不用 `uv run`：環境檔若設了 `UV_PROJECT_ENVIRONMENT`（`run_main.sh` 支援），載入後的 `uv` 指令會動到正式 venv。`uv sync` 在載入環境檔之前、以乾淨的環境執行。
-- 暫存目錄是以服務使用者另 `git clone` 的獨立複本，不用 `git worktree add`：worktree 會在正式 repo 的 `.git` 留下檔案，若由別的帳號建立，服務帳號之後寫不進去，`ExecStartPre` 的 `git pull` 會失敗，服務起不來。
+做法見 [db-migration.md](../db-migration.md) 的「在正式機執行 scripts/ 指令」：以 `systemd-run --pty` 載入環境檔、用另 clone 的暫存目錄。下表的 `systemd-run` 形式指的就是它。
 
 逐步的前置條件檢查（每一步用到的程式、套件、環境變數，在那個時間點是否已存在）：
 

@@ -36,7 +36,23 @@ Alembic 的 autogenerate 看不出 CHECK 約束與 `server_default` 的差異。
    - 手動 ALTER 漏跑：正式機缺欄位、約束或預設值，先在正式機補上，或寫成 baseline 之後的 migration。
    - 5 張以 `Base` 定義、手動建立的表（`stardb_basic.invite_record`、`reaction_role_message`、`reaction_role`、`users`、`posts`）：欄位與索引要與 model 一致。
    - model 已刪、資料庫還留著的欄位或表：baseline 不會刪它們；決定保留（寫進差異清單）或下一個 migration 以 `--allow-drop` 處理。
-4. `stamp-baseline`（正式機）：`uv run python scripts/db_migrate.py stamp-baseline --yes-this-database`，只寫入版本表，不改任何資料表；再用 `current` 確認為 `0001_baseline`。
+4. `stamp-baseline`（正式機）：用下一節的形式執行 `scripts/db_migrate.py stamp-baseline --yes-this-database`，只寫入版本表，不改任何資料表；再用 `current` 確認為 `0001_baseline`。
+
+## 在正式機執行 scripts/ 指令
+
+人工 shell 不能用 `set -a; . /etc/xingyubot/env` 載入環境檔：bash 會去掉值裡的雙引號、展開 `$`，同一個檔案 systemd 讀得到、shell 讀不到。`DASHBOARD_ALLOWED_ORIGINS=["https://a.example"]` 會變成 `[https://a.example]`，清單欄位解析失敗，密碼含 `$` 時還會被悄悄改掉。一律讓 systemd 解析同一個檔案，並以服務使用者執行：
+
+```sh
+sudo systemd-run --pty --wait --uid=<服務使用者> \
+  -p EnvironmentFile=/etc/xingyubot/env -p WorkingDirectory=<暫存目錄> \
+  -E APP_ENV=production <暫存目錄>/.venv/bin/python scripts/db_migrate.py current
+```
+
+- `--pty` 必須有：seed 腳本與寫入類子指令要在 TTY 輸入庫名確認，沒有 TTY 會拒絕執行。
+- 一律用暫存目錄的 `.venv/bin/python`，不用 `uv run`：環境檔若設了 `UV_PROJECT_ENVIRONMENT`（`run_main.sh` 支援），載入後的 `uv` 指令會動到正式 venv。`uv sync` 在載入環境檔之前、以乾淨的環境執行。
+- 暫存目錄是以服務使用者另 `git clone` 的獨立複本，不用 `git worktree add`：worktree 會在正式 repo 的 `.git` 留下檔案，若由別的帳號建立，服務帳號之後寫不進去，`ExecStartPre` 的 `git pull` 會失敗，服務起不來。
+
+本文其他地方的 `uv run python scripts/...` 是本機與暫時資料庫的寫法，不要用在正式機。
 
 ## 環境與啟動檢查
 
