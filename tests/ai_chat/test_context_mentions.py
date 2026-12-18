@@ -8,8 +8,8 @@ import pytest
 
 from tests.ai_chat.fakes import make_channel, make_guild, make_member, make_message
 
-CHANNEL_ID = 111111111111111111
-ROLE_ID = 222222222222222222
+CHANNEL_ID = 9190000000000014
+ROLE_ID = 9190000000000015
 
 
 @pytest.fixture

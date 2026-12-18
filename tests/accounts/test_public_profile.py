@@ -53,7 +53,7 @@ def put_settings(client, enabled=True, sections=()):
     )
 
 
-def get_public(visitor, name="willy"):
+def get_public(visitor, name="alice"):
     return visitor.get(f"/dashboard/public/{name}")
 
 

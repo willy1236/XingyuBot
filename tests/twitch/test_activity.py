@@ -29,7 +29,7 @@ from starlib.twitch_event_responses import default_response
 
 NOW = datetime.now(UTC)
 DELIVERY = Delivery(redelivered=False)
-TWITCH_ID = "900000000000000003"
+TWITCH_ID = "9190000000000058"
 
 
 @pytest.fixture

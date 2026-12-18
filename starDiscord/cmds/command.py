@@ -46,7 +46,7 @@ bet_option = ChoiceList.set("bet_option")
 position_option = ChoiceList.set("position_option")
 party_option = ChoiceList.set("party_option")
 
-trpg_plot_start = [OptionChoice(name="劇情開始：米爾（威立）", value=1)]
+trpg_plot_start = [OptionChoice(name="劇情開始：米爾", value=1)]
 
 
 async def trpg_plot_autocomplete(ctx: discord.AutocompleteContext):

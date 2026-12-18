@@ -35,5 +35,5 @@ print(user)
 # print(f"User: {user.name}, ID: {user.id}")
 # print(f"Posts: {user.posts}")  # 會輸出 Alice 的所有貼文
 
-# user = sqldb.get_dcuser_test_session(419131103836635136)
+# user = sqldb.get_dcuser_test_session(9190000000000102)
 # print(user.discord_id)

@@ -16,13 +16,13 @@ def test_twitch_login_is_twitch_account():
 
 def test_domalyze_login_with_discord_is_discord_account():
     info = SessionInfo(
-        "s", "111", "Some One", None, account_id=ACCOUNT_ID, account_username="willy", login_method="domalyze"
+        "s", "111", "Some One", None, account_id=ACCOUNT_ID, account_username="alice", login_method="domalyze"
     )
     assert audit_actor(info) == AuditActor("discord", "111", "Some One")
 
 
 def test_domalyze_login_without_discord_is_domalyze_account():
     info = SessionInfo(
-        "s", None, "willy", None, account_id=ACCOUNT_ID, account_username="willy", login_method="domalyze"
+        "s", None, "alice", None, account_id=ACCOUNT_ID, account_username="alice", login_method="domalyze"
     )
-    assert audit_actor(info) == AuditActor("domalyze", str(ACCOUNT_ID), "willy")
+    assert audit_actor(info) == AuditActor("domalyze", str(ACCOUNT_ID), "alice")

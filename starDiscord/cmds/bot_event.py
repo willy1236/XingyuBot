@@ -58,18 +58,6 @@ def check_registration(member: discord.Member):
     return earlest_guildid
 
 
-def check_event_stage(vc: discord.VoiceState):
-    return vc.channel and vc.channel.category and vc.channel.category.id == 1097158160709591130
-
-
-def get_playing_ow2(member: discord.Member):
-    if member.voice.channel.id != 703617778095095958:
-        for activity in member.activities:
-            if activity.name == "Overwatch 2":
-                return True
-    return False
-
-
 def get_guildid(before: discord.VoiceState, after: discord.VoiceState):
     if before.channel:
         return before.channel.guild.id
@@ -335,22 +323,6 @@ class event(Cog_Extension):
             # elif word in keywords:
             #     await message.reply(keywords[word])
 
-    # @commands.Cog.listener()
-    # async def on_raw_reaction_add(self, payload):
-    #     if payload.message_id == 640679249245634635:
-    #         if str(payload.emoji) == '🍍':
-    #             channel = self.bot.get_channel(706810474326655026)
-    #             user = self.bot.get_user(payload.user_id)
-    #             await channel.set_permissions(user,view_channel=True,reason='身分組選擇:加入')
-
-    # @commands.Cog.listener()
-    # async def on_raw_reaction_remove(self, payload):
-    #     if payload.message_id == 640679249245634635:
-    #         if str(payload.emoji) == '🍍':
-    #             channel = self.bot.get_channel(706810474326655026)
-    #             user = self.bot.get_user(payload.user_id)
-    #             await channel.set_permissions(user,overwrite=None,reason='身分組選擇:退出')
-
     @commands.Cog.listener("on_voice_state_update")
     async def dynamic_room_trigger(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
         # 動態語音
@@ -503,27 +475,6 @@ class event(Cog_Extension):
                 return
             await log_channel.send(embed=embed)
 
-        # 舞台發言
-        # if check_event_stage(before) or check_event_stage(after):
-        #     kp_user = self.bot.get_guild(613747262291443742).get_member(713748326377455676)
-        #     #調查員、特許證舞台發言
-        #     if after.suppress and after.channel and ( user.get_role(1126820808761819197) or (user.get_role(1130849778264195104) and not kp_user in after.channel.members) ):
-        #         await user.request_to_speak()
-        #         await asyncio.sleep(0.5)
-
-        #     if user == kp_user and before.channel != after.channel:
-        #         if after.channel:
-        #             for member in after.channel.members:
-        #                 if not member.voice.suppress and not member.get_role(1126820808761819197):
-        #                     await member.edit(suppress=True)
-        #                     await asyncio.sleep(0.5)
-
-        #         if before.channel:
-        #             for member in before.channel.members:
-        #                 if member.voice.suppress and member.get_role(1126820808761819197):
-        #                     await member.request_to_speak()
-        #                     await asyncio.sleep(0.5)
-
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
         if debug_mode:
@@ -641,21 +592,6 @@ class event(Cog_Extension):
             role = member.get_role(rule.role_id)
             if role:
                 await member.remove_roles(role)
-
-    # @commands.Cog.listener()
-    # async def on_presence_update(self,before:discord.Member, after:discord.Member):
-    #     if not after.bot and after.guild.id in main_guilds  and after.activities and after.voice:
-    #         if get_playing_ow2(after):
-    #             list = []
-    #             channel = self.bot.get_channel(703617778095095958)
-    #             for member in after.voice.channel.members:
-    #                 if get_playing_ow2(member):
-    #                     list.append(member)
-
-    #             if len(list) >= 2 or (len(channel.members) >= 2 and list):
-    #                 for member in list:
-    #                     await member.move_to(channel)
-    #                     await asyncio.sleep(0.5)
 
     @commands.Cog.listener()
     async def on_audit_log_entry(self, entry: discord.AuditLogEntry):

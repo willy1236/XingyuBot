@@ -155,7 +155,7 @@ class TestPut:
         assert entry.after == {"guild_id": str(GUILD_ID), "channel_id": str(OK_CHANNEL)}
 
     def test_snowflake_ids_above_2_53_survive(self, repo, dashboard_env, modules, monkeypatch, discord_env):
-        big_guild, big_channel = 566533708371329026, 566533708371329027
+        big_guild, big_channel = 9190000000000021, 9190000000000022
         big = guild(big_guild, "大 ID", channel_ids=(OK_CHANNEL,))
         big.channels = [channel(big_channel, "general")]
         big.get_channel = {big_channel: big.channels[0]}.get

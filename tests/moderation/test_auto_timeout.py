@@ -16,10 +16,10 @@ from starlib.database import GuildSetting, UserModerate, WarningType
 from starlib.moderation import punish, register_after_warning
 from starlib.utils import nowtz
 
-GUILD_ID = 910000000000000001
-TARGET = 910000000000000002
-BOT_ID = 910000000000000003
-ADMIN = SimpleNamespace(id=910000000000000004, name="admin", mention="<@admin>")
+GUILD_ID = 9190000000000027
+TARGET = 9190000000000053
+BOT_ID = 9190000000000054
+ADMIN = SimpleNamespace(id=9190000000000055, name="admin", mention="<@admin>")
 
 
 def run(coro):

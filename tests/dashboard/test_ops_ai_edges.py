@@ -18,9 +18,9 @@ from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_sessi
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 BASE = "/dashboard/ops/ai"
-GUILD = 910000000000000001
-TEXT, VOICE, STAGE, FORUM, CATEGORY = (920000000000000001 + i for i in range(5))
-USER = 930000000000000001
+GUILD = 9190000000000027
+TEXT, VOICE, STAGE, FORUM, CATEGORY = (9190000000000020 + i for i in range(5))
+USER = 9190000000000023
 
 
 def client_for(session_id: str) -> TestClient:

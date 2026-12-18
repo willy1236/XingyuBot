@@ -9,7 +9,7 @@ from twitchAPI.type import EventSubSubscriptionError
 
 from starServer.twitch_bot import channels, state
 
-TWITCH_ID = 900000000000000001
+TWITCH_ID = 9190000000000044
 BASE = set(channels.BASE_EVENTS)
 MOD = set(channels.MOD_EVENTS)
 

@@ -395,7 +395,6 @@ class task(Cog_Extension):
                     jitter=240,
                     max_instances=1,
                 )
-                # scheduler.add_job(self.new_years_eve_task, CronTrigger(month=1, day=1, hour=0, minute=0, second=0), misfire_grace_time=60)
 
         # 抽獎
         for giveaway in sclient.sqldb.get_active_giveaways():
@@ -730,15 +729,6 @@ class task(Cog_Extension):
             log.warning("生日訊息頻道不存在", extra={"guild_id": guild_id, "channel_id": birthday.channel_id})
             return
         await channel.send(birthday.message)  # type: ignore[union-attr]
-
-    async def new_years_eve_task(self):
-        channel = self.bot.get_channel(643764975663448064)
-        assert channel, "Channel not found"
-        msg = await channel.send(
-            "新的一年 祝大家新年快樂~🎉\n來自快樂營的2025新年轟炸 @everyone ",
-            allowed_mentions=discord.AllowedMentions(everyone=True),
-        )
-        await msg.add_reaction("🎉")
 
 
 async def refresh_yt_push():

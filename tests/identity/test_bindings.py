@@ -56,7 +56,7 @@ GAME = game_cog.system_game
 
 
 class FakeCtx:
-    def __init__(self, discord_id: int = 900000000000000002):
+    def __init__(self, discord_id: int = 9190000000000045):
         self.author = SimpleNamespace(id=discord_id, mention=f"<@{discord_id}>")
         self.responses: list[SimpleNamespace] = []
 

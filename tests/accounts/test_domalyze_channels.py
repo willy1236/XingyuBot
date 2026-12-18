@@ -238,7 +238,7 @@ class TestPersonalOverview:
 
         assert r.status_code == 200
         body = r.json()
-        assert (body["account"], body["partial"], body["discords"]) == ({"username": "willy"}, False, [])
+        assert (body["account"], body["partial"], body["discords"]) == ({"username": "alice"}, False, [])
         assert [(ch["id"], ch["name"], ch["state"]) for ch in body["channels"]] == [
             (str(CHANNEL_A), "Alpha", "inactive")
         ]
