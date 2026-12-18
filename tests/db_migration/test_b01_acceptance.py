@@ -81,7 +81,8 @@ def test_schema_signature_偵測_CHECK_預設值與索引的差異_且不受版�
 def test_未追蹤的正式型資料庫_stamp_baseline_後_upgrade_只跑_baseline_之後的_migration_且資料不變(empty_db):
     from migrations import BASELINE_REVISION, head_revision
 
-    _ok(h.migrate(empty_db, "upgrade"))
+    # 正式機的既有結構就是 baseline；head 之後的 migration 要由 stamp-baseline 後的 upgrade 建立
+    _ok(h.migrate(empty_db, "upgrade", BASELINE_REVISION))
     seed.prepare(SimpleNamespace(engine=empty_db.engine))
     empty_db.add(*[GuildSetting(guild_id=gid, auto_timeout_enabled=True) for gid in FAKE_GUILD_IDS])
 
@@ -100,7 +101,8 @@ def test_未追蹤的正式型資料庫_stamp_baseline_後_upgrade_只跑_baseli
         assert h.current_versions(empty_db.engine) == [probe]
         assert h.table_exists(empty_db.engine, "public.b01_probe_after_baseline")
 
-    assert h.snapshot(empty_db.engine, exclude=frozenset({"public.b01_probe_after_baseline"})) == before
+    after = h.snapshot(empty_db.engine, exclude=frozenset({"public.b01_probe_after_baseline"}))
+    assert {table: rows for table, rows in after.items() if table in before} == before
 
 
 def test_空資料庫_stamp_baseline_被拒絕並指向_upgrade_且不留版本表(empty_db):
