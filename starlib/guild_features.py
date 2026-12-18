@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -59,6 +60,13 @@ class KeywordGuard:
     strict_role_ids: frozenset[int]
     warning_text: str
     timeout_reason: str
+
+    def violated_by(self, content: str, has_role: Callable[[int], object]) -> bool:
+        """豁免身分組優先，其次嚴格身分組改用較寬的規則，其餘用基本規則。`has_role(role_id)` 回傳真值代表成員有該身分組。"""
+        if any(has_role(role_id) for role_id in self.exempt_role_ids):
+            return False
+        strict = any(has_role(role_id) for role_id in self.strict_role_ids)
+        return (self.strict_pattern if strict else self.pattern).search(content) is not None
 
 
 @dataclass(frozen=True, slots=True)
