@@ -48,7 +48,7 @@ sudo systemd-run --pty --wait --uid=<服務使用者> \
   -E APP_ENV=production <暫存目錄>/.venv/bin/python scripts/db_migrate.py current
 ```
 
-- `--pty` 必須有：seed 腳本與寫入類子指令要在 TTY 輸入庫名確認，沒有 TTY 會拒絕執行。
+- `--pty` 必須有：seed 腳本寫入前要在 TTY 輸入庫名確認，沒有 TTY 會拒絕執行。`db_migrate.py` 的寫入子指令（`upgrade`、`stamp-baseline`）改用 `--yes-this-database` 旗標確認。
 - 一律用暫存目錄的 `.venv/bin/python`，不用 `uv run`：環境檔若設了 `UV_PROJECT_ENVIRONMENT`（`run_main.sh` 支援），載入後的 `uv` 指令會動到正式 venv。`uv sync` 在載入環境檔之前、以乾淨的環境執行。
 - 暫存目錄是以服務使用者另 `git clone` 的獨立複本，不用 `git worktree add`：worktree 會在正式 repo 的 `.git` 留下檔案，若由別的帳號建立，服務帳號之後寫不進去，`ExecStartPre` 的 `git pull` 會失敗，服務起不來。
 

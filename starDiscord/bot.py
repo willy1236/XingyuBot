@@ -49,11 +49,9 @@ def _truncate(text: str, limit: int = 1000) -> str:
 
 
 def _command_mention(bot: discord.Bot, name: str) -> str:
-    """已註冊指令的可點擊提及；指令不存在或還沒同步出 ID 時退回純文字。"""
+    """已註冊指令的可點擊提及；指令不存在時退回純文字。"""
     command = bot.get_application_command(name)
-    mention = command.mention if command else None
-    # 指令還沒同步時沒有 ID，mention 會是 `</name:None>`，點不到
-    return mention if mention and not mention.endswith(":None>") else f"/{name}"
+    return command.mention if command else f"/{name}"
 
 
 class DiscordBot(discord.Bot):

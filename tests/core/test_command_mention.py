@@ -1,4 +1,4 @@
-"""指令提及：只有同步過、有 ID 的指令才輸出可點擊的格式，其餘退回純文字。"""
+"""指令提及：已註冊的指令輸出可點擊的格式，不存在的退回純文字。"""
 
 from types import SimpleNamespace
 
@@ -11,10 +11,9 @@ from starDiscord.bot import _command_mention
     ("command", "expected"),
     [
         (SimpleNamespace(mention="</help:9100000000000701>"), "</help:9100000000000701>"),
-        (SimpleNamespace(mention="</help:None>"), "/help"),
         (None, "/help"),
     ],
-    ids=["synced", "not-synced", "not-registered"],
+    ids=["registered", "not-registered"],
 )
 def test_command_mention(command, expected):
     bot = SimpleNamespace(get_application_command=lambda name: command)
