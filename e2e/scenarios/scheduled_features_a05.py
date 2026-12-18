@@ -111,9 +111,9 @@ def two_birthday_rows_register_two_jobs_with_own_schedule(ctx: Ctx) -> None:
         _, jobs = _restart_with_jobs(ctx)
         birthday_jobs = [job for job_id, job in jobs.items() if "birthday" in job_id]
         ctx.expect(len(birthday_jobs), 2, "每一列各一個生日任務")
-        times = sorted(_trigger_time(job).items() for job in birthday_jobs)
+        times = sorted(tuple(_trigger_time(job).items()) for job in birthday_jobs)
         expected = sorted(
-            {"month": str(r["month"]), "day": str(r["day"]), "hour": str(r["hour"]), "minute": str(r["minute"])}.items()
+            (("month", str(r["month"])), ("day", str(r["day"])), ("hour", str(r["hour"])), ("minute", str(r["minute"])))
             for r in BIRTHDAYS.values()
         )
         ctx.expect(times, expected, "各任務使用自己那一列的月日時分")
