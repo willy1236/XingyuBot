@@ -25,14 +25,14 @@ SIXTEEN_RE = re.compile(rb"(?<![0-9])[0-9]{16}(?![0-9])")
 
 
 def tracked_files() -> list[Path]:
-    out = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
-    ).stdout
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
     names = [n for n in out.decode().split("\0") if n and n != "uv.lock"]
     return [ROOT / n for n in names if (ROOT / n).is_file()]
 
 
-def find_violations(files: list[Path], pattern: re.Pattern[bytes], allowed: set[str], *, must_start: str = "") -> list[str]:
+def find_violations(
+    files: list[Path], pattern: re.Pattern[bytes], allowed: set[str], *, must_start: str = ""
+) -> list[str]:
     hits = []
     for path in files:
         data = path.read_bytes()
@@ -59,8 +59,8 @@ def test_fake_ids_in_tests_and_e2e_are_16_digit_91_series():
 @pytest.mark.parametrize(
     "text, expect_hit",
     [
-        (b"id = 910000000000000001", True),  # 18 位
-        (b"id = 910000000000000000001", False),  # 21 位不在 17～20 位的規則內
+        (b"id = 91" + b"0" * 16, True),  # 18 位，執行時組出，檔案本身不含長位數
+        (b"id = 91" + b"0" * 19, False),  # 21 位不在 17～20 位的規則內
         (b"id = 9223372036854775807", False),  # 允許的 bigint 上限
         (b"id = 9100000000000001", False),  # 16 位不屬於這條規則
     ],

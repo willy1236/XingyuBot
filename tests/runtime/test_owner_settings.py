@@ -174,7 +174,7 @@ def test_drive_help_names_the_maintainer_only_when_configured():
         h.child_env(None, MAINTAINER_NAME="測試維護者"),
     )
     h.snippet(
-        _INFO_SHARE + "assert '請使用/drive' in text and '或洽' not in text, text",
+        _INFO_SHARE + "assert '請使用/drive' in text and '或洽' not in text and '測試維護者' not in text, text",
         h.child_env(None, MAINTAINER_NAME=None),
     )
 
