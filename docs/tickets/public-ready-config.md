@@ -90,7 +90,7 @@
 | 1 | B-01 | 實作完成 | [共用] 維護者能用 migration 追蹤 schema 變更，正式機以 baseline 標成起點不重建表 | 無 | A | 地基卡 |
 | 2 | A-01 | 實作完成 | 擁有者、署名、悄悄話頻道、人數紀錄與彩蛋改由環境變數提供；主伺服器設定為空也不出錯 | 無 | A | 含自己用到的 E2E 能力 |
 | 3 | B-02 | 實作完成 | 部署與測試只認 migration：程式啟動只檢查版本，測試保證 model 與 migration 一致 | B-01 | B | |
-| 4 | E-01 | 未完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
+| 4 | E-01 | 實作完成 | [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料 | A-01 | B | A-03、A-04 依賴 |
 | 5 | A-02 | 未完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
 | 6 | A-03 | 未完成 | 任何有設定的伺服器能用關鍵字防制與暱稱身分組 | A-02、E-01 | C | |
 | 7 | A-04 | 未完成 | 任何有設定的伺服器能用分隔線、`/role count default` 名單與懲戒集中營 | A-02、E-01 | C | |
@@ -265,6 +265,12 @@ flowchart LR
 
 ### E-01 [共用] E2E 能支援指令註冊紀錄、使用者右鍵指令、私訊指令、語音狀態、成員更新與固定資料
 
+**進度**：實作完成（2026-12-18）
+- commit：`badb346e`、`7f343b13`。
+- 驗證：E-01 八條情境通過，無瀏覽器 E2E 通過 38 條，略過 3 條。
+- 續做：有隔離 Redis 後，設定 `E2E_REDIS_URL` 並重跑無瀏覽器 E2E。
+- 未驗：`eventsub_stream_online`、`eventsub_invalid_signature`、`eventsub_raid_chat` 需要隔離 Redis。
+
 **使用者價值**：A-03、A-04、A-07 的驗收主要是 E2E，都要用到假 Discord 目前沒有的能力。集中在這一張卡，這幾張卡才不會同時改 `fake_discord.py`、`fakes.py` 而互相衝突。
 
 **範圍**
@@ -272,13 +278,13 @@ flowchart LR
 - 不包含：A-01 已加的成員加入、審核紀錄、擁有者成員、空 `HAPPYCAMP_GUILD`；A-02 的設定列寫入輔助（`e2e/guild_features.py`，A-02 才有資料表）；任何功能行為。
 
 **驗收條件**
-- [ ] 【E2E】新增的情境檔不必在任何地方登記就會被執行：`e2e/scenarios/__init__.py` 的 `load_all()` 自動載入該目錄下所有模組（現況逐一列出模組名稱，新檔沒列就不會跑，E2E 仍是綠燈）。
-- [ ] 【E2E】`sync_commands()` 之後，`registered_commands(None)` 與 `registered_commands(guild_id)` 分別列出全域與該伺服器註冊的指令名稱；測試用一個已知的 `guild_ids` 指令與一個全域指令驗證。因為 `e2e/runner.py` 固定 `DEBUG_GUILDS=[]`（A-01），結果不受本機設定影響。
-- [ ] 【E2E】`invoke_user_command` 送出的互動是使用者右鍵指令（type 2），bot 回覆被記下來，可由 `Reply` 讀取。
-- [ ] 【E2E】`MemberSpec.voice_channel_id` 設值的成員，在 bot 內的 `member.voice.channel` 是該頻道；bot 對該成員 `move_to` 時，`rest_calls` 內有一筆移動紀錄。
-- [ ] 【E2E】`update_member` 改暱稱後，bot 的 `on_member_update` 收到 `before.nick` 與 `after.nick` 不同的事件。
-- [ ] 【E2E】`update_member(roles=…)` 之後，該成員下一則訊息事件帶的身分組仍是更新後的內容，`FakeDiscord.restart()` 之後也一樣（結果保留在假資料，不只是送出一次事件）。
-- [ ] 【E2E】`invoke_command` 以私訊形式叫用（沒有 `guild_id`、沒有 `member`），bot 的處理函式拿到 `ctx.guild_id is None`。
+- [x] 【E2E】新增的情境檔不必在任何地方登記就會被執行：`e2e/scenarios/__init__.py` 的 `load_all()` 自動載入該目錄下所有模組（現況逐一列出模組名稱，新檔沒列就不會跑，E2E 仍是綠燈）。
+- [x] 【E2E】`sync_commands()` 之後，`registered_commands(None)` 與 `registered_commands(guild_id)` 分別列出全域與該伺服器註冊的指令名稱；測試用一個已知的 `guild_ids` 指令與一個全域指令驗證。因為 `e2e/runner.py` 固定 `DEBUG_GUILDS=[]`（A-01），結果不受本機設定影響。
+- [x] 【E2E】`invoke_user_command` 送出的互動是使用者右鍵指令（type 2），bot 回覆被記下來，可由 `Reply` 讀取。
+- [x] 【E2E】`MemberSpec.voice_channel_id` 設值的成員，在 bot 內的 `member.voice.channel` 是該頻道；bot 對該成員 `move_to` 時，`FakeDiscord.requests` 內有一筆移動紀錄。
+- [x] 【E2E】`update_member` 改暱稱後，bot 的 `on_member_update` 收到 `before.nick` 與 `after.nick` 不同的事件。
+- [x] 【E2E】`update_member(roles=…)` 之後，該成員下一則訊息事件帶的身分組仍是更新後的內容，`FakeDiscord.restart()` 之後也一樣（結果保留在假資料，不只是送出一次事件）。
+- [x] 【E2E】`invoke_command` 以私訊形式叫用（沒有 `guild_id`、沒有 `member`），bot 的處理函式拿到 `ctx.guild_id is None`。
 - [ ] 【E2E】固定資料齊備：下面「介面」列出的成員、身分組、頻道與語音狀態常數可直接使用；加入後原有的全部 E2E 情境仍通過（回歸檢查，因為新成員會影響依人數或名單的斷言）。
 
 **實作設計**
@@ -286,7 +292,7 @@ flowchart LR
   - `FakeDiscord.sync_commands() -> None`：在 bot 的事件迴圈上呼叫 `bot.sync_commands()`；`auto_sync_commands` 維持關閉（`fake_discord.py:184`），不自動同步。假 REST 新增 `PUT` 與 `GET` 的 `/applications/{id}/commands` 與 `/applications/{id}/guilds/{gid}/commands`，回傳加上假 ID 的指令列表。
   - `FakeDiscord.registered_commands(guild_id: int | None) -> frozenset[str]`：`None` 是全域，其他是該伺服器；回傳最近一次同步的結果。
   - `FakeDiscord.invoke_user_command(name: str, *, guild_id: int, channel_id: int, invoker_id: int, target_id: int) -> Reply`：類似既有的 `_command`（固定送 `type: 1`），這個送 `type: 2` 與 `target_id`。
-  - `MemberSpec.voice_channel_id: int | None = None`：建立伺服器時寫進 `voice_states`（現況固定空）；成員移動的假 REST 回應使用既有的 `RestCall` 記錄（`rest_calls`）。
+  - `MemberSpec.voice_channel_id: int | None = None`：建立伺服器時寫進 `voice_states`（現況固定空）；成員移動的假 REST 呼叫使用既有的 `RestCall` 記錄（`FakeDiscord.requests`）。
   - `FakeDiscord.update_member(guild_id: int, user_id: int, *, nick: str | None = ..., roles: list[int] | None = None) -> None`：派送 `GUILD_MEMBER_UPDATE`，等監聽器跑完才返回，做法同 `track_message`。結果要寫回假資料：後續訊息事件帶的成員身分組來自 `_member_payload`，不是 bot 的快取，只送事件而不更新假資料，下一則訊息會把身分組蓋回去；`restart()` 之後也要保留。
   - 私訊指令：把既有叫用指令的方法（`_command`）公開成 `FakeDiscord.invoke_command(..., guild_id: int | None)`，`guild_id=None` 時送出沒有 `guild_id` 與 `member` 的互動（現況 `_interaction` 固定帶 `guild_id` 與 `member`，`fake_discord.py:662`）。A-07 的私訊情境用它。
   - 固定資料（`e2e/fakes.py` 的 `default_guilds()`，常數名稱由實作者定，下面是需要的內容；擁有者成員由 A-01 提供）：
@@ -301,6 +307,9 @@ flowchart LR
 **風險 / 實作注意**
 - `sync_commands()` 對 py-cord 內部的呼叫順序要實測；若 `GET` 之外還有其他必要路徑，假 REST 對未支援的路徑回 404（`fake_discord.py` 現況），照需要補。
 - 依 `docs/testing-strategy.md` 的規則，E2E 假服務只連 127.0.0.1，這張卡不能破壞這個保證。
+- 成員移動紀錄沿用 `FakeDiscord.requests`，既有情境與 E-01 鎖定驗收皆從此讀取 `RestCall`。
+- A-03 可用跨伺服器成員 `FRIEND`、`ROLE_KEYWORD_EXEMPT`、`ROLE_KEYWORD_STRICT`、`ROLE_NICKNAME` 與主伺服器管理紀錄頻道 `OTHER_CHANNEL_MOD_LOG`。
+- A-04 可用 `ROLE_DIVIDER`、`ROLE_JAIL`、`OTHER_CHANNEL_MOD_LOG`、`OTHER_VOICE_LOBBY` 與 `OTHER_VOICE_JAIL`；`FRIEND` 初始位於 `OTHER_VOICE_LOBBY`。
 
 ### A-02 [共用] 伺服器功能設定表、載入模組與寫入腳本
 
