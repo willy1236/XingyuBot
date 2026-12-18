@@ -91,7 +91,7 @@ class command(Cog_Extension):
 
     @staticmethod
     def _divider_id(guild: discord.Guild) -> int | None:
-        """主伺服器設定的分隔線身分組 ID；沒有設定列，或身分組已不在伺服器內時為 None。"""
+        """該伺服器設定的分隔線身分組 ID；伺服器沒有設定列，或身分組已不在伺服器內時為 None。"""
         divider_id = guild_features.role_divider(guild.id)
         return divider_id if divider_id is not None and guild.get_role(divider_id) else None
 

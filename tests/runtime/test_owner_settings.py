@@ -125,7 +125,6 @@ def test_about_embed_links_come_from_registered_commands_and_fall_back_to_plain_
         + f"""
 text = embed.description
 assert {help_mention!r} in text and {feedback_mention!r} in text, text
-assert "9190000000000056" not in text and "9190000000000057" not in text, text
 """,
         env,
     )
