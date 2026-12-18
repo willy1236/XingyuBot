@@ -94,7 +94,7 @@
 | 5 | A-02 | 實作完成 | [共用] 伺服器功能設定表、載入模組與寫入腳本 | B-02、A-01 | — | A-03～A-07 依賴 |
 | 6 | A-03 | 實作完成 | 任何有設定的伺服器能用關鍵字防制與暱稱身分組 | A-02、E-01 | C | |
 | 7 | A-04 | 實作完成 | 任何有設定的伺服器能用分隔線、`/role count default` 名單與懲戒集中營 | A-02、E-01 | C | |
-| 8 | A-05 | 未完成 | 生日訊息、人數紀錄、悄悄話轉發與彩蛋沒設定就關閉 | A-02、A-03 | — | 與 A-03 都改 `bot_event.py` |
+| 8 | A-05 | 實作完成 | 生日訊息、人數紀錄、悄悄話轉發與彩蛋沒設定就關閉 | A-02、A-03 | — | 與 A-03 都改 `bot_event.py` |
 | 9 | A-07 | 實作完成 | 只有主伺服器能在 `/info vpn` 看到私人網路內容 | A-02、E-01 | C | 沒有其他卡依賴它；與 A-01 同改 `help.py` 的不同位置 |
 | 10 | A-06 | 未完成 | repo 內不含真實 ID，死碼移除 | A-03、A-04、A-05 | — | 不依賴 A-07 |
 
@@ -488,6 +488,12 @@ flowchart LR
 - 前端：無。
 
 **依賴**：A-02（生日設定列）、A-03（同改 `bot_event.py`）。
+
+**進度**：實作完成（2026-12-18），一項驗收測試待修
+- 程式：`task.py` 每個生日設定列排一個 `birthday_{guild_id}` 任務、人數紀錄只看 `USER_COUNT_RECORDING`；`birthday_task(guild_id)` 讀設定列，頻道或設定列不存在時 `log.warning` 後 return；`twitch_notify.py` 移除 `DEFAULT_TWITCH_CHANNEL`，悄悄話只發到 `TWITCH_WHISPER_CHANNEL_ID`；`bot_event.py` 彩蛋要兩個鍵都有才回應，帳號不在快取時記 warning，說明文字的指令連結改成純文字。
+- 驗收：`a05/` 11 個情境中 10 個通過。`two_birthday_rows_register_two_jobs_with_own_schedule` 以排程器 `get_jobs()` 的順序（依下次執行時間）比對預期順序，結果隨日期變動，12 月到隔年 3 月初會失敗，需改成與順序無關的比對。
+- 悄悄話整條接線（假 IRC、twitch_main、Redis、Discord）的情境 `e2e/scenarios/scheduled_features_whisper_redis.py`（`requires_redis`）已補上，沒有 `E2E_REDIS_URL` 時略過，尚未實際執行。
+- 未驗：【人工】維護者在正式機設定後，生日、人數紀錄、悄悄話與彩蛋與現況一致。
 
 **風險 / 實作注意**
 - 現況的 bot 帳號條件也同時避免了「測試用 bot 共用資料庫時重複發生日訊息」。改成設定列之後，這個保護來自「本機開發資料庫與正式機是不同的 instance，沒有設定列」；若有人把測試 bot 指到正式資料庫，會發出重複的生日訊息。部署手冊註明。
