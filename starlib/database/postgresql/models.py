@@ -1073,6 +1073,109 @@ class GuildInternalConfig(GuildsSchema, table=True):
     enable_mcserver: bool = Field(sa_column=Column(Boolean, default=False))
 
 
+# 以下 8 張是伺服器功能設定：列存在才代表該伺服器啟用該功能，欄位一律必填，所以開了功能卻缺 ID 或缺文字寫不進資料庫。
+# 讀取與寫入見 `starlib/guild_features.py`、`scripts/seed_guild_features.py`。
+
+
+class KeywordGuardRow(GuildsSchema, table=True):
+    __tablename__ = "keyword_guard"
+    __table_args__ = (
+        CheckConstraint("pattern <> ''", name="ck_keyword_guard_pattern"),
+        CheckConstraint("strict_pattern <> ''", name="ck_keyword_guard_strict_pattern"),
+        CheckConstraint("warning_text <> ''", name="ck_keyword_guard_warning_text"),
+        CheckConstraint("timeout_reason <> ''", name="ck_keyword_guard_timeout_reason"),
+        {**GuildsSchema.__table_args__},
+    )
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    pattern: str = Field(sa_column=Column(Text, nullable=False))
+    strict_pattern: str = Field(sa_column=Column(Text, nullable=False))
+    warning_text: str = Field(sa_column=Column(Text, nullable=False))
+    timeout_reason: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class KeywordGuardRoleRow(GuildsSchema, table=True):
+    __tablename__ = "keyword_guard_role"
+    __table_args__ = (
+        CheckConstraint("mode IN ('exempt', 'strict')", name="ck_keyword_guard_role_mode"),
+        {**GuildsSchema.__table_args__},
+    )
+
+    guild_id: int = Field(
+        sa_column=Column(BigInteger, ForeignKey("guilds.keyword_guard.guild_id", ondelete="CASCADE"), primary_key=True)
+    )
+    role_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    mode: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class NicknameRoleRow(GuildsSchema, table=True):
+    __tablename__ = "nickname_role"
+    __table_args__ = (
+        CheckConstraint("pattern <> ''", name="ck_nickname_role_pattern"),
+        {**GuildsSchema.__table_args__},
+    )
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    role_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    pattern: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class RoleDividerRow(GuildsSchema, table=True):
+    __tablename__ = "role_divider"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    role_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+
+
+class JailConfigRow(GuildsSchema, table=True):
+    __tablename__ = "jail_config"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    role_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    log_channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    jail_channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+
+
+class RoleCountDefaultUserRow(GuildsSchema, table=True):
+    __tablename__ = "role_count_default_user"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+
+
+class BirthdayMessageRow(GuildsSchema, table=True):
+    """生日是每年重複的月日、沒有年份，所以時間欄位用 smallint 而不用 timestamp。"""
+
+    __tablename__ = "birthday_message"
+    __table_args__ = (
+        CheckConstraint("month BETWEEN 1 AND 12", name="ck_birthday_message_month"),
+        CheckConstraint("day BETWEEN 1 AND 31", name="ck_birthday_message_day"),
+        CheckConstraint("hour BETWEEN 0 AND 23", name="ck_birthday_message_hour"),
+        CheckConstraint("minute BETWEEN 0 AND 59", name="ck_birthday_message_minute"),
+        CheckConstraint("message <> ''", name="ck_birthday_message_message"),
+        {**GuildsSchema.__table_args__},
+    )
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    channel_id: int = Field(sa_column=Column(BigInteger, nullable=False))
+    month: int = Field(sa_column=Column(SmallInteger, nullable=False))
+    day: int = Field(sa_column=Column(SmallInteger, nullable=False))
+    hour: int = Field(sa_column=Column(SmallInteger, nullable=False))
+    minute: int = Field(sa_column=Column(SmallInteger, nullable=False))
+    message: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class InfoVpnRow(GuildsSchema, table=True):
+    __tablename__ = "info_vpn"
+    __table_args__ = (
+        CheckConstraint("content <> ''", name="ck_info_vpn_content"),
+        {**GuildsSchema.__table_args__},
+    )
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    content: str = Field(sa_column=Column(Text, nullable=False))
+
+
 class BotRuntimeConfig(BasicSchema, table=True):
     __tablename__ = "bot_runtime_config"
 

@@ -222,6 +222,8 @@ def init(
         _check_required_credentials(entry, db)
         _state.configured = _load_configured(entry, db)
         instance.load_database_lists(db)
+        if entry in (Entry.DISCORD, Entry.TEST):
+            _load_guild_features(entry, db)
         db.release_session()
     except StartupError as exc:
         _state.configured = None
@@ -412,6 +414,15 @@ def _load_configured(entry: Entry, db: SQLRepository) -> frozenset[tuple[int, in
     if missing and entry in (Entry.DISCORD, Entry.TWITCH):
         log.warning("缺少憑證，以下功能已關閉：%s", "；".join(f"{c.name}（{c.features}）" for c in missing))
     return frozenset(configured)
+
+
+def _load_guild_features(entry: Entry, db: SQLRepository) -> None:
+    """設定表建好但還沒寫入設定列時，所有社群功能靜默關閉，所以把啟用清單寫進 log 讓維護者看得出來。"""
+    from . import guild_features
+
+    guild_features.load(db)
+    if entry is Entry.DISCORD:
+        log.info(guild_features.describe())
 
 
 def _reset() -> None:
