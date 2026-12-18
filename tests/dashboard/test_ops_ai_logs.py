@@ -26,11 +26,11 @@ from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_sessi
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 BASE = "/dashboard/ops/ai"
-GUILD = 950000000000000001
-GUILD_GONE = 950000000000000002
-CHANNEL = 950000000000000101
-CHANNEL_GONE = 950000000000000102
-USER = 950000000000000201
+GUILD = 9190000000000031
+GUILD_GONE = 9190000000000032
+CHANNEL = 9190000000000033
+CHANNEL_GONE = 9190000000000034
+USER = 9190000000000035
 ENTRY_KEYS = {
     "id",
     "at",
@@ -172,14 +172,14 @@ def add_log(
     channel_id: int = CHANNEL,
     user_id: int = USER,
     days_ago: float = 0,
-    reply_message_id: int | None = 950000000000009001,
+    reply_message_id: int | None = 9190000000000036,
     deleted: bool = False,
 ) -> int:
     log_id = repo.session.execute(
         text(
             "INSERT INTO ai_chat.ai_message_log (at, guild_id, channel_id, kind, trigger_message_id, trigger_author_id, "
             "trigger_content, reply_message_id, reply_content, outcome, reply_deleted_at) "
-            "VALUES (:at, :g, :c, 'reply', 950000000000008001, :u, '<@1> 你好', :rm, :rc, :outcome, :deleted) "
+            "VALUES (:at, :g, :c, 'reply', 9190000000000037, :u, '<@1> 你好', :rm, :rc, :outcome, :deleted) "
             "RETURNING id"
         ),
         {
@@ -222,7 +222,7 @@ def test_non_owner_delete_does_not_touch_discord(repo, env):
 # ── 刪除 bot 回覆 ─────────────────────────────────────────
 
 
-def partial(env, message_id: int = 950000000000009001):
+def partial(env, message_id: int = 9190000000000036):
     return env.guild.channel.get_partial_message(message_id)
 
 
@@ -234,7 +234,7 @@ def test_delete_reply_deletes_discord_message_and_marks_deleted(owner, repo, env
     r = owner.delete(f"{BASE}/logs/{log_id}/reply")
 
     assert r.status_code == 200, r.text
-    env.guild.channel.get_partial_message.assert_called_once_with(950000000000009001)
+    env.guild.channel.get_partial_message.assert_called_once_with(9190000000000036)
     target.delete.assert_awaited_once()
     entry = r.json()
     assert set(entry) == ENTRY_KEYS

@@ -25,10 +25,10 @@ from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_sessi
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 BASE = "/dashboard/ops/ai"
-GUILD_A = 940000000000000001
-GUILD_B = 940000000000000002
-USER_1 = 940000000000000101
-USER_2 = 940000000000000102
+GUILD_A = 9190000000000040
+GUILD_B = 9190000000000041
+USER_1 = 9190000000000042
+USER_2 = 9190000000000043
 DAY = date(2026, 11, 20)
 CONFIG = {
     "daily_token_limit": 200000,

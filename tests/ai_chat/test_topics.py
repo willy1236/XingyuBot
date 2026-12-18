@@ -224,14 +224,14 @@ def test_mentions_and_member_names_are_replaced(env):
     other = next_id()
     env.names[env.user] = ["王大明", "daming_w", "王大明同學"]
     env.names[other] = ["阿華", "明"]
-    env.log(60, content="<@123456789012345678> <@!234567890123456789> 阿華明天去 <#345> 找 <@&456> 嗎")
+    env.log(60, content="<@9190000000000018> <@!9190000000000019> 阿華明天去 <#345> 找 <@&456> 嗎")
     env.log(59, content="王大明同學說 daming_w 會到", reply="好的王大明", user_id=other)
     env.analyzer.result = {**RESULT, "summary": "王大明問阿華行程 <@123>"}
 
     env.run()
 
     [prompt] = env.analyzer.prompts
-    for hidden in ("王大明", "daming_w", "阿華", "<@", "<#", "123456789012345678", "同學"):
+    for hidden in ("王大明", "daming_w", "阿華", "<@", "<#", "9190000000000018", "同學"):
         assert hidden not in prompt, (hidden, prompt)
     for kept in ("明天去", "某成員", "某頻道", "某身分組", "成員甲", "成員乙"):
         assert kept in prompt, (kept, prompt)

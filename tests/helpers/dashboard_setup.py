@@ -19,7 +19,7 @@ from starlib.utils import nowtz
 from starServer.dashboard import auth, channel_mods, config, discord_users, session
 from tests.helpers.identity import FakeDirectory
 
-USER_ID = "111111111111111111"
+USER_ID = "9190000000000014"
 
 #: 測試用的 bot 帳號 Twitch ID
 BOT_TWITCH_ID = "9000"
@@ -117,7 +117,7 @@ def make_domalyze_session(repo, account_id, user_id: str | None = USER_ID, sessi
         DashboardSession(
             session_id=session_id,
             discord_user_id=user_id,
-            name="willy",
+            name="alice",
             avatar=None,
             account_id=account_id,
             via_domalyze=True,

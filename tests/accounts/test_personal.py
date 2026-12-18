@@ -31,9 +31,9 @@ class TestPersonalScope:
     def test_with_account(self, identity):
         acc_id = uuid4()
         info = SessionInfo(
-            "sid", USER_ID, "n", None, account_id=acc_id, account_username="willy", discord_ids=(OWN, OTHER)
+            "sid", USER_ID, "n", None, account_id=acc_id, account_username="alice", discord_ids=(OWN, OTHER)
         )
-        assert scope_of(info) == PersonalScope(acc_id, "willy", [OWN, OTHER], False, acc_id, True, False)
+        assert scope_of(info) == PersonalScope(acc_id, "alice", [OWN, OTHER], False, acc_id, True, False)
 
     def test_partial_when_stale_and_only_own(self, identity):
         acc_id = uuid4()

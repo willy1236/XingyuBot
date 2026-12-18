@@ -125,7 +125,7 @@ def test_about_embed_links_come_from_registered_commands_and_fall_back_to_plain_
         + f"""
 text = embed.description
 assert {help_mention!r} in text and {feedback_mention!r} in text, text
-assert "1067700245015834638" not in text and "1067700244848058386" not in text, text
+assert "9190000000000056" not in text and "9190000000000057" not in text, text
 """,
         env,
     )
@@ -174,7 +174,7 @@ def test_drive_help_names_the_maintainer_only_when_configured():
         h.child_env(None, MAINTAINER_NAME="測試維護者"),
     )
     h.snippet(
-        _INFO_SHARE + "assert '請使用/drive' in text and '或洽' not in text and '威立' not in text, text",
+        _INFO_SHARE + "assert '請使用/drive' in text and '或洽' not in text and '測試維護者' not in text, text",
         h.child_env(None, MAINTAINER_NAME=None),
     )
 

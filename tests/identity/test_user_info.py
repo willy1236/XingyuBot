@@ -16,9 +16,9 @@ from starlib.identity import resolver as resolver_module
 from starlib.utils import nowtz
 from tests.helpers.identity import TTL, FakeDirectory, _account
 
-CALLER = 900000000000000010
-TARGET = 900000000000000011
-OTHER = 900000000000000012
+CALLER = 9190000000000050
+TARGET = 9190000000000051
+OTHER = 9190000000000052
 
 
 def _record(discord_id: int, user_id, *, formal: bool) -> DiscordIdentity:

@@ -10,7 +10,7 @@ from uuid import UUID
 from starlib.identity import Account, LinkedPassport
 from tests.helpers.dashboard_auth import USER_ID
 
-OTHER_ID = "222222222222222222"
+OTHER_ID = "9190000000000015"
 
 
 class FakeBot:
@@ -39,7 +39,7 @@ class FakeBot:
         return self._pool.submit(asyncio.run, coro)
 
 
-def account(account_id: UUID, discord_ids=(int(USER_ID),), suspended=False, username="willy") -> Account:
+def account(account_id: UUID, discord_ids=(int(USER_ID),), suspended=False, username="alice") -> Account:
     return Account(
         account_id=account_id,
         username=username,

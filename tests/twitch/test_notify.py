@@ -10,7 +10,7 @@ import pytest
 from starDiscord.cmds import twitch_notify
 from starDiscord.cmds.twitch_notify import NotConfigured, resolve_action_channel
 
-TWITCH_ID = "900000000000000002"
+TWITCH_ID = "9190000000000045"
 
 
 @pytest.fixture

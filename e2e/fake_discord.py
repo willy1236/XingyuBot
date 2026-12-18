@@ -93,7 +93,7 @@ class FakeDiscord:
         self._ws: web.WebSocketResponse | None = None
         self._seq = 0
         self._zlib = zlib.compressobj()
-        self._next_id = 9300000000000000
+        self._next_id = 9180000000000000
         self._next_command_id = 9199000000000000
         self._registered_commands: dict[int | None, list[dict]] = {}
         # 互動 id -> 等回覆的 future 與已收到的回覆

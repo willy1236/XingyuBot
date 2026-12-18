@@ -18,7 +18,7 @@ from starlib.identity import (
 from starlib.utils import nowtz
 
 TTL = timedelta(hours=1)
-DISCORD_ID = 900000000000000001
+DISCORD_ID = 9190000000000044
 
 
 @pytest.fixture

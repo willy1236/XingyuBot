@@ -13,7 +13,7 @@ from starlib import twitch_tokens
 from starlib.database import APIType, OAuthToken, sqldb
 from starlib.twitch_tokens import TokenInvalid, broadcaster_token
 
-TWITCH_ID = 900000000000000777
+TWITCH_ID = 9190000000000060
 
 
 @pytest.fixture

@@ -20,7 +20,7 @@ pytestmark = pytest.mark.usefixtures("dashboard_env")
 OTHER_DISCORD = 99
 
 
-def account(username="willy", discord_ids=(int(USER_ID),), suspended=False, account_id=None) -> Account:
+def account(username="alice", discord_ids=(int(USER_ID),), suspended=False, account_id=None) -> Account:
     return Account(
         account_id=account_id or uuid4(),
         username=username,
@@ -95,7 +95,7 @@ class TestFollow:
     @pytest.mark.parametrize("change", ["suspended", "unlinked"])
     def test_suspended_or_unlinked_drops_account(self, client, directory, clock, repo, change):
         directory.accounts[int(USER_ID)] = account()
-        assert me(client) == {"username": "willy"}
+        assert me(client) == {"username": "alice"}
         if change == "suspended":
             directory.accounts[int(USER_ID)] = account(suspended=True)
         else:
@@ -112,7 +112,7 @@ class TestFollow:
         directory.unavailable = True
         clock.now += 61
         result = probe(client)
-        assert result["account_id"] == str(acc.account_id) and result["username"] == "willy"
+        assert result["account_id"] == str(acc.account_id) and result["username"] == "alice"
         assert result["discord_ids"] == [OTHER_DISCORD, int(USER_ID)] and result["stale"] is True
         calls = directory.calls
         clock.now += 30

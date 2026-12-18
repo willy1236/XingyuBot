@@ -12,7 +12,7 @@ from starlib import sqldb
 from tests.ai_chat.fakes import call_rendered_text, make_interaction, next_id
 from tests.helpers.dashboard_notifies import fake_guild
 
-SPEAKER_ID = 900000000000000001
+SPEAKER_ID = 9190000000000044
 
 
 @pytest.fixture

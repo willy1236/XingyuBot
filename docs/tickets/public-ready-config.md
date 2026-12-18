@@ -96,7 +96,7 @@
 | 7 | A-04 | 實作完成 | 任何有設定的伺服器能用分隔線、`/role count default` 名單與懲戒集中營 | A-02、E-01 | C | |
 | 8 | A-05 | 實作完成 | 生日訊息、人數紀錄、悄悄話轉發與彩蛋沒設定就關閉 | A-02、A-03 | — | 與 A-03 都改 `bot_event.py` |
 | 9 | A-07 | 實作完成 | 只有主伺服器能在 `/info vpn` 看到私人網路內容 | A-02、E-01 | C | 沒有其他卡依賴它；與 A-01 同改 `help.py` 的不同位置 |
-| 10 | A-06 | 未完成 | repo 內不含真實 ID，死碼移除 | A-03、A-04、A-05 | — | 不依賴 A-07 |
+| 10 | A-06 | 實作完成 | repo 內不含真實 ID，死碼移除 | A-03、A-04、A-05 | — | 不依賴 A-07 |
 
 ```mermaid
 flowchart LR
@@ -554,6 +554,11 @@ flowchart LR
 - 前端：無。
 
 **依賴**：A-03、A-04、A-05（它們已改完同一批檔案，避免重複改）。
+
+**進度**：實作完成（2026-12-18），一項驗收測試待修
+- 程式：`bot_event.py`、`task.py`、`debug.py` 的死碼與帶 ID 的註解區塊已刪（含 `MySelectMenus` 系列與 `/test` 指令）；TRPG 選項改為「劇情開始：米爾」；`.env.example`、`twitch-bot-process-split.md`、`sql_scratch.py` 與 tests、E2E 的真實或長位數 ID 全換成 16 位 `91…` 假值；測試與 helper 內的維護者帳號名稱換成中性假名，repo 內除 `LICENSE.md` 外零命中。
+- 驗收：`tests/repo_hygiene` 7 個中 6 個通過。`test_tracked_files_contain_no_17_to_20_digit_numbers_except_allowlist` 失敗，原因是驗收測試檔自己的第 62 行參數用了 18 位數字，被自己的掃描命中，需把該範例改成組字串或不連續寫出，其餘檔案零命中。
+- 全套 `tests` 1273 通過、1 失敗：`test_auth.py::TestSession::test_sliding_renewal` 在全套順序下失敗（discord http 狀態污染），單檔與 `tests/dashboard` 單獨跑都通過，A-06 之前的 commit 同樣失敗，與這張卡無關。非瀏覽器 E2E 69 通過、4 略過。
 
 **風險 / 實作注意**
 - 這張卡要改的測試檔數量多，每一個都要確認不依賴假 ID 的位數；實作者先列出所有 17～20 位數字所在檔案，再動手。

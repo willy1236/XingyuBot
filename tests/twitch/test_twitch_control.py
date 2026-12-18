@@ -10,7 +10,7 @@ from starlib.messaging import rpc
 from starServer.dashboard import twitch_control as control
 from starServer.dashboard.twitch_control import BotOffline, SyncResult
 
-TWITCH_ID = 900000000000000001
+TWITCH_ID = 9190000000000044
 
 
 def future(*, result=None, exception=None) -> concurrent.futures.Future:

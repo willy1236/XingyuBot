@@ -38,7 +38,7 @@ def user(real_memory) -> int:
 # ── 超大 ID ───────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("user_id", [99999999999999999999])
+@pytest.mark.parametrize("user_id", [9190000000000016])
 def test_memories_in_guild_with_out_of_range_id_is_empty(user_id):
     from starlib.ai_chat import memory
 

@@ -100,7 +100,7 @@ class TestBotOwnerOnly:
     @staticmethod
     def domalyze_session(repo, dashboard_env, discord: bool) -> str:
         """析域登入要經過帳號跟隨：假 auth server 要有這個帳號，session 才不會被當成已撤銷。"""
-        account = replace(_account(), discord_passports=(LinkedPassport(USER_ID, "willy"),) if discord else ())
+        account = replace(_account(), discord_passports=(LinkedPassport(USER_ID, "alice"),) if discord else ())
         dashboard_env.directory.by_account_id[account.account_id] = ResolvedAccount(account)
         return make_domalyze_session(repo, account.account_id, user_id=USER_ID if discord else None)
 

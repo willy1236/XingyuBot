@@ -98,65 +98,8 @@ class RPG_advanture_panel(BaseView):
             await interaction.response.edit_message(content=self.text, view=self)
 
 
-class MySelectMenus(discord.ui.Select):
-    def __init__(self, bot: discord.Bot, guild_id: int, role_ids: list[int]):
-        super().__init__(
-            placeholder="Choose a Flavor!",
-            min_values=1,
-            max_values=3,
-        )
-        self.bot = bot
-        self.guild = bot.get_guild(guild_id)
-        assert self.guild is not None, "Guild not found"
-        for role_id in role_ids:
-            role = self.guild.get_role(role_id)
-            assert role is not None, f"Role not found: {role_id}"
-            self.append_option(
-                discord.SelectOption(label=role.name, value=str(role.id), description=f"Role ID: {role.id}")
-            )
-
-    async def callback(self, interaction: discord.Interaction):
-        lst = []
-        assert interaction.guild is not None, "Guild not found"
-        for i in self.values:
-            assert isinstance(i, (str, int)), "Role ID type "
-            role = interaction.guild.get_role(int(i))
-            assert role is not None, f"Role not found: {i}"
-            lst.append(role.name)
-        await interaction.response.send_message(f"Added role: {','.join(lst)}", ephemeral=True)
-
-
-class MySelectMenusView(BaseView):
-    def __init__(self, bot: discord.Bot, guild_id: int, role_ids: list[int]):
-        super().__init__()
-        select = MySelectMenus(bot, guild_id, role_ids)
-        self.add_item(select)
-        self.add_item(MySelect())
-
-
-class MySelect(discord.ui.Section):
-    def __init__(self):
-        super().__init__(
-            discord.ui.TextDisplay(content="Choose a role"),
-            accessory=discord.ui.Thumbnail(url="https://i.imgur.com/4M34hi2.png"),
-        )
-
-
 class debug(Cog_Extension):
     pass
-
-    @commands.is_owner()
-    @commands.slash_command(description="測試指令", guild_ids=debug_guilds)
-    async def test(self, ctx: discord.ApplicationContext):
-        # await ctx.defer()
-        # command = self.bot.get_cog('command')
-        # await command.dice(ctx,1,100)
-        await ctx.respond(
-            view=MySelectMenusView(
-                self.bot, ctx.guild.id, [865582049238843422, 870929961417068565, 1424682854318735420]
-            )
-        )
-        # await ctx.respond(view=MySelect())
 
     @commands.is_owner()
     @commands.slash_command(description="幫助測試", guild_ids=debug_guilds)
@@ -183,11 +126,6 @@ class debug(Cog_Extension):
         await ctx.defer()
         view = RPG_advanture_panel()
         await ctx.respond(view.map_display(), view=view)
-
-        # channel = self.bot.get_channel(566533708371329026)
-        # botuser = ctx.guild.get_member(self.bot.user.id)
-        # Permission = channel.permissions_for(botuser)
-        # await ctx.respond((Permission.send_messages and Permission.embed_links))
 
     @commands.is_owner()
     @commands.slash_command(description="ver.2.0測試", guild_ids=debug_guilds)
@@ -279,19 +217,6 @@ class debug(Cog_Extension):
     #     """Shows an example of a modal dialog being invoked from a slash command."""
     #     modal = MyModal(title="Modal Slash Command")
     #     await ctx.send_modal(modal)
-
-    # @commands.command()
-    # @commands.is_owner()
-    # async def derole(self,ctx: commands.Context):
-    #     role = self.bot.get_guild(613747262291443742).get_role(706794165094187038)
-    #     channel = self.bot.get_channel(706810474326655026)
-    #     permission = discord.Permissions(view_channel=True)
-    #     #overwrites = {}
-    #     for user in role.members:
-    #         #overwrites[user] = discord.PermissionOverwrite(view_channel=True)
-    #         await channel.set_permissions(user,view_channel=True)
-    #         await asyncio.sleep(0.5)
-    #     await ctx.message.add_reaction('✅')
 
 
 def setup(bot):
