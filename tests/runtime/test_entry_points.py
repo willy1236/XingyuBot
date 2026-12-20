@@ -46,12 +46,14 @@ def assert_retried_until_deadline(run: h.Run) -> None:
     started, ended, attempts = phase["started"], phase["ended"], phase["attempts"]
     detail = f"{phase}\n{run.tail()}"
 
-    # 期限含啟動時間：重試要趕在「期限 - 嘗試上限」前開始（留 1 秒給 sleep 超時）；啟動已太慢就只嘗試一次
-    assert all(a["begin"] <= DB_DEADLINE - DB_ATTEMPT_LIMIT + 1 for a in attempts[1:]), detail
+    assert attempts, detail
+    # 期限含啟動時間：產品在每次嘗試結束時決定要不要再試，還趕得上「間隔 + 嘗試上限」才試（兩邊各留 0.5 秒）
+    last_retry_decision = DB_DEADLINE - DB_ATTEMPT_LIMIT - DB_RETRY_INTERVAL
+    assert all(a["end"] <= last_retry_decision + 0.5 for a in attempts[:-1]), detail
+    # 沒有過早放棄：還趕得上下一次嘗試就要重試
+    assert attempts[-1]["end"] >= last_retry_decision - 0.5, detail
     # 在期限內結束；啟動本身已超過時，只多花一次嘗試
     assert ended <= max(DB_DEADLINE, started + DB_ATTEMPT_LIMIT) + 2, detail
-    # 沒有過早放棄：還趕得上下一次嘗試就要重試
-    assert ended >= DB_DEADLINE - DB_ATTEMPT_LIMIT - DB_RETRY_INTERVAL - 0.5, detail
 
 
 # ── 資料庫 ──────────────────────────────────────────────
