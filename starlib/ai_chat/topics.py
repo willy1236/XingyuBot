@@ -24,6 +24,7 @@ from pydantic_ai.models.google import GoogleModelSettings
 from sqlalchemy import ColumnElement, delete, func, update
 from sqlmodel import Session, col, select
 
+from sentry_bootstrap import capture_exception_safe
 from starlib.ai_chat import config_version, log, memory
 from starlib.ai_chat.model import MEMORY_MODEL_NAME, classify_failure, memory_model, model_settings
 from starlib.database import AIConfigVersion, AIMessageLog, AITopic, sqldb
@@ -366,6 +367,8 @@ def _record_failure(topic_id: int, exc: Exception) -> None:
     attempts = topic.attempts + 1
     if kind in ("safety", "context_too_long") or attempts > len(RETRY_DELAYS):
         _update_topic(topic_id, status="failed", attempts=attempts, next_attempt_at=None)
+        if kind == "unavailable":
+            capture_exception_safe(exc, tags={"service": "discord", "source": "ai_topics"})
     else:
         _update_topic(topic_id, attempts=attempts, next_attempt_at=nowtz() + RETRY_DELAYS[attempts - 1])
 

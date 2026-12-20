@@ -14,10 +14,11 @@ from typing import Any
 
 import discord
 from pydantic_ai import capture_run_messages
-from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.exceptions import ModelUnavailableError, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, RetryPromptPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 
+from sentry_bootstrap import capture_exception_safe
 from starDiscord.bot import DiscordBot
 from starlib.ai_chat import access, log, memory, notices, quota, scheduled, tool_trace
 from starlib.ai_chat.model import FailureKind, chat_model, classify_failure, model_settings
@@ -159,6 +160,8 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
 
     if isinstance(output, BaseException):
         failure_kind = kind = classify_failure(output)
+        if isinstance(output, ModelUnavailableError):
+            capture_exception_safe(output, tags={"service": "discord", "source": "ai_reply"})
         _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=output)
         if kind == "safety":
             # 被擋下的內容不送去抽取記憶
@@ -279,7 +282,9 @@ async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: 
         )
     except TimeoutError:
         _log.warning("memory extract timed out", extra={"user_id": speaker_id, "guild_id": guild_id})
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, ModelUnavailableError):
+            capture_exception_safe(exc, tags={"service": "discord", "source": "ai_memory"})
         _log.warning("memory extract failed", extra={"user_id": speaker_id, "guild_id": guild_id}, exc_info=True)
     return False
 

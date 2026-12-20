@@ -155,6 +155,7 @@ def _resolve_release() -> str | None:
 
 
 _CAPTURED_ATTR = "_xingyu_sentry_captured"
+_AI_SDK_MECHANISMS = {"google_genai", "pydantic_ai"}
 
 
 def _exception_of(hint: dict[str, Any]) -> BaseException | None:
@@ -182,6 +183,8 @@ def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] |
         return None
     if _is_transient_network_error(_exception_of(hint)):
         return None
+    if _is_sdk_reported_model_unavailable(event, hint):
+        return None
     # twitchAPI 聊天室重連失敗後會停止接收，由 TwitchBotThread 的 watchdog 重啟，不需另外回報
     if _is_twitch_chat_reconnect_failure(event):
         return None
@@ -199,6 +202,16 @@ def _is_transient_network_error(exc: BaseException | None) -> bool:
         return False
     status = exc.status_code
     return status is None or status >= 500
+
+
+def _is_sdk_reported_model_unavailable(event: dict[str, Any], hint: dict[str, Any]) -> bool:
+    """sentry-sdk 的 AI 整合在每次請求失敗時就回報，早於我們的重試；重試後仍失敗由呼叫端以 capture_exception_safe 回報。"""
+    exc = _exception_of(hint)
+    # google-genai 的例外用 code，Pydantic AI 的用 status_code
+    if 503 not in (getattr(exc, "code", None), getattr(exc, "status_code", None)):
+        return False
+    values = (event.get("exception") or {}).get("values") or []
+    return any((value.get("mechanism") or {}).get("type") in _AI_SDK_MECHANISMS for value in values)
 
 
 def _is_twitch_chat_reconnect_failure(event: dict[str, Any]) -> bool:

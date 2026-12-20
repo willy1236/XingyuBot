@@ -627,7 +627,8 @@ class task(Cog_Extension):
             try:
                 log.debug("notify_twitter_tweet_updates", extra={"twitter_user_id": twitter_user_id})
                 # tweets = rss_hub.get_twitter(user_name, local=True, after=cache.value)
-                results = cli_api.get_user_timeline(twitter_user_id, after=cache.value)
+                # rettiwt 是同步的 subprocess，最久 30 秒；在 event loop 上跑會卡住整個 bot
+                results = await asyncio.to_thread(cli_api.get_user_timeline, twitter_user_id, after=cache.value)
 
                 log.debug("notify_twitter_tweet_updates data", extra={"results": results})
 
