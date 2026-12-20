@@ -46,6 +46,8 @@ def fake_bot(monkeypatch, main_module):
 
     monkeypatch.setattr(DiscordBot, "load_all_extensions", lambda self: None)
     monkeypatch.setattr(main_module.sclient.sqldb, "init_cache", lambda: None)
+    # run_discord_bot 會設 sclient.bot；先登記原值，測試結束才會還原，不然留下的真 bot 會干擾後面的測試
+    monkeypatch.setattr(main_module.sclient, "bot", main_module.sclient.bot)
     abort = MagicMock(side_effect=SystemExit(1))
     monkeypatch.setattr(main_module.runtime, "abort", abort)
     return DiscordBot, abort

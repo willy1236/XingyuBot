@@ -33,7 +33,7 @@ from tests.helpers.dashboard_auth import (
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
-OTHER_ID = "222222222222222222"
+OTHER_ID = "9190000000000015"
 
 
 # ====== 設定 ======

@@ -13,6 +13,7 @@
   - **頻道狀態**：`inactive`、`enabled`、`disabled`，加上營運入口算出的 `banned`（`channels.py`）。
   - **成員快取**：`dee80157` 起，每日人數只在 `bot.is_ready() and all(g.chunked for g in bot.guilds)` 時取樣。
   - **DB 遷移**：專案沒有遷移工具，`create_all` 只建新表，既有表加欄位要手動 `ALTER TABLE`。
+  - 改由 migration 管理，見 `public-ready-config.md` B-01。
   - **舊指令**：`starDiscord/cmds/owner.py` 的 `/find`（ID 查使用者、頻道、伺服器、身分組、訊息）、`/findmember`（指定伺服器與 `happycamp_guild[0]` 的共通成員），`help.py:235-236` 有說明。
 - 這次會動到的既有部位：
   - 後端：`starServer/dashboard/ops_discord.py`、`ops.py`、`db.py`、`twitch_control.py`、`channel_activation.py`、`channel_health.py`，新增 `ops_system.py`；`starDiscord/bot.py`、`starDiscord/cmds/task.py`，新增 `starDiscord/scheduler_status.py`；`starServer/twitch_bot/channels.py`、`twitch_main.py`；`starlib/messaging/bus.py`、`starlib/twitch_tokens.py`、`starlib/oauth/oauth_lib.py`、`starlib/database/postgresql/client.py`。

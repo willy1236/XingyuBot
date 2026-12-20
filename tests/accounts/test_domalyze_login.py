@@ -172,7 +172,7 @@ class TestCallback:
         assert (row.discord_user_id, row.name, row.avatar) == (USER_ID, "Some One", "abc")
         assert row.account_id == hydra.account_id and row.via_domalyze is True
         assert any(x.startswith("dashboard_oidc=") and "Max-Age=0" in x for x in set_cookies(res))
-        assert c.get("/dashboard/me").json()["account"] == {"username": "willy"}
+        assert c.get("/dashboard/me").json()["account"] == {"username": "alice"}
         assert directory.account_calls == 1  # 登入時查過，第一個請求不必再查
 
     def test_token_request_uses_basic_auth_and_verifier(self, hydra, directory):
@@ -202,7 +202,7 @@ class TestCallback:
         assert login_page(res)[1] == {"notice": ["domalyze_no_discord"], "next": ["/dashboard/guilds/1"]}
         assert sessions(repo) == []
 
-    @pytest.mark.parametrize(("username", "expected_name"), [("willy", "willy"), (None, "析域帳號")])
+    @pytest.mark.parametrize(("username", "expected_name"), [("alice", "alice"), (None, "析域帳號")])
     def test_twitch_only_account_logs_in_without_discord(self, hydra, directory, repo, username, expected_name):
         acc = replace(
             account(hydra.account_id, discord_ids=(), username=username),
@@ -369,7 +369,7 @@ class TestFollow:
     def test_stays_while_valid(self, logged_in, clock):
         clock.now += 61
         res = self.me(logged_in)
-        assert res.status_code == 200 and res.json()["account"] == {"username": "willy"}
+        assert res.status_code == 200 and res.json()["account"] == {"username": "alice"}
 
     @pytest.mark.parametrize("change", ["suspended", "unlinked", "not_found"])
     def test_invalidated(self, logged_in, hydra, directory, clock, repo, change):
@@ -402,7 +402,7 @@ class TestFollow:
         directory.account_unavailable = True
         clock.now += 61
         res = self.me(logged_in)
-        assert res.status_code == 200 and res.json()["account"] == {"username": "willy"}
+        assert res.status_code == 200 and res.json()["account"] == {"username": "alice"}
 
     def test_restart_with_unavailable_uses_db(self, logged_in, directory, clock, monkeypatch):
         monkeypatch.setattr(session, "_followed", {})

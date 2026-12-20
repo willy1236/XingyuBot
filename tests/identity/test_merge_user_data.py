@@ -144,23 +144,23 @@ class TestDiscordIdentities:
     def test_other_records_pointing_at_old_follow_to_new(self, repo, ids):
         old, new = ids
         other = uuid4()
-        for discord_id, uid in ((900000000000000101, old), (900000000000000102, old), (900000000000000103, other)):
+        for discord_id, uid in ((9190000000000046, old), (9190000000000047, old), (9190000000000048, other)):
             repo.session.add(DiscordIdentity(discord_id=discord_id, user_id=uid, is_formal=False, checked_at=nowtz()))
         repo.commit()
 
         repo.merge_user_data(old, new)
         repo.commit()
 
-        assert repo.get_discord_identity(900000000000000101).user_id == new
-        assert repo.get_discord_identity(900000000000000102).user_id == new
-        assert repo.get_discord_identity(900000000000000103).user_id == other
+        assert repo.get_discord_identity(9190000000000046).user_id == new
+        assert repo.get_discord_identity(9190000000000047).user_id == new
+        assert repo.get_discord_identity(9190000000000048).user_id == other
 
     def test_repointed_records_are_marked_for_recheck(self, repo, ids):
         """兄弟紀錄的 roles、suspended、username 還是舊域民的值，要強迫下次使用時重查"""
         old, new = ids
         repo.session.add(
             DiscordIdentity(
-                discord_id=900000000000000104, user_id=old, is_formal=True, roles=["admin"], checked_at=nowtz()
+                discord_id=9190000000000049, user_id=old, is_formal=True, roles=["admin"], checked_at=nowtz()
             )
         )
         repo.commit()
@@ -168,7 +168,7 @@ class TestDiscordIdentities:
         repo.merge_user_data(old, new)
         repo.commit()
 
-        record = repo.session.get(DiscordIdentity, 900000000000000104, populate_existing=True)
+        record = repo.session.get(DiscordIdentity, 9190000000000049, populate_existing=True)
         assert nowtz() - record.checked_at > timedelta(days=365)
 
 

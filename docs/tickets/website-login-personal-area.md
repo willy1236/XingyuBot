@@ -130,6 +130,7 @@
 
 **實作設計**
 - 資料：`DashboardSession` 新增可為 null 的 `account_id`（UUID）與 `via_domalyze`（boolean，預設 false，表示這個 session 是析域登入建立的，T-04 使用）。部署前手動執行 `ALTER TABLE credentials.dashboard_session ADD COLUMN account_id uuid, ADD COLUMN via_domalyze boolean NOT NULL DEFAULT false;`。
+- 改由 migration 管理，見 `public-ready-config.md` B-01。
 - 後端：
   - `starlib/identity/client.py`：`Account` 新增 `discord_passports`，`_parse_account` 解析 `provider == "discord"`；新增 `find_by_username(username)`（`GET /v1/accounts?username=`，T-11 使用）。
   - `starlib/identity/resolver.py`：`_get_directory` 改名為公開的 `get_directory`，`starlib/identity/twitch.py` 的 import 一併改。

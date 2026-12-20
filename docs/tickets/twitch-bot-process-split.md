@@ -7,7 +7,7 @@
 - 技術棧：Python 3.14、py-cord、twitchAPI（Chat＋`EventSubWebhook`，port 14001）、SQLModel／PostgreSQL、pydantic-settings、structlog、Sentry、pytest（`test/`，外部服務測試標 `integration` marker）、uv。正式機是 shark 上的 systemd `xingyubot.service`，跑 `scripts/run_main.sh`。
 - 既有相關機制：
   - [main.py](../../main.py) 依 `API_WEBSITE`、`TWITCH_BOT` 啟動 web thread 與 `TwitchBotThread`，再在主 thread 跑 Discord bot。`run_discord_bot()` 呼叫 `sclient.sqldb.init_cache()`，Twitch 自訂指令的快取（`DBCacheType.TwitchCmd`）也在這裡載入。
-  - process 內 event bus：[starlib/pubsub/client.py](../../starlib/pubsub/client.py) 的 `StarEventBus`（`sclient`），事件是 [model.py](../../starlib/pubsub/model.py) 的 pydantic `BaseEvent`；`TwitchStreamEvent` 帶 `content`、`embed: discord.Embed`、`to_discord_channel`，預設頻道 `566533708371329026`。Discord 端由 `DiscordBot.on_twitch_stream_event`（[bot.py:254](../../starDiscord/bot.py#L254)）接收。
+  - process 內 event bus：[starlib/pubsub/client.py](../../starlib/pubsub/client.py) 的 `StarEventBus`（`sclient`），事件是 [model.py](../../starlib/pubsub/model.py) 的 pydantic `BaseEvent`；`TwitchStreamEvent` 帶 `content`、`embed: discord.Embed`、`to_discord_channel`，預設頻道 `9190000000000101`。Discord 端由 `DiscordBot.on_twitch_stream_event`（[bot.py:254](../../starDiscord/bot.py#L254)）接收。
   - Twitch bot：[twitch_chatbot.py](../../starServer/twitch_chatbot.py)。模組層級讀 `join_channels`、`TARGET_CHANNEL_IDS`（第 77–79 行）。各 handler 用 `join_channels` 的 `action_channel_id` 同時決定「要不要在 Twitch 聊天室發訊息」與「要不要、發到哪個 Discord 頻道」（第 87、106–110、135、147–156、162–165、179–187、192–194 行）。開台另外呼叫 `sclient.bot.submit(sclient.bot.send_notify_communities(...))`，並用 `get_community_cache`／`set_community_cache` 非原子去重。
   - Twitch bot 的 event loop 不只一個：`TwitchBotThread.run` 用 `asyncio.run(run())` 做初始化後 loop 就關閉；EventSub handler 跑在 `EventSubWebhook` 自建的 loop（`twitchAPI/eventsub/webhook.py:199`）；聊天室 handler 跑在 Chat 自建的 loop（`twitchAPI/chat/__init__.py:889`），`_watch_chat` 重啟 chat 時會再開新的。`_watch_chat` 有兩處「放棄自動重啟」後 `self._stop_event.wait()` 卡住。
   - 開台輪詢：[task.py `twitch_live`](../../starDiscord/cmds/task.py#L168)，每 4 分鐘；`live_data and not cache_data` 才當開台，最後 `set_community_caches` 批次寫回；超過一天的開台不發通知。
@@ -237,7 +237,7 @@ flowchart TD
   - 新增 Cog `starDiscord/cmds/twitch_notify.py`。在 Cog 的 `__init__` 裡 `get_bus().subscribe(..., loop=self.bot.loop)`；py-cord 2.8 沒有 `cog_load`，`__init__` 在載入與 `/reload` 時都會執行，subscribe 會取代舊 handler。之後新增的 Cog 一樣在自己的 `__init__` subscribe 即可，不必管 `start` 的先後。
   - `get_bus().start("discord")` 放在通用的 `starDiscord/cmds/bot_event.py` 的 `on_ready`（第 66 行），不依附 Twitch 通知 Cog；`on_ready` 可能觸發多次，`start` 冪等。
   - 共用 helper 放在 `twitch_notify.py` 的模組層級，給 T-03、T-04 import：
-    - `DEFAULT_TWITCH_CHANNEL = 566533708371329026`
+    - `DEFAULT_TWITCH_CHANNEL = 9190000000000101`
     - `resolve_action_channel(bot: discord.Bot, twitch_id: str) -> ActionChannel`，`ActionChannel = NotConfigured | ChannelMissing | discord.abc.Messageable`，其中 `NotConfigured`、`ChannelMissing` 是無欄位的 frozen dataclass，呼叫端用 `match` 或 `isinstance` 分辨。
       - 未設定：`action_channel_id` 為空或沒有這筆。
       - 頻道不存在：設定了但 `bot.get_channel` 拿不到，helper 內記 log 並回報 Sentry。
@@ -274,7 +274,7 @@ flowchart TD
 - 不包含：開台、下播（T-04）。投票開始、預測開始維持不訂閱，它們 handler 裡的 `sclient.publish` 改成只記 log，讓 T-08 移除 `TwitchStreamEvent` 時沒有呼叫端。
 
 **驗收條件**
-- [x] 用測試觸發這六種事件，Discord 收到的通知文字跟拆開前逐字相同：突襲、訂閱、續訂（依序兩則）、點數兌換發到頻道設定的通知頻道；預測結果、私訊發到預設頻道 `566533708371329026`。
+- [x] 用測試觸發這六種事件，Discord 收到的通知文字跟拆開前逐字相同：突襲、訂閱、續訂（依序兩則）、點數兌換發到頻道設定的通知頻道；預測結果、私訊發到預設頻道 `9190000000000101`。
 - [x] 預測結果與私訊的 embed 跟拆開前相同（標題、描述、私訊的圖片）。
 - [x] 沒設定通知頻道的 Twitch 頻道，突襲、訂閱、續訂、點數兌換都不發到 Discord。
 - [x] Twitch 聊天室的行為跟拆開前相同：突襲、續訂、贈送訂閱的聊天室訊息，只在該頻道有設定通知頻道時發送；Redis 停掉時照常發送，不會被事件發送拖慢。

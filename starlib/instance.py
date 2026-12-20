@@ -34,7 +34,9 @@ __all__ = [
     "ncdr_rss",
     "drive_share_guilds",
     "mcserver_guilds",
+    "jail_guilds",
     "happycamp_guild",
+    "main_guild_id",
     "debug_guilds",
     "debug_mode",
     "task_report",
@@ -67,6 +69,8 @@ settings = get_settings()
 # 以下三份在 import 時是空的，runtime.init() 就地填入；指令的 guild_ids 持有同一個 list 物件
 drive_share_guilds: list[int] = []
 mcserver_guilds: list[int] = []
+#: 有懲戒集中營設定的伺服器；由 `guild_features.load` 就地填入，不放進 `load_database_lists`（只應有一個來源）
+jail_guilds: list[int] = []
 #: 戶籍：guild_id -> role_id
 guild_registration: dict[int, int] = {}
 
@@ -76,6 +80,12 @@ def load_database_lists(db: SQLRepository) -> None:
     mcserver_guilds[:] = db.get_enable_mcserver_guilds()
     guild_registration.clear()
     guild_registration.update(db.get_raw_registrations())
+
+
+def main_guild_id() -> int | None:
+    """主伺服器（`HAPPYCAMP_GUILD` 的第一個）；沒有設定時為 None。"""
+    guilds = get_settings().HAPPYCAMP_GUILD
+    return guilds[0] if guilds else None
 
 
 # runtime settings

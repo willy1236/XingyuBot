@@ -28,7 +28,7 @@ from tests.helpers.dashboard_guilds import MANAGE_CHANNELS, MANAGE_GUILD, g
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
 GUILD = "1001"
-OTHER_USER = "222222222222222222"
+OTHER_USER = "9190000000000015"
 
 
 class FakeBot:

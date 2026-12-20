@@ -12,7 +12,7 @@ import pytest
 from starDiscord.cmds import moderation as cmd
 from starlib import auto_timeout
 
-GUILD_ID = 920000000000000001
+GUILD_ID = 9190000000000020
 
 
 def run(coro):

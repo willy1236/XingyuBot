@@ -13,6 +13,7 @@
   - DB 一律經 `db.run_db`；錯誤一律 `raise DashboardError`。
   - router 檔由 `starServer/dashboard/__init__.py` 自動掃描。
   - 沒有 migration 工具：改既有表要附 ALTER，部署時先手動執行，再部署 code。卡上寫的是欄位設計，實作時把實際的 ALTER SQL 寫回該卡的「進度」。
+  - 改由 migration 管理，見 `public-ready-config.md` B-01。
   - 測試：後端在 `tests/`（真實 PostgreSQL），前端是 `lib/*.test.ts`（vitest）。
 - 既有相關機制：
   - **後台 session**（`starServer/dashboard/session.py`、`models.py` 的 `DashboardSession`）：

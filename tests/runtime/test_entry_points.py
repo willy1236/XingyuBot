@@ -8,13 +8,11 @@ from starlib.database import AccessToken, APIType, IdentifierSecret, OAuthClient
 from tests.runtime import harness as h
 
 # 產品的資料庫重試截止時間是 36 秒、間隔 3 秒；launcher 在子 process 內縮短，斷言跟著縮短後的值走。
-# 截止時間從 process 啟動起算（含 import 約 5 秒），單次嘗試上限 3 秒，結束前還有 Sentry flush。
+# 截止時間從 process 啟動起算（含 import），單次嘗試上限 3 秒（連 127.0.0.1，只有一個位址）。
 DB_DEADLINE = 16
 DB_RETRY_INTERVAL = 1
 DB_ATTEMPT_LIMIT = 3
 SHORT_DB_WAIT = {"LAUNCHER_DB_DEADLINE": str(DB_DEADLINE), "LAUNCHER_DB_RETRY_INTERVAL": str(DB_RETRY_INTERVAL)}
-# 最後一次嘗試的結束時間落在 (截止 - 嘗試上限 - 間隔) 到截止之間；上限留產品原本「截止 + 9 秒」的餘裕
-DB_EXIT_WINDOW = (DB_DEADLINE - DB_ATTEMPT_LIMIT - DB_RETRY_INTERVAL - 2, DB_DEADLINE + 9)
 
 DB_FAILED = (r"資料庫|database|\bDB\b", r"連線|連不上|connect")
 DISCORD_TOKEN_MISSING = (r"discord", r"token", r"缺|沒有|找不到|未設定|不存在|missing|not found|not configured")
@@ -42,16 +40,32 @@ def marker(run: h.Run, name: str) -> dict:
     raise AssertionError(f"進入點沒有走到 {name}\n{run.tail()}")
 
 
+def assert_retried_until_deadline(run: h.Run) -> None:
+    """只看重試階段的時間點，不看子 process 總秒數：啟動、Sentry flush、結束的快慢不影響結果。"""
+    phase = marker(run, "database-retry")
+    started, ended, attempts = phase["started"], phase["ended"], phase["attempts"]
+    detail = f"{phase}\n{run.tail()}"
+
+    assert attempts, detail
+    # 期限含啟動時間：產品在每次嘗試結束時決定要不要再試，還趕得上「間隔 + 嘗試上限」才試（兩邊各留 0.5 秒）
+    last_retry_decision = DB_DEADLINE - DB_ATTEMPT_LIMIT - DB_RETRY_INTERVAL
+    assert all(a["end"] <= last_retry_decision + 0.5 for a in attempts[:-1]), detail
+    # 沒有過早放棄：還趕得上下一次嘗試就要重試
+    assert attempts[-1]["end"] >= last_retry_decision - 0.5, detail
+    # 在期限內結束；啟動本身已超過時，只多花一次嘗試
+    assert ended <= max(DB_DEADLINE, started + DB_ATTEMPT_LIMIT) + 2, detail
+
+
 # ── 資料庫 ──────────────────────────────────────────────
 
 
 def test_database_on_a_closed_port_exits_1_within_the_retry_deadline():
     with h.child_database(seeded=False) as db, h.fake_sentry() as sentry:
-        env = h.child_env(db, DB_PORT=str(h.closed_port()), **SHORT_DB_WAIT, **sentry.env())
+        env = h.child_env(db, DB_HOST="127.0.0.1", DB_PORT=str(h.closed_port()), **SHORT_DB_WAIT, **sentry.env())
         run = h.launch("main", env, timeout=70)
 
         assert_fatal(run, sentry, *DB_FAILED)
-        assert DB_EXIT_WINDOW[0] <= run.seconds <= DB_EXIT_WINDOW[1], run.tail()
+        assert_retried_until_deadline(run)
 
 
 def test_database_never_answering_still_exits_1_within_the_retry_deadline():
@@ -60,7 +74,7 @@ def test_database_never_answering_still_exits_1_within_the_retry_deadline():
         run = h.launch("main", env, timeout=70)
 
         assert_fatal(run, sentry, *DB_FAILED)
-        assert DB_EXIT_WINDOW[0] <= run.seconds <= DB_EXIT_WINDOW[1], run.tail()
+        assert_retried_until_deadline(run)
 
 
 def test_database_ready_a_few_seconds_late_is_retried_and_startup_continues():

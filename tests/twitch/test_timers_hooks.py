@@ -9,7 +9,7 @@ import pytest
 
 from starServer.twitch_bot import events, state
 
-TWITCH_ID = 900000000000000001
+TWITCH_ID = 9190000000000044
 
 
 def run(coro):

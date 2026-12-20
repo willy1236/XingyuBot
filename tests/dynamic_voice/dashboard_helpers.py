@@ -49,7 +49,7 @@ def fake_voice_guild(*, guild_missing=(), **channel_missing) -> SimpleNamespace:
         me=me,
         get_channel=by_id.get,
         voice_channels=[c for c in chans if c.type == discord.ChannelType.voice],
-        get_member=lambda _uid: SimpleNamespace(name="willy"),
+        get_member=lambda _uid: SimpleNamespace(name="alice"),
     )
     for c in chans:
         c.guild = guild

@@ -38,6 +38,16 @@ class AppSettings(BaseSettings):
 
     DEBUG_MODE: bool = True
 
+    # 載入設定時不必填（Twitch process、腳本與測試沒有擁有者）；只有 Discord 進入點由 runtime.init() 要求非空。
+    # 空的時候 py-cord 會悄悄改用 Discord 應用程式的擁有者或團隊成員，所以不能放行
+    OWNER_IDS: list[int] = Field(default_factory=list)
+    MAINTAINER_NAME: str | None = None
+    TWITCH_WHISPER_CHANNEL_ID: int | None = None
+    USER_COUNT_RECORDING: bool = False
+    # 彩蛋：兩個鍵同有或同無
+    EASTER_EGG_BOT_ID: int | None = None
+    EASTER_EGG_FOOTER: str | None = None
+
     AUTH_INTERNAL_URL: str = "http://127.0.0.1:8002"
     AUTH_SERVICE_KEY: str
     # auth server 對外網址，提示使用者去註冊、連結帳號用
@@ -101,6 +111,14 @@ class AppSettings(BaseSettings):
                 raise ValueError(f"API_WEBSITE=true 時必須設定：{', '.join(missing)}")
         return self
 
+    @model_validator(mode="after")
+    def _require_easter_egg_pair(self) -> AppSettings:
+        given = {"EASTER_EGG_BOT_ID": self.EASTER_EGG_BOT_ID, "EASTER_EGG_FOOTER": self.EASTER_EGG_FOOTER}
+        missing = [name for name, value in given.items() if value in (None, "")]
+        if len(missing) == 1:
+            raise ValueError(f"EASTER_EGG_BOT_ID 與 EASTER_EGG_FOOTER 要同時設定，缺：{missing[0]}")
+        return self
+
     model_config = SettingsConfigDict(
         env_file_encoding="utf-8",
         extra="ignore",
@@ -145,3 +163,8 @@ def get_settings() -> AppSettings:
     except (ValueError, OSError) as exc:
         # SettingsError（清單欄位不是合法 JSON）與 env 檔讀不到、解不開
         raise RuntimeError(f"Invalid environment settings: {exc}") from exc
+
+
+def is_production() -> bool:
+    """正式環境只由 `APP_ENV=production` 決定；資料庫建表或檢查版本、之後依環境分流的行為都用這一個判斷。"""
+    return get_settings().APP_ENV == "production"

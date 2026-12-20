@@ -113,7 +113,7 @@ def make_ctx(guild_id: int, *, manage_guild: bool) -> MagicMock:
     ctx.guild.id = guild_id
     ctx.guild_id = guild_id
     ctx.author = MagicMock(spec=discord.Member)
-    ctx.author.id = 840000000000000001
+    ctx.author.id = 9190000000000017
     perms = discord.Permissions.none()
     perms.manage_guild = manage_guild
     ctx.author.guild_permissions = perms

@@ -11,7 +11,7 @@ from discord.commands import OptionChoice, SlashCommandGroup
 from discord.ext import commands, pages
 from discord.utils import format_dt
 
-from starlib import BotEmbed, ChoiceList, sclient
+from starlib import BotEmbed, ChoiceList, guild_features, sclient
 from starlib.database import Giveaway
 from starlib.drive_share import remove_drive_share, set_drive_share
 from starlib.instance import *
@@ -41,11 +41,12 @@ log = logging.getLogger(__name__)
 
 #: 投票截止時間距現在至少要有的時間，不足的時長（如 30s）拒收
 POLL_MIN_DEADLINE = timedelta(minutes=1)
+DIVIDER_NOT_FOUND = "錯誤：找不到分隔線身分組"
 bet_option = ChoiceList.set("bet_option")
 position_option = ChoiceList.set("position_option")
 party_option = ChoiceList.set("party_option")
 
-trpg_plot_start = [OptionChoice(name="劇情開始：米爾（威立）", value=1)]
+trpg_plot_start = [OptionChoice(name="劇情開始：米爾", value=1)]
 
 
 async def trpg_plot_autocomplete(ctx: discord.AutocompleteContext):
@@ -75,14 +76,7 @@ class command(Cog_Extension):
         if not user_list:
             user_list = [ctx.author.id]
         elif "default" in user_list:
-            user_list = [
-                419131103836635136,
-                528935362199027716,
-                465831362168094730,
-                539405949681795073,
-                723435216244572160,
-                490136735557222402,
-            ]
+            user_list = list(guild_features.role_count_default(ctx.guild.id)) or [ctx.author.id]
         else:
             user_list = user_list.split()
 
@@ -94,6 +88,12 @@ class command(Cog_Extension):
                 record = sclient.sqldb.get_role_save_count(id)
                 embed.add_field(name=user.name, value=record, inline=False)
         await ctx.respond(embed=embed)
+
+    @staticmethod
+    def _divider_id(guild: discord.Guild) -> int | None:
+        """該伺服器設定的分隔線身分組 ID；伺服器沒有設定列，或身分組已不在伺服器內時為 None。"""
+        divider_id = guild_features.role_divider(guild.id)
+        return divider_id if divider_id is not None and guild.get_role(divider_id) else None
 
     @role.command(description="加身分組")
     @commands.bot_has_permissions(manage_roles=True)
@@ -110,6 +110,9 @@ class command(Cog_Extension):
         color = discord.Colour.from_rgb(r, g, b)
         new_role = await ctx.guild.create_role(name=name, permissions=permission, color=color)
         added_user = []
+        divider_role = (
+            ctx.guild.get_role(divider_id) if (divider_id := guild_features.role_divider(ctx.guild.id)) else None
+        )
 
         if user_list:
             for user in user_list.split():
@@ -124,8 +127,7 @@ class command(Cog_Extension):
 
                     await user.add_roles(new_role, reason="指令:加身分組")
                     added_user.append(user.mention)
-                    if ctx.guild.id == happycamp_guild[0] and not user.get_role(877934319249797120):
-                        divider_role = ctx.guild.get_role(877934319249797120)
+                    if divider_role and not user.get_role(divider_role.id):
                         await user.add_roles(divider_role, reason="指令:加身分組")
 
                 elif user == self.bot.user:
@@ -145,13 +147,16 @@ class command(Cog_Extension):
     @commands.bot_has_permissions(manage_roles=True)
     async def save(self, ctx: discord.ApplicationContext):
         await ctx.defer()
-        guild = self.bot.get_guild(happycamp_guild[0])
-        if not guild.get_role(877934319249797120):
-            await ctx.respond("錯誤：找不到「加身分組」身分組", delete_after=5)
+        guild = await self.respond_main_guild(ctx)
+        if guild is None:
+            return
+        divider_id = self._divider_id(guild)
+        if divider_id is None:
+            await ctx.respond(DIVIDER_NOT_FOUND, delete_after=5)
             return
 
         for role in guild.roles:
-            if role.id == 877934319249797120:
+            if role.id == divider_id:
                 break
             elif role.is_default():
                 continue
@@ -169,13 +174,16 @@ class command(Cog_Extension):
     @commands.is_owner()
     async def rsmove(self, ctx):
         await ctx.defer()
-        guild = self.bot.get_guild(happycamp_guild[0])
-        if not guild.get_role(877934319249797120):
-            await ctx.respond('錯誤：找不到"加身分組"', delete_after=5)
+        guild = await self.respond_main_guild(ctx)
+        if guild is None:
+            return
+        divider_id = self._divider_id(guild)
+        if divider_id is None:
+            await ctx.respond(DIVIDER_NOT_FOUND, delete_after=5)
             return
 
         for role in guild.roles:
-            if role.id == 877934319249797120:
+            if role.id == divider_id:
                 break
             if role.is_default():
                 continue
@@ -355,21 +363,25 @@ class command(Cog_Extension):
         await ctx.respond(f"已禁言{member.mention} 10秒", ephemeral=True)
 
     # @commands.user_command(name="不想理你生態區",guild_ids=main_guilds)
-    @commands.user_command(name="懲戒集中營", guild_ids=happycamp_guild)
+    @commands.user_command(name="懲戒集中營", guild_ids=jail_guilds)
     # @commands.has_permissions(moderate_members=True)
     async def user_command2(self, ctx, member: discord.Member):
+        # Discord 端殘留的指令在設定列刪除後仍可能被叫用，沒有設定就什麼都不做
+        cfg = guild_features.jail(ctx.guild.id)
+        if cfg is None:
+            return
         await ctx.respond("開始執行", ephemeral=True)
 
-        role = ctx.guild.get_role(1195407446315892888)
+        role = ctx.guild.get_role(cfg.role_id)
         await member.add_roles(role, reason="指令：懲戒集中營 開始")
 
         last_time = timedelta(seconds=20)
         embed = BotEmbed.simple_warn_sheet(
             member, ctx.author, datetime.now(), last=last_time, reason="懲戒集中營", title="已被懲戒"
         )
-        await self.bot.get_channel(1195406858056368189).send(embed=embed)
+        await self.bot.get_channel(cfg.log_channel_id).send(embed=embed)
 
-        channel = self.bot.get_channel(613760923668185121)
+        channel = self.bot.get_channel(cfg.jail_channel_id)
         for _ in range(int(last_time.total_seconds()) * 2):
             if member.voice and member.voice.channel != channel:
                 await member.move_to(channel)
@@ -667,7 +679,9 @@ class command(Cog_Extension):
         if guild_id:
             guild = self.bot.get_guild(guild_id)
             resgistration = sclient.sqldb.get_registration_by_guildid(guild_id)
-            role_guild = self.bot.get_guild(happycamp_guild[0])
+            role_guild = await self.respond_main_guild(ctx)
+            if role_guild is None:
+                return
             role = role_guild.get_role(resgistration.role_id)
 
             if role:
@@ -728,7 +742,9 @@ class command(Cog_Extension):
     async def batchset(self, ctx, role: discord.Option(discord.Role, name="要批量驗證的身分組")):
         await ctx.defer()
         results_text = []
-        role_guild = self.bot.get_guild(happycamp_guild[0])
+        role_guild = await self.respond_main_guild(ctx)
+        if role_guild is None:
+            return
         from starlib.database.postgresql.models import DiscordUser
 
         for member in role.members:

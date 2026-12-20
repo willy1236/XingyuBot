@@ -35,7 +35,7 @@ pytestmark = pytest.mark.usefixtures("dashboard_env")
 TWITCH_ID = 2000000001
 CHANNEL = str(TWITCH_ID)
 BOT_ID = "999"
-DISCORD_ID = "111111111111111111"
+DISCORD_ID = "9190000000000014"
 COOKIE = "dashboard_twitch_oauth"
 CHANNEL_URL = f"{FRONTEND}/dashboard/twitch/{CHANNEL}"
 LOGIN_URL = f"{FRONTEND}/dashboard-login?next=%2Fdashboard%2Ftwitch%2F{CHANNEL}"
@@ -325,7 +325,7 @@ class TestDomalyzeSession:
         def make(passports=((CHANNEL, "Streamer"),), discord=True):
             account = replace(
                 _account(twitch_passports=[LinkedPassport(subject, name) for subject, name in passports]),
-                discord_passports=(LinkedPassport(DISCORD_ID, "willy"),),
+                discord_passports=(LinkedPassport(DISCORD_ID, "alice"),),
             )
             dashboard_env.directory.by_account_id[account.account_id] = ResolvedAccount(account)
             return make_domalyze_session(repo, account.account_id, user_id=DISCORD_ID if discord else None)

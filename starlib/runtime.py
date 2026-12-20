@@ -216,11 +216,14 @@ def init(
         from . import instance
 
         db = _connect_database(database_url or _database_url_from_settings(entry), entry)
+        _check_schema_version(db)
         if prepare_db is not None:
             prepare_db(db)
         _check_required_credentials(entry, db)
         _state.configured = _load_configured(entry, db)
         instance.load_database_lists(db)
+        if entry in (Entry.DISCORD, Entry.TEST):
+            _load_guild_features(entry, db)
         db.release_session()
     except StartupError as exc:
         _state.configured = None
@@ -270,8 +273,8 @@ def _database_url_from_settings(entry: Entry) -> URL:
     from sqlalchemy.engine import URL
 
     settings: AppSettings = _load_settings()
-    required = (*_DB_SETTINGS, "BOT_CODE") if entry is Entry.DISCORD else _DB_SETTINGS
-    missing = [name for name in required if getattr(settings, name) in (None, "")]
+    required = (*_DB_SETTINGS, "BOT_CODE", "OWNER_IDS") if entry is Entry.DISCORD else _DB_SETTINGS
+    missing = [name for name in required if getattr(settings, name) in (None, "", [])]
     if missing:
         raise StartupError(f"缺少設定：{', '.join(missing)}（環境變數與 env 檔都沒有）")
     return URL.create(
@@ -325,6 +328,48 @@ def _connect_database(url: str | URL, entry: Entry) -> SQLRepository:
             time.sleep(_DB_RETRY_INTERVAL)
 
 
+def _check_schema_version(db: SQLRepository) -> None:
+    """正式環境只檢查資料庫版本，升版由維護者先跑 `scripts/db_migrate.py upgrade`；非正式環境的表由 create_all 建，沒有版本。"""
+    from sqlalchemy import text
+
+    from .settings import is_production
+
+    if not is_production():
+        return
+
+    import migrations
+    from migrations.models import METADATA
+
+    with db.engine.connect() as conn:
+        if conn.execute(text("SELECT to_regclass('alembic_version') IS NOT NULL")).scalar_one():
+            versions = set(conn.execute(text("SELECT version_num FROM alembic_version")).scalars())
+        else:
+            versions = set()
+        tables = {f"{t.schema}.{t.name}" for md in METADATA for t in md.tables.values()}
+        has_tables = not tables.isdisjoint(
+            conn.execute(text("SELECT schemaname || '.' || tablename FROM pg_tables")).scalars()
+        )
+
+    head = migrations.head_revision()
+    if not versions:
+        if has_tables:
+            raise StartupError(
+                "資料庫已有資料表但沒有版本紀錄，請先執行 `scripts/db_migrate.py stamp-baseline` 標記起點"
+            )
+        raise StartupError("資料庫是空的，請先執行 `scripts/db_migrate.py upgrade` 建立資料表")
+    if versions == {head}:
+        return
+    if versions <= migrations.known_revisions():
+        raise StartupError(
+            f"資料庫版本 {'、'.join(sorted(versions))} 落後程式的 {head}，請先執行 `scripts/db_migrate.py upgrade`"
+        )
+    log.warning(
+        "資料庫 revision %s 程式不認得（程式的 head 是 %s），可能是較新的版本升過後回退；照常啟動",
+        "、".join(sorted(versions - migrations.known_revisions())),
+        head,
+    )
+
+
 def _check_required_credentials(entry: Entry, db: SQLRepository) -> None:
     from .database import APIType
     from .exceptions import FeatureNotConfiguredError
@@ -369,6 +414,15 @@ def _load_configured(entry: Entry, db: SQLRepository) -> frozenset[tuple[int, in
     if missing and entry in (Entry.DISCORD, Entry.TWITCH):
         log.warning("缺少憑證，以下功能已關閉：%s", "；".join(f"{c.name}（{c.features}）" for c in missing))
     return frozenset(configured)
+
+
+def _load_guild_features(entry: Entry, db: SQLRepository) -> None:
+    """設定表建好但還沒寫入設定列時，所有社群功能靜默關閉，所以把啟用清單寫進 log 讓維護者看得出來。"""
+    from . import guild_features
+
+    guild_features.load(db)
+    if entry is Entry.DISCORD:
+        log.info(guild_features.describe())
 
 
 def _reset() -> None:

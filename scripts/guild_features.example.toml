@@ -1,0 +1,52 @@
+# 伺服器功能設定的假值範例，給 scripts/seed_guild_features.py 讀。
+# 真實值放在 repo 外的檔案：python scripts/seed_guild_features.py --config <路徑> [--dry-run]
+# 檔案裡有出現的功能區段才會寫入；沒出現的功能與其他伺服器不動。
+# 這裡所有 ID、規則與文字都是假的。
+
+[[guild]]
+guild_id = 9100000000001001
+
+# 關鍵字防制：規則是正規表示式，不分大小寫比對；豁免身分組優先於嚴格身分組
+[guild.keyword_guard]
+pattern = "forbidden-word"
+strict_pattern = "forbidden-word|borderline-word"
+warning_text = "請注意用詞。"
+timeout_reason = "使用禁語"
+exempt_role_ids = [9100000000001101, 9100000000001102]
+strict_role_ids = [9100000000001103]
+
+# 暱稱身分組：暱稱符合規則（區分大小寫）就給身分組
+[guild.nickname_role]
+role_id = 9100000000001104
+pattern = "^\\[Crew\\]"
+
+[guild.role_divider]
+role_id = 9100000000001105
+
+[guild.jail_config]
+role_id = 9100000000001106
+log_channel_id = 9100000000001201
+jail_channel_id = 9100000000001202
+
+# /role count default 預設查詢的使用者
+[guild.role_count_default]
+user_ids = [9100000000001301, 9100000000001302]
+
+# 生日訊息：每年重複的月日與時分
+[guild.birthday_message]
+channel_id = 9100000000001203
+month = 10
+day = 16
+hour = 8
+minute = 0
+message = "Happy birthday!"
+
+# /info vpn 的內容，只有有設定的伺服器看得到
+[guild.info_vpn]
+content = "Fake network name: example-room"
+
+[[guild]]
+guild_id = 9100000000001002
+
+[guild.role_divider]
+role_id = 9100000000001107

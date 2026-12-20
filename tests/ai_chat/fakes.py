@@ -19,9 +19,9 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from starDiscord.bot import DiscordBot
 
-BOT_ID = 800000000000000001
-_ids = itertools.count(830000000000000001)
-_guild_ids = itertools.count(810000000000000001)
+BOT_ID = 9190000000000011
+_ids = itertools.count(9190000000000012)
+_guild_ids = itertools.count(9190000000000013)
 _t0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 _clock = itertools.count()
 

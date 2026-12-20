@@ -65,6 +65,20 @@ RestartSec=10
 - 需要時可以只重啟其中一個。
 - `docs/services.md` 的 XingyuBot 段落改成兩個 service，`journalctl -u xingyubot-twitch -f` 看 Twitch bot 的 log。
 
+### 資料庫版本
+
+兩個 process 啟動時都檢查資料庫版本，不會自己升版（`APP_ENV=production`，由 `run_main.sh`、`run_twitch.sh` 設定）：
+
+| 資料庫狀態 | 啟動結果 |
+|---|---|
+| 版本等於程式的 head | 通過 |
+| 版本落後 head | 以 `StartupError` 結束，提示先 `upgrade` |
+| 沒有版本表、空資料庫 | 以 `StartupError` 結束，提示 `upgrade` |
+| 沒有版本表、已有資料表 | 以 `StartupError` 結束，提示 `stamp-baseline` |
+| 版本是程式不認得的 revision（較新的程式升過後回退） | 記 warning 後照常啟動 |
+
+升版由維護者在重啟之前完成：先依 [db-migration.md](db-migration.md) 的「在正式機執行 scripts/ 指令」跑 `upgrade`，再 `systemctl restart`。兩個 unit 的重啟都不升版，所以同時重啟沒有競爭。程式先到、migration 還沒跑時，兩個 service 會依「啟動順序與重啟間隔」重試後停止，補跑 `upgrade` 後 `systemctl reset-failed` 再啟動。操作見 [db-migration.md](db-migration.md)。
+
 ## 上線與回退
 
 同一時間只能有一個 Twitch bot 在跑。兩個同時在跑會搶 port 14001，還會互相清掉 EventSub 訂閱。

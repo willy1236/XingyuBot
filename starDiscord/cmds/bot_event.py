@@ -6,12 +6,13 @@ from datetime import datetime, timedelta
 import discord
 from discord.ext import commands
 
-from starlib import BotEmbed, guild_membership, sclient
+from starlib import BotEmbed, guild_features, guild_membership, sclient
 from starlib.database import NotifyChannelType
 from starlib.instance import *
 from starlib.instance import guild_registration
 from starlib.message_content import from_message, to_json
 from starlib.messaging import get_bus
+from starlib.settings import get_settings
 from starlib.utils import nowtz
 
 from ..ai_chat.pipeline import Handling, handle_message
@@ -55,18 +56,6 @@ def check_registration(member: discord.Member):
                 earlest = join_time
                 earlest_guildid = guild.id
     return earlest_guildid
-
-
-def check_event_stage(vc: discord.VoiceState):
-    return vc.channel and vc.channel.category and vc.channel.category.id == 1097158160709591130
-
-
-def get_playing_ow2(member: discord.Member):
-    if member.voice.channel.id != 703617778095095958:
-        for activity in member.activities:
-            if activity.name == "Overwatch 2":
-                return True
-    return False
 
 
 def get_guildid(before: discord.VoiceState, after: discord.VoiceState):
@@ -154,9 +143,10 @@ class event(Cog_Extension):
                 log.exception("guild membership sync failed")
 
         now = nowtz()
-        if bot.bot_code == "1" and not bot.debug_mode:
+        main_guild = main_guild_id()
+        if bot.bot_code == "1" and not bot.debug_mode and main_guild is not None:
             # 移除過期邀請
-            invites = await bot.get_guild(happycamp_guild[0]).invites()
+            invites = await bot.get_guild(main_guild).invites()
             days_7 = timedelta(days=7)
             for invite in invites:
                 if (
@@ -273,8 +263,8 @@ class event(Cog_Extension):
             await self.bot.dm(message)
             return
 
-        # 貢丸防制排在 AI 之前：AI 回覆要等模型，禁言不能跟著晚
-        await self._meatball_guard(message, is_owner)
+        # 關鍵字防制排在 AI 之前：AI 回覆要等模型，禁言不能跟著晚
+        await self._keyword_guard(message, is_owner)
 
         # AI 對話；歸 AI 處理的訊息不出介紹 embed
         try:
@@ -292,106 +282,46 @@ class event(Cog_Extension):
             await message.reply(embed=self.bot.about_embed())
             return
 
-    async def _meatball_guard(self, message: discord.Message, is_owner: bool):
-        if message.guild and message.guild.id == happycamp_guild[0] and not message.author.bot:
-            # 貢丸防制
-            if not is_owner:
-                if (
-                    message.author.get_role(1160460037114822758)
-                    or message.author.get_role(1161644357410107483)
-                    or message.author.get_role(1178151415403790478)
-                ):
-                    result = None
-                elif message.author.get_role(1162721481520852993):
-                    p = re.compile(
-                        r"(?:貢(\S*|\s*)*丸|贡(\S*|\s*)*丸|Meat(\S*|\s*)*ball|貢(\S*|\s*)*ㄨ(\S*|\s*)*ㄢ)(?!殲滅黨)",
-                        re.IGNORECASE,
-                    )
-                    result = p.search(message.content)
-                else:
-                    p = re.compile(r"(?:貢(\S*|\s*)*丸|贡(\S*|\s*)*丸|Meat(\S*|\s*)*ball)(?!殲滅黨)", re.IGNORECASE)
-                    result = p.search(message.content)
+    async def _keyword_guard(self, message: discord.Message, is_owner: bool):
+        if not message.guild or message.author.bot or is_owner:
+            return
+        guard = guild_features.keyword_guard(message.guild.id)
+        if guard is None or not guard.violated_by(message.content, message.author.get_role):
+            return
+        try:
+            last = timedelta(seconds=60)
+            await message.author.timeout_for(duration=last, reason=guard.timeout_reason)
 
-                if result:
-                    try:
-                        reason = "打出貢丸相關詞彙"
-                        # await message.delete(reason=reason)
-                        last = timedelta(seconds=60)
-                        await message.author.timeout_for(duration=last, reason=reason)
-
-                        embed = BotEmbed.simple_warn_sheet(message.author, self.bot.user, last=last, reason=reason)
-                        await message.channel.send(f"{message.author.mention} 貢丸很危險 不要打貢丸知道嗎", embed=embed)
-                        dbuser = sclient.sqldb.get_dcuser(message.author.id)
-                        if dbuser.meatball_times is None:
-                            dbuser.meatball_times = 1
-                        else:
-                            dbuser.meatball_times += 1
-                        sclient.sqldb.merge(dbuser)
-                    except Exception:
-                        log.exception()
-
-                # 洗頻防制
-                # spam_count = 0
-                # try:
-                #     now = datetime.now()
-                #     async for past_message in message.channel.history(limit=6, oldest_first=True, after=now-timedelta(seconds=3)):
-                #         if past_message.author == message.author:
-                #             spam_count += 1
-
-                #     if spam_count >= 5 and not message.author.timed_out:
-                #         await message.author.timeout_for(duration=timedelta(seconds=60),reason="快速發送訊息")
-                #         if message.channel.last_message.author != self.bot.user:
-                #             await message.channel.purge(limit=10,check=lambda message, user_id=message.author.id: check_spam(message, user_id), around=now)
-                #             await message.channel.send(f"{message.author.mention} 請不要快速發送訊息")
-                # except (discord.errors.Forbidden, AttributeError):
-                #     pass
-
-            # 跨群聊天Ver.1.0
-            # if not message.author.bot and message.channel.id in crass_chat_channels:
-            #     await message.delete()
-
-            #     embed=discord.Embed(description=message.content,color=0x4aa0b5)
-            #     embed.set_author(name=message.author,icon_url=message.author.display_avatar.url)
-            #     embed.set_footer(text=f'來自: {message.guild}')
-
-            #     for i in crass_chat_channels:
-            #         channel = self.bot.get_channel(i)
-            #         if channel:
-            #             await channel.send(embed=embed)
-            #     return
+            embed = BotEmbed.simple_warn_sheet(message.author, self.bot.user, last=last, reason=guard.timeout_reason)
+            await message.channel.send(f"{message.author.mention} {guard.warning_text}", embed=embed)
+            dbuser = sclient.sqldb.get_dcuser(message.author.id)
+            if dbuser.meatball_times is None:
+                dbuser.meatball_times = 1
+            else:
+                dbuser.meatball_times += 1
+            sclient.sqldb.merge(dbuser)
+        except Exception:
+            log.exception("Keyword guard failed", extra={"guild_id": message.guild.id})
 
     @commands.Cog.listener("on_message")
     async def keyword_trigger(self, message: discord.Message):
         # 關鍵字觸發
         if message.content.startswith("!") and message.author != self.bot.user:
             word = message.content.lstrip("!")
-            if word == "azusa":
-                bot_user = self.bot.get_user(1203368856647630878)
-                assert bot_user
+            settings = get_settings()
+            if word == "azusa" and settings.EASTER_EGG_BOT_ID is not None and settings.EASTER_EGG_FOOTER:
+                bot_user = self.bot.get_user(settings.EASTER_EGG_BOT_ID)
+                if bot_user is None:
+                    log.warning("彩蛋帳號不在快取內", extra={"user_id": settings.EASTER_EGG_BOT_ID})
+                    return
                 embed = BotEmbed.user(
                     user=bot_user,
-                    description="你好~我是假裝成星羽的Azusa，是一個discord機器人喔~\n你不可以輸入 </help:1067700245015834638> 來查看所有指令的用法\n\n希望我能在discord上幫助到你喔~\n有任何建議與需求不可以使用 </feedback:1067700244848058386> 指令\n\n支援伺服器：https://discord.gg/ye5yrZhYGF",
+                    description="你好~我是假裝成星羽的Azusa，是一個discord機器人喔~\n你不可以輸入 /help 來查看所有指令的用法\n\n希望我能在discord上幫助到你喔~\n有任何建議與需求不可以使用 /feedback 指令",
                 )
-                embed.set_footer(text="此機器人由 XX12 負責搞事")
+                embed.set_footer(text=settings.EASTER_EGG_FOOTER)
                 await message.reply(embed=embed)
             # elif word in keywords:
             #     await message.reply(keywords[word])
-
-    # @commands.Cog.listener()
-    # async def on_raw_reaction_add(self, payload):
-    #     if payload.message_id == 640679249245634635:
-    #         if str(payload.emoji) == '🍍':
-    #             channel = self.bot.get_channel(706810474326655026)
-    #             user = self.bot.get_user(payload.user_id)
-    #             await channel.set_permissions(user,view_channel=True,reason='身分組選擇:加入')
-
-    # @commands.Cog.listener()
-    # async def on_raw_reaction_remove(self, payload):
-    #     if payload.message_id == 640679249245634635:
-    #         if str(payload.emoji) == '🍍':
-    #             channel = self.bot.get_channel(706810474326655026)
-    #             user = self.bot.get_user(payload.user_id)
-    #             await channel.set_permissions(user,overwrite=None,reason='身分組選擇:退出')
 
     @commands.Cog.listener("on_voice_state_update")
     async def dynamic_room_trigger(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
@@ -545,27 +475,6 @@ class event(Cog_Extension):
                 return
             await log_channel.send(embed=embed)
 
-        # 舞台發言
-        # if check_event_stage(before) or check_event_stage(after):
-        #     kp_user = self.bot.get_guild(613747262291443742).get_member(713748326377455676)
-        #     #調查員、特許證舞台發言
-        #     if after.suppress and after.channel and ( user.get_role(1126820808761819197) or (user.get_role(1130849778264195104) and not kp_user in after.channel.members) ):
-        #         await user.request_to_speak()
-        #         await asyncio.sleep(0.5)
-
-        #     if user == kp_user and before.channel != after.channel:
-        #         if after.channel:
-        #             for member in after.channel.members:
-        #                 if not member.voice.suppress and not member.get_role(1126820808761819197):
-        #                     await member.edit(suppress=True)
-        #                     await asyncio.sleep(0.5)
-
-        #         if before.channel:
-        #             for member in before.channel.members:
-        #                 if member.voice.suppress and member.get_role(1126820808761819197):
-        #                     await member.request_to_speak()
-        #                     await asyncio.sleep(0.5)
-
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
         if debug_mode:
@@ -649,9 +558,10 @@ class event(Cog_Extension):
                 log.warning("Member join log channel not found", extra={"channel_id": log_channel_id})
 
         # 快樂營戶籍註冊
-        if guildid == happycamp_guild[0]:
+        main_guild = main_guild_id()
+        if main_guild is not None and guildid == main_guild:
             earlest_guildid = check_registration(member)
-            if earlest_guildid and earlest_guildid != happycamp_guild[0]:
+            if earlest_guildid and earlest_guildid != main_guild:
                 from starlib.database.postgresql.models import DiscordUser
 
                 dbdata = sclient.sqldb.get_registration_by_guildid(earlest_guildid)
@@ -673,37 +583,20 @@ class event(Cog_Extension):
     async def on_member_update(self, before: discord.Member, after: discord.Member):
         guildid = after.guild.id
         member = after
-        if guildid in happycamp_guild and before.nick != after.nick:
-            p2 = re.compile(r"冠宇")
-            nick = after.nick
-
-            if nick and p2.search(nick):
-                role2 = after.guild.get_role(1145762872685764639)
-                await member.add_roles(role2)
-            else:
-                role2 = member.get_role(1145762872685764639)
-                if role2:
-                    await member.remove_roles(role2)
-
-    # @commands.Cog.listener()
-    # async def on_presence_update(self,before:discord.Member, after:discord.Member):
-    #     if not after.bot and after.guild.id in main_guilds  and after.activities and after.voice:
-    #         if get_playing_ow2(after):
-    #             list = []
-    #             channel = self.bot.get_channel(703617778095095958)
-    #             for member in after.voice.channel.members:
-    #                 if get_playing_ow2(member):
-    #                     list.append(member)
-
-    #             if len(list) >= 2 or (len(channel.members) >= 2 and list):
-    #                 for member in list:
-    #                     await member.move_to(channel)
-    #                     await asyncio.sleep(0.5)
+        rule = guild_features.nickname_role(guildid)
+        if rule is None or before.nick == after.nick:
+            return
+        if after.nick and rule.pattern.search(after.nick):
+            await member.add_roles(after.guild.get_role(rule.role_id))
+        else:
+            role = member.get_role(rule.role_id)
+            if role:
+                await member.remove_roles(role)
 
     @commands.Cog.listener()
     async def on_audit_log_entry(self, entry: discord.AuditLogEntry):
         if (
-            entry.guild.id == happycamp_guild[0]
+            entry.guild.id == main_guild_id()
             and entry.action == discord.AuditLogAction.member_update
             and entry.user != self.bot.user
         ):

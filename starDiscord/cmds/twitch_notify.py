@@ -18,12 +18,11 @@ from starlib.messaging.events.twitch_activity import (
     TwitchWhisperEvent,
 )
 from starlib.messaging.events.twitch_follow import TwitchFollowEvent
+from starlib.settings import get_settings
 
 from ..extension import Cog_Extension
 
 log = logging.getLogger(__name__)
-
-DEFAULT_TWITCH_CHANNEL = 566533708371329026
 
 
 @dataclass(frozen=True)
@@ -89,9 +88,13 @@ class TwitchNotify(Cog_Extension):
         return channel
 
     def _default_channel(self) -> discord.abc.Messageable | None:
-        channel = self.bot.get_channel(DEFAULT_TWITCH_CHANNEL)
+        """悄悄話轉發頻道；沒設定 TWITCH_WHISPER_CHANNEL_ID 回傳 None。"""
+        channel_id = get_settings().TWITCH_WHISPER_CHANNEL_ID
+        if channel_id is None:
+            return None
+        channel = self.bot.get_channel(channel_id)
         if channel is None:
-            log.warning("Twitch 預設通知頻道不存在", extra={"channel_id": DEFAULT_TWITCH_CHANNEL})
+            log.warning("Twitch 悄悄話頻道不存在", extra={"channel_id": channel_id})
         return channel  # type: ignore[return-value]
 
     async def on_follow(self, event: TwitchFollowEvent, delivery: Delivery) -> None:

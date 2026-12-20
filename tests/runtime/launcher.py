@@ -2,7 +2,8 @@
 
 只替換第三方套件（py-cord、twitchAPI）對外連線的那一層，產品程式碼照原樣執行。
 替身以逗號分隔；空字串代表完全不替換。除非 fake 含 `online`，一律擋掉本機以外的連線。
-環境變數 `LAUNCHER_DB_DEADLINE`、`LAUNCHER_DB_RETRY_INTERVAL` 縮短 `starlib.runtime` 的資料庫重試截止時間與間隔。
+環境變數 `LAUNCHER_DB_DEADLINE`、`LAUNCHER_DB_RETRY_INTERVAL` 縮短 `starlib.runtime` 的資料庫重試截止時間與間隔，
+此時重試階段結束後會印出 `MARKER database-retry`：階段開始、結束與每次嘗試當下 process 已啟動的秒數。
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import os
 import runpy
 import socket
 import sys
+import time
 
 LOCAL = {"127.0.0.1", "::1", "localhost", None}
 
@@ -109,6 +111,42 @@ def shorten_database_wait() -> None:
         runtime._DB_DEADLINE = float(deadline)
     if interval is not None:
         runtime._DB_RETRY_INTERVAL = float(interval)
+    record_database_retry(runtime)
+
+
+def record_database_retry(runtime) -> None:
+    """時間一律從 process 啟動起算，和產品的期限同一個基準，測試才不必猜啟動花了多久。"""
+    real_connect = runtime._connect_database
+
+    def connect_database(url, entry):
+        import psutil
+
+        from starlib.database.postgresql import client
+
+        created = psutil.Process().create_time()
+        real_create, attempts = client.create_sqldb, []
+
+        def age() -> float:
+            return time.time() - created
+
+        def create_sqldb(*args, **kwargs):
+            attempt = {"begin": age()}
+            attempts.append(attempt)
+            try:
+                return real_create(*args, **kwargs)
+            finally:
+                attempt["end"] = age()
+
+        started = age()
+        client.create_sqldb = create_sqldb
+        try:
+            return real_connect(url, entry)
+        finally:
+            client.create_sqldb = real_create
+            data = {"started": started, "ended": age(), "attempts": attempts}
+            print(f"\nMARKER database-retry {json.dumps(data)}", flush=True)
+
+    runtime._connect_database = connect_database
 
 
 def main() -> None:

@@ -123,7 +123,7 @@ REDELIVERED = Delivery(redelivered=True)
 def online_event(**overrides) -> TwitchStreamOnlineEvent:
     fields = dict(
         occurred_at=T0,
-        broadcaster_id="900000000000000004",
+        broadcaster_id="9190000000000059",
         broadcaster_name="主播",
         profile_image_url="https://example.com/avatar.png",
         stream_id="1",
@@ -264,7 +264,7 @@ def _helix_stream(**overrides):
 
     data = {
         "id": "s1",
-        "user_id": "900000000000000004",
+        "user_id": "9190000000000059",
         "user_login": "host",
         "user_name": "主播",
         "game_id": "g1",
@@ -310,7 +310,7 @@ def online_bot(monkeypatch):
     event = SimpleNamespace(
         metadata=SimpleNamespace(message_timestamp=T0),
         event=SimpleNamespace(
-            broadcaster_user_id="900000000000000004",
+            broadcaster_user_id="9190000000000059",
             broadcaster_user_login="host",
             broadcaster_user_name="主播",
             started_at=T0,

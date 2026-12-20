@@ -35,6 +35,7 @@ dependencies = [
     "psycopg[binary]>=3.3.4",
     "python-dateutil>=2.9.0.post0",
     "redis>=8.1.0",
+    "alembic>=1.16.0",
 ]
 
 [dependency-groups]
