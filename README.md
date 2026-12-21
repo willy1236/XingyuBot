@@ -2,6 +2,12 @@
 
 一個功能豐富的多平台機器人，以 Discord Bot 為核心，同時整合 Twitch Chat Bot、LINE Bot 與 Web API 服務。
 
+## 大撈油水杯 Discord 整合
+
+設定 `CUP_SITE_URL` 為賽事網站的公開網址，`CUP_SITE_TOKEN` 與網站的
+`CUP_DISCORD_TOKEN` 相同，`CUP_GUILD_ID` 為賽事 Discord 群 ID。三項齊全時，
+bot 每 60 秒比對名單。bot 必須有管理身分組的權限，而且最高身分組的位階要高於賽事項目的身分組。
+
 ## 功能總覽
 
 ### 伺服器管理
