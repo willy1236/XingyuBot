@@ -1120,6 +1120,13 @@ class NicknameRoleRow(GuildsSchema, table=True):
     pattern: str = Field(sa_column=Column(Text, nullable=False))
 
 
+class CupManagedRole(GuildsSchema, table=True):
+    __tablename__ = "cup_managed_role"
+
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    role_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+
+
 class RoleDividerRow(GuildsSchema, table=True):
     __tablename__ = "role_divider"
 

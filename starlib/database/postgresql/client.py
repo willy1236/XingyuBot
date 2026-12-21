@@ -1566,6 +1566,14 @@ class TicketRepository(BaseRepository):
 
 
 class RoleSaveRepository(BaseRepository):
+    def list_cup_managed_roles(self, guild_id: int) -> set[int]:
+        return set(self.session.exec(select(CupManagedRole.role_id).where(CupManagedRole.guild_id == guild_id)))
+
+    def replace_cup_managed_roles(self, guild_id: int, role_ids: set[int]) -> None:
+        self.session.exec(delete(CupManagedRole).where(CupManagedRole.guild_id == guild_id))
+        self.session.add_all(CupManagedRole(guild_id=guild_id, role_id=role_id) for role_id in role_ids)
+        self.session.commit()
+
     # * role_save
     def get_role_save(self, discord_id: int):
         stmt = (

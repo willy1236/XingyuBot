@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from time import monotonic
+from typing import Protocol
 
 import discord
 
@@ -16,11 +17,18 @@ JOB_ID = "cup-role-sync"
 INTERVAL_SECONDS = 60
 
 
+class ManagedRoleStore(Protocol):
+    def list_cup_managed_roles(self, guild_id: int) -> set[int]: ...
+    def replace_cup_managed_roles(self, guild_id: int, role_ids: set[int]) -> None: ...
+
+
 class CupSync(discord.Cog):
-    def __init__(self, bot, guild_id: int, site: CupSite):
+    def __init__(self, bot, guild_id: int, site: CupSite, managed_roles: ManagedRoleStore | None = None):
         self.bot = bot
         self.guild_id = guild_id
         self.site = site
+        self._managed_roles = managed_roles
+        self._join_desired: dict[str, list[str]] = {}
         self.last_feed: CupFeed | None = None
         self._join_feed_expires = 0.0
         self._lock = asyncio.Lock()
@@ -101,15 +109,37 @@ class CupSync(discord.Cog):
             roles = self._role_report(guild, reaction_role_ids)
             members = self._members(guild)
             issues = {role["id"]: role["issue"] for role in roles}
-            changes = plan(feed["desiredRoles"], members, issues, feed["revocationsAllowed"])
-            await self._apply(guild, changes, members)
+            desired = feed["desiredRoles"]
+            can_revoke = feed["revocationsAllowed"]
+            store = self._managed_roles
+            previous = {str(role_id) for role_id in store.list_cup_managed_roles(guild.id)} if store else set()
+            recorded = previous | desired.keys()
+            if store and can_revoke and recorded != previous:
+                # Discord 與資料庫無法共用 transaction。先記下新角色，發放後中斷也能在退場時補收。
+                store.replace_cup_managed_roles(guild.id, {int(role_id) for role_id in recorded})
+            if store and not can_revoke:
+                # 暫停新角色的首次發放，才能在無法確認資格時保持追蹤清單不變。
+                desired = {role_id: holders for role_id, holders in desired.items() if role_id in previous}
+
+            changes = plan(desired, members, issues, can_revoke, previous)
+            failed = await self._apply(guild, changes, members)
             if guild.unavailable or not guild.chunked:
                 return
+            roles = self._role_report(guild, self._reaction_role_ids())
+            if store and can_revoke:
+                blocked = {role_id for role_id, issue in issues.items() if issue is not None}
+                blocked.update(role["id"] for role in roles if role["issue"] is not None)
+                existing = {role["id"] for role in roles}
+                pending = (previous - desired.keys()) & existing & (failed | blocked)
+                retained = desired.keys() | pending
+                if retained != recorded:
+                    store.replace_cup_managed_roles(guild.id, {int(role_id) for role_id in retained})
             self.last_feed = feed
+            self._join_desired = desired
             self._join_feed_expires = monotonic() + INTERVAL_SECONDS * 2
             try:
                 await self.site.post_report({
-                    "roles": self._role_report(guild, self._reaction_role_ids()),
+                    "roles": roles,
                     "members": [
                         {"discordId": member_id, "roleIds": sorted(role_ids)}
                         for member_id, role_ids in members.items()
@@ -130,7 +160,7 @@ class CupSync(discord.Cog):
             roles = self._role_report(guild, reaction_role_ids)
             issues = {role["id"]: role["issue"] for role in roles}
             members = {str(member.id): {str(role.id) for role in member.roles}}
-            changes = plan(self.last_feed["desiredRoles"], members, issues, False)
+            changes = plan(self._join_desired, members, issues, False)
             await self._apply(guild, changes, members)
 
 
@@ -141,4 +171,5 @@ def setup(bot):
     if missing:
         log.warning("大撈油水杯 Discord 整合已關閉，缺少設定 %s", ", ".join(missing))
         return
-    bot.add_cog(CupSync(bot, settings.CUP_GUILD_ID, HttpCupSite(settings.CUP_SITE_URL, settings.CUP_SITE_TOKEN)))
+    site = HttpCupSite(settings.CUP_SITE_URL, settings.CUP_SITE_TOKEN)
+    bot.add_cog(CupSync(bot, settings.CUP_GUILD_ID, site, managed_roles=bot.runtime.db))

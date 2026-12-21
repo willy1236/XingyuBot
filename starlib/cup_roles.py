@@ -32,9 +32,13 @@ def plan(
     members: dict[str, set[str]],
     issues: dict[str, RoleIssue | None],
     revocations_allowed: bool,
+    previously_managed: frozenset[str] | set[str] = frozenset(),
 ) -> list[RoleChange]:
     changes = []
-    for role_id, eligible in desired.items():
+    effective = dict(desired)
+    if revocations_allowed:
+        effective.update({role_id: [] for role_id in sorted(previously_managed - desired.keys())})
+    for role_id, eligible in effective.items():
         if role_id not in issues or issues[role_id] is not None:
             continue
         wanted = set(eligible)

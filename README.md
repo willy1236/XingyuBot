@@ -7,6 +7,7 @@
 設定 `CUP_SITE_URL` 為賽事網站的公開網址，`CUP_SITE_TOKEN` 與網站的
 `CUP_DISCORD_TOKEN` 相同，`CUP_GUILD_ID` 為賽事 Discord 群 ID。三項齊全時，
 bot 每 60 秒比對名單。bot 必須有管理身分組的權限，而且最高身分組的位階要高於賽事項目的身分組。
+正式環境請先依 `docs/db-migration.md` 將資料庫升到包含 `guilds.cup_managed_role` 的 head，再部署 bot。
 
 ## 功能總覽
 
