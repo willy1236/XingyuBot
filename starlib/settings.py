@@ -57,6 +57,10 @@ class AppSettings(BaseSettings):
     AUTH_TWITCH_PROVIDER: str = "twitch"
     AUTH_MINECRAFT_PROVIDER: str = "minecraft"
 
+    CUP_SITE_URL: str | None = None
+    CUP_SITE_TOKEN: str | None = None
+    CUP_GUILD_ID: int | None = None
+
     # 跨 process 訊息（starlib.messaging）用的 Redis，含密碼的 URL；沒設定時視為連不上
     REDIS_URL: str | None = None
 
@@ -71,6 +75,11 @@ class AppSettings(BaseSettings):
     DASHBOARD_OIDC_ISSUER: str = "https://auth.domalyze.net"
 
     # SENTRY_* 由 sentry_bootstrap 在載入設定前直接讀環境變數，不放在這裡
+
+    @field_validator("CUP_GUILD_ID", mode="before")
+    @classmethod
+    def _optional_cup_guild(cls, value: int | str | None) -> int | str | None:
+        return None if value == "" else value
 
     @field_validator("LOG_LEVEL")
     @classmethod
