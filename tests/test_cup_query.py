@@ -13,7 +13,7 @@ import pytest
 from starlib.cup_site import CupSiteUnavailable
 from starlib.identity.client import Account, DirectoryUnavailable
 
-ME = 9200000000000001
+ME = 9100000000000001
 ME_ACCOUNT = UUID("00000000-0000-4000-8000-0000000000a1")
 OTHER_ACCOUNT = UUID("00000000-0000-4000-8000-0000000000a2")
 STRANGER = UUID("00000000-0000-4000-8000-0000000000a3")
@@ -161,11 +161,11 @@ def text_of(embed):
 def test_commands_are_registered_only_for_the_cup_guild(monkeypatch):
     from starlib.settings import get_settings
 
-    monkeypatch.setenv("CUP_GUILD_ID", "9200000000000999")
+    monkeypatch.setenv("CUP_GUILD_ID", "9100000000000999")
     get_settings.cache_clear()
     try:
         module = importlib.reload(importlib.import_module("starDiscord.cmds.cup_query"))
-        assert module.CupQuery.cup_cmd.guild_ids == [9200000000000999]
+        assert module.CupQuery.cup_cmd.guild_ids == [9100000000000999]
         assert {c.name for c in module.CupQuery.cup_cmd.subcommands} == {"隊伍", "賽程", "戰績", "我的隊伍"}
     finally:
         monkeypatch.undo()
