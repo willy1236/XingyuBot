@@ -45,8 +45,8 @@ def make_feed():
     return {
         "season": {"id": 1, "name": "Fixture Cup", "seasonLabel": "第 1 屆"},
         "events": [
-            {"id": 1, "name": "賓果", "discordRoleId": None},
-            {"id": 2, "name": "競速", "discordRoleId": None},
+            {"id": 1, "name": "賓果", "mode": "team", "assigned": False, "discordRoleId": None},
+            {"id": 2, "name": "競速", "mode": "team", "assigned": False, "discordRoleId": None},
         ],
         "teams": [
             {
@@ -66,6 +66,7 @@ def make_feed():
                 "members": [_member(ME_ACCOUNT, "小樹", True)],
             },
         ],
+        "individuals": [],
         "matches": [],
         "standings": [],
         "desiredRoles": {},

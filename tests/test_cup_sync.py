@@ -27,6 +27,7 @@ class FakeSite:
             "season": {"id": 1, "name": "Fixture Cup", "seasonLabel": "第 1 屆"},
             "events": [],
             "teams": [],
+            "individuals": [],
             "matches": [],
             "standings": [],
             "desiredRoles": desired or {},
