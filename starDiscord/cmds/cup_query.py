@@ -11,7 +11,9 @@ from starlib.cup_embeds import (
     SCHEDULE_TBD,
     event_by_id,
     event_teams,
+    my_signups_embed,
     schedule_embed,
+    solo_embed,
     standings_embed,
     team_embed,
 )
@@ -28,7 +30,8 @@ SITE_UNAVAILABLE = "網站暫時連不上，請稍後再試"
 DIRECTORY_UNAVAILABLE = "暫時無法查詢，請稍後再試"
 UNLINKED = "你還沒綁定 Discord，到 {url} 綁定後再查。"
 SUSPENDED = "帳號無法使用"
-NO_TEAM = "你在這一屆還沒有隊伍，到 {url} 報名。"
+NO_SIGNUP = "你在這一屆還沒有報名，到 {url} 報名。"
+PICK_TEAM = "請再選一支隊伍"
 NOT_FOUND = "找不到這個{what}"
 _CHOICES = 25
 _NAME_LIMIT = 100
@@ -48,9 +51,16 @@ async def _team_choices(ctx: discord.AutocompleteContext):
     selected = ctx.options.get("項目")
     if feed is None or not str(selected).isdecimal():
         return []
+    event = event_by_id(feed, int(selected))
+    if event is None or event["mode"] == "solo":
+        return []
     typed = (ctx.value or "").lower()
     teams = [t for t in event_teams(feed, int(selected)) if typed in t["name"].lower()]
     return [discord.OptionChoice(name=t["name"][:_NAME_LIMIT], value=str(t["id"])) for t in teams[:_CHOICES]]
+
+
+class _OnlyCaller(Exception):
+    """查詢結果只給本人看，不在頻道留下訊息。"""
 
 
 class CupQuery(Cog_Extension):
@@ -92,7 +102,11 @@ class CupQuery(Cog_Extension):
             await self._private(ctx, SITE_UNAVAILABLE)
             return
         self.last_feed = feed
-        text, embed = (NO_SEASON, None) if feed["season"] is None else build(feed)
+        try:
+            text, embed = (NO_SEASON, None) if feed["season"] is None else build(feed)
+        except _OnlyCaller as reply:
+            await self._private(ctx, str(reply))
+            return
         await ctx.interaction.edit_original_response(content=text, embeds=[embed] if embed else [])
 
     @staticmethod
@@ -109,10 +123,19 @@ class CupQuery(Cog_Extension):
         self,
         ctx: discord.ApplicationContext,
         event: discord.Option(str, name="項目", description="比賽項目", autocomplete=_event_choices),
-        team: discord.Option(str, name="隊伍", description="隊名", autocomplete=_team_choices),
+        team: discord.Option(
+            str, name="隊伍", description="隊名，Solo 賽不用選", required=False, autocomplete=_team_choices
+        ) = None,
     ):
         def build(feed: CupFeed):
             event_id = self._event_id(feed, event)
+            selected = event_by_id(feed, event_id) if isinstance(event_id, int) else None
+            if selected and selected["mode"] == "solo":
+                return None, solo_embed(feed, selected)
+            if not team:
+                if selected:
+                    raise _OnlyCaller(PICK_TEAM)
+                return NOT_FOUND.format(what="項目"), None
             found = next(
                 (t for t in feed["teams"] if team.isdecimal() and t["id"] == int(team) and t["eventId"] == event_id),
                 None,
@@ -157,7 +180,7 @@ class CupQuery(Cog_Extension):
 
         await self._answer(ctx, build)
 
-    @cup_cmd.command(description="查看你在這一屆的隊伍")
+    @cup_cmd.command(description="查看你在這一屆的隊伍與報名")
     async def 我的隊伍(self, ctx: discord.ApplicationContext):
         if self.site is None:
             await ctx.respond(NOT_CONFIGURED, ephemeral=True)
@@ -183,15 +206,20 @@ class CupQuery(Cog_Extension):
         if account.suspended:
             await self._private(ctx, SUSPENDED)
             return
-        mine = [
-            team
+        account_id = str(account.account_id)
+        solo = {event["id"] for event in feed["events"] if event["mode"] == "solo"}
+        embeds = [
+            team_embed(feed, team)
             for team in feed["teams"]
-            if any(member["accountId"] == str(account.account_id) for member in team["members"])
+            if team["eventId"] not in solo and any(member["accountId"] == account_id for member in team["members"])
         ]
-        if not mine:
-            await self._private(ctx, NO_TEAM.format(url=feed["siteUrl"]))
+        signups = my_signups_embed(feed, account_id)
+        if signups:
+            embeds.insert(0, signups)
+        if not embeds:
+            await self._private(ctx, NO_SIGNUP.format(url=feed["siteUrl"]))
             return
-        await ctx.interaction.edit_original_response(embeds=[team_embed(feed, team) for team in mine[:10]])
+        await ctx.interaction.edit_original_response(embeds=embeds[:10])
 
 
 def setup(bot):

@@ -9,6 +9,8 @@ NO_SEASON = "目前沒有進行中的屆別"
 FINISHED_LIMIT = 5
 _STATUS_LABEL = {"scheduled": "未開始", "live": "進行中", "finished": "已結束"}
 _MAX_DESCRIPTION = 4096
+# 保留給「還有 N 人」那一行
+_MORE_RESERVE = 32
 
 
 def event_by_id(feed: CupFeed, event_id: int) -> Event | None:
@@ -31,6 +33,56 @@ def team_embed(feed: CupFeed, team: Team) -> discord.Embed:
         url=team["url"],
         description="\n".join(lines) or "還沒有隊員",
     ).set_footer(text=team["sizeLabel"])
+
+
+def _with_account(text: str, account: str | None) -> str:
+    return f"{text}　{account}" if account else text
+
+
+def solo_embed(feed: CupFeed, event: Event) -> discord.Embed:
+    """Solo 賽的參賽者名單；放不下時列出前面的人，其餘只給人數。"""
+    lines = [
+        _with_account(member["displayName"], member["gameAccount"])
+        for team in event_teams(feed, event["id"])
+        for member in team["members"]
+    ]
+    shown, length = 0, 0
+    for line in lines:
+        length += len(line) + 1
+        if length > _MAX_DESCRIPTION - _MORE_RESERVE:
+            break
+        shown += 1
+    body = lines[:shown]
+    if shown < len(lines):
+        body.append(f"還有 {len(lines) - shown} 人")
+    return discord.Embed(
+        title=f"{event['name']}｜參賽者",
+        url=f"{feed['siteUrl']}/events/{event['id']}",
+        description="\n".join(body) or "還沒有人報名",
+    ).set_footer(text=f"共 {len(lines)} 人")
+
+
+def my_signups_embed(feed: CupFeed, account_id: str) -> discord.Embed | None:
+    """Solo 賽報名與個人報名，一個項目一行；隊伍另外用 team_embed。"""
+    lines = []
+    for event in feed["events"]:
+        if event["mode"] == "solo":
+            lines += [
+                _with_account(f"{event['name']}：已報名", member["gameAccount"])
+                for team in event_teams(feed, event["id"])
+                for member in team["members"]
+                if member["accountId"] == account_id
+            ]
+            continue
+        status = "目前是候補" if event["assigned"] else "已個人報名，等待分隊"
+        lines += [
+            _with_account(f"{event['name']}：{status}", entry["gameAccount"])
+            for entry in feed["individuals"]
+            if entry["eventId"] == event["id"] and entry["accountId"] == account_id
+        ]
+    if not lines:
+        return None
+    return discord.Embed(title="我的報名", url=feed["siteUrl"], description="\n".join(lines)[:_MAX_DESCRIPTION])
 
 
 def _starts_at(match: Match) -> str:

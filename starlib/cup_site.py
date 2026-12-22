@@ -17,7 +17,16 @@ class Season(TypedDict):
 class Event(TypedDict):
     id: int
     name: str
+    mode: Literal["team", "solo"]
+    assigned: bool
     discordRoleId: Snowflake | None
+
+
+class Individual(TypedDict):
+    eventId: int
+    accountId: str
+    displayName: str
+    gameAccount: str | None
 
 
 class TeamMember(TypedDict):
@@ -70,6 +79,7 @@ class CupFeed(TypedDict):
     season: Season | None
     events: list[Event]
     teams: list[Team]
+    individuals: list[Individual]
     desiredRoles: dict[Snowflake, list[Snowflake]]
     revocationsAllowed: bool
     matches: list[Match]
