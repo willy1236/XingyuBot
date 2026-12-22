@@ -297,3 +297,12 @@ def test_autocomplete_comes_from_last_feed_and_filters_by_event_and_text():
         assert await _team_choices(SimpleNamespace(bot=bot, value="", options={})) == []
 
     asyncio.run(scenario())
+
+
+def test_solo_signup_is_not_repeated_as_a_team_card():
+    world = World()
+    world.site.feed["events"][1]["mode"] = "solo"
+
+    ((_, _, embeds),) = asyncio.run(world.run("我的隊伍")).public
+
+    assert [embed.title for embed in embeds] == ["我的報名", "賓果｜森林隊"]
