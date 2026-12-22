@@ -1,4 +1,4 @@
-"""Solo 與個人報名查詢驗收，使用假的 Discord interaction、網站與析域服務。"""
+"""個人賽與找隊友報名查詢驗收，使用假的 Discord interaction、網站與析域服務。"""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ def test_my_signup_lists_solo_waiting_and_waitlisted_events_in_one_reply():
     body, _ = _public_reply(asyncio.run(world.run("我的隊伍")))
 
     assert "單人賓果" in body and "已報名" in body and "TreeCraft" in body
-    assert "雙人接力" in body and "已個人報名，等待分隊" in body
+    assert "雙人接力" in body and "已報名找隊友，等待分隊" in body
     assert "小隊挑戰" in body and "目前是候補" in body
     assert "CloudCraft" not in body and "小雲" not in body
     assert str(ME) not in body and str(ME_ACCOUNT) not in body
@@ -145,7 +145,7 @@ def test_only_individual_signup_counts_as_a_signup():
 
     body, _ = _public_reply(asyncio.run(world.run("我的隊伍")))
 
-    assert "已個人報名，等待分隊" in body
+    assert "已報名找隊友，等待分隊" in body
     assert "目前是候補" in body
 
 

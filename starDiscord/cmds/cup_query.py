@@ -124,7 +124,7 @@ class CupQuery(Cog_Extension):
         ctx: discord.ApplicationContext,
         event: discord.Option(str, name="項目", description="比賽項目", autocomplete=_event_choices),
         team: discord.Option(
-            str, name="隊伍", description="隊名，Solo 賽不用選", required=False, autocomplete=_team_choices
+            str, name="隊伍", description="隊名，個人賽不用選", required=False, autocomplete=_team_choices
         ) = None,
     ):
         def build(feed: CupFeed):

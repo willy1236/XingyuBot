@@ -40,7 +40,7 @@ def _with_account(text: str, account: str | None) -> str:
 
 
 def solo_embed(feed: CupFeed, event: Event) -> discord.Embed:
-    """Solo 賽的參賽者名單；放不下時列出前面的人，其餘只給人數。"""
+    """個人賽的參賽者名單；放不下時列出前面的人，其餘只給人數。"""
     lines = [
         _with_account(member["displayName"], member["gameAccount"])
         for team in event_teams(feed, event["id"])
@@ -63,7 +63,7 @@ def solo_embed(feed: CupFeed, event: Event) -> discord.Embed:
 
 
 def my_signups_embed(feed: CupFeed, account_id: str) -> discord.Embed | None:
-    """Solo 賽報名與個人報名，一個項目一行；隊伍另外用 team_embed。"""
+    """個人賽報名與找隊友報名，一個項目一行；隊伍另外用 team_embed。"""
     lines = []
     for event in feed["events"]:
         if event["mode"] == "solo":
@@ -74,7 +74,7 @@ def my_signups_embed(feed: CupFeed, account_id: str) -> discord.Embed | None:
                 if member["accountId"] == account_id
             ]
             continue
-        status = "目前是候補" if event["assigned"] else "已個人報名，等待分隊"
+        status = "目前是候補" if event["assigned"] else "已報名找隊友，等待分隊"
         lines += [
             _with_account(f"{event['name']}：{status}", entry["gameAccount"])
             for entry in feed["individuals"]
