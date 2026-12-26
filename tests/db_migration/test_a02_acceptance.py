@@ -11,6 +11,9 @@ from tests.db_migration import helpers as migration
 from tests.guild_features.acceptance_data import GUILD, OTHER_GUILD, ROWS, insert
 from tests.runtime import harness
 
+#: 建功能設定表的那一版；之後的 migration 不在這條驗收範圍
+FEATURE_REVISION = "d826669a7671"
+
 
 def hash_rows(snapshot):
     return {table: sha256(dumps(rows).encode()).hexdigest() for table, rows in snapshot.items()}
@@ -29,7 +32,7 @@ def test_upgrade_creates_only_feature_tables_and_preserves_existing_rows():
             )
         before = hash_rows(migration.snapshot(db.engine))
 
-        run = migration.migrate(db, "upgrade")
+        run = migration.migrate(db, "upgrade", FEATURE_REVISION)
 
         assert run.returncode == 0, run.tail()
         after = hash_rows(migration.snapshot(db.engine))
