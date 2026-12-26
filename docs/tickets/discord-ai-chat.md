@@ -1302,7 +1302,8 @@ graph LR
   - `pipeline.py`：抽取傳 `message.created_at`。
   - `agent.py`：記憶段落之後接 `style_for`。`config_base()` 加框架句與語氣說明。
   - `topics.py`：話題成員在該伺服器的稱呼併入 `_redactor` 的名稱清單。
-  - 話題分析遮蔽整個伺服器的稱呼：所有成員現有的，加上本話題紀錄的 `ai_message_log.member_addresses`。這一欄（jsonb，與 A-24 同一份 migration）是 `{擁有者 ID: [稱呼]}`：發話者自己的（含抽取比紀錄晚完成時事後補寫的），加上觸發訊息與回覆原文提到的其他成員的。名單在開始處理訊息時讀；「提到」與遮蔽共用 `member_style.spellings`。關閉記憶的成員不寫。隨紀錄在 30 天後刪除。
+  - 表 `ai_chat.ai_message_person`（與 A-24 同一份 migration）：`log_id`（外鍵，刪紀錄時一起刪）、`part`（`trigger`／`reply`）、`start`、`length`（以 Python 字串的字元計）、`user_id`（有索引）。`log.record_exchange` 在同一交易寫入 mention 與比對到的本伺服器稱呼（`member_style.find_names`：2 字以上、忽略大小寫、長的優先、不重疊），名單在開始處理訊息時讀；本則訊息抽出的稱呼由 `log.point_to_author` 事後補記位置。
+  - 話題分析依位置換成代號，另遮現有稱呼與顯示名稱；摘要的檢查多比對位置指到的字。
   - 抽取每次送出前（含備援模型那次）重查記憶開關並重建內容。含本次抽到、兩個字以上稱呼的事實不存（`member_style.mentions`）。
   - 抽取指示：「你」指星羽，替星羽取綽號或要星羽扮演誰不記；要星羽做動作、唸出或查詢資料的梗不收；權限頭銜舉例含「管理員」。
   - `agent.py` 的 `reply_settings()`：主回覆思考等級 medium，不設輸出上限；思考 token 由 pydantic-ai 併入 `output_tokens`。
