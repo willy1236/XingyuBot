@@ -2,24 +2,28 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import delete, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import Session, col, select
 
 from starlib.ai_chat import member_style, memory
 from starlib.ai_chat.model import FailureKind
 from starlib.ai_chat.tool_trace import ToolCall
-from starlib.database import AIMessageLog, sqldb
+from starlib.database import AIMessageLog, AIMessagePerson, sqldb
 from starlib.utils import nowtz
 
 #: 紀錄保留的天數，查詢與清除都以此為界
 RETENTION_DAYS = 30
 #: ops console 每頁的筆數
 PAGE_SIZE = 50
+_USER_MENTION = re.compile(r"<@!?(\d+)>")
+_BIGINT_MAX = 2**63 - 1
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,7 @@ class Exchange:
     tool_calls: list[ToolCall] | None = None
     #: 這則對話用到與講到的發話者稱呼
     own_addresses: frozenset[str] = frozenset()
-    #: 開始處理時本伺服器每位成員的稱呼；只有原文提到的會存進紀錄
+    #: 開始處理時本伺服器每位成員的稱呼；原文提到的記下位置
     guild_addresses: Mapping[int, str] = field(default_factory=dict)
 
 
@@ -59,74 +63,64 @@ def record_exchange(ex: Exchange) -> None:
     session = sqldb.session
     try:
         disabled = memory.is_disabled(ex.trigger_author_id)
-        session.add(
-            AIMessageLog(
-                at=ex.trigger_at,
-                guild_id=ex.guild_id,
-                channel_id=ex.channel_id,
-                kind=ex.kind,
-                trigger_message_id=ex.trigger_message_id,
-                trigger_author_id=ex.trigger_author_id,
-                trigger_content=ex.trigger_content,
-                reply_message_id=ex.reply_message_id,
-                reply_content=ex.reply_content,
-                outcome=ex.outcome,
-                failure_kind=ex.failure_kind,
-                sent_requests=ex.sent_requests,
-                input_tokens=ex.input_tokens,
-                output_tokens=ex.output_tokens,
-                duration_ms=ex.duration_ms,
-                config_version=ex.config_version,
-                tool_calls=ex.tool_calls,
-                # 關閉記憶的成員不另存稱呼
-                member_addresses=None
-                if disabled
-                else _attached_addresses(
-                    None,
-                    ex.trigger_author_id,
-                    ex.own_addresses,
-                    ex.guild_addresses,
-                    (ex.trigger_content, ex.reply_content),
-                ),
-                analysis_excluded=disabled,
-            )
+        row = AIMessageLog(
+            at=ex.trigger_at,
+            guild_id=ex.guild_id,
+            channel_id=ex.channel_id,
+            kind=ex.kind,
+            trigger_message_id=ex.trigger_message_id,
+            trigger_author_id=ex.trigger_author_id,
+            trigger_content=ex.trigger_content,
+            reply_message_id=ex.reply_message_id,
+            reply_content=ex.reply_content,
+            outcome=ex.outcome,
+            failure_kind=ex.failure_kind,
+            sent_requests=ex.sent_requests,
+            input_tokens=ex.input_tokens,
+            output_tokens=ex.output_tokens,
+            duration_ms=ex.duration_ms,
+            config_version=ex.config_version,
+            tool_calls=ex.tool_calls,
+            analysis_excluded=disabled,
         )
+        session.add(row)
+        session.flush()
+        # 同一個稱呼多人用時指向發話者
+        names = dict.fromkeys(ex.own_addresses, ex.trigger_author_id)
+        for user_id, address in ex.guild_addresses.items():
+            names.setdefault(address, user_id)
+        _point(session, row, names)
         session.commit()
     except BaseException:
         session.rollback()
         raise
 
 
-def _attached_addresses(
-    stored: dict[str, list[str]] | None,
-    author_id: int,
-    own: Iterable[str],
-    guild_addresses: Mapping[int, str],
-    texts: tuple[str | None, ...],
-) -> dict[str, list[str]] | None:
-    """紀錄要附的稱呼，依擁有者分：發話者自己的，加上原文提到的其他成員的。查 DB。"""
-    found = {user: set(names) for user, names in (stored or {}).items()}
-    if own := set(own):
-        found.setdefault(str(author_id), set()).update(own)
-    for user_id, address in guild_addresses.items():
-        mentioned = any(member_style.mentions(text, address) for text in texts if text)
-        if mentioned and not memory.is_disabled(user_id):
-            found.setdefault(str(user_id), set()).add(address)
-    return {user: sorted(names) for user, names in found.items()} or None
+def _point(session: Session, row: AIMessageLog, names: Mapping[str, int]) -> None:
+    """記下 `row` 的原文在哪裡指到哪位成員：mention 看 ID，`names` 的名稱看文字。只存 ID 與位置。"""
+    values = []
+    for part, content in (("trigger", row.trigger_content), ("reply", row.reply_content)):
+        if content is None:
+            continue
+        spans = [(m.start(), len(m[0]), int(m[1])) for m in _USER_MENTION.finditer(content)]
+        spans += member_style.find_names(content, names)
+        values += [
+            {"log_id": row.id, "part": part, "start": start, "length": length, "user_id": user_id}
+            for start, length, user_id in spans
+            # 手打的假 mention 可能超出 bigint，寫不進去會讓整筆紀錄消失
+            if user_id <= _BIGINT_MAX
+        ]
+    if values:
+        session.execute(pg_insert(AIMessagePerson).values(values).on_conflict_do_nothing())
 
 
-def add_member_addresses(trigger_message_id: int, addresses: list[str]) -> None:
-    """把發話者的稱呼併進該則紀錄：抽取比回覆慢，抽到的稱呼要事後補上。沒有該則紀錄時不做事。"""
+def point_to_author(trigger_message_id: int, addresses: list[str]) -> None:
+    """抽取比回覆慢：本則訊息抽出的稱呼，事後在原文裡補記位置。沒有該則紀錄時不做事。"""
     session = sqldb.session
     try:
-        row = session.exec(
-            select(AIMessageLog)
-            .where(AIMessageLog.trigger_message_id == trigger_message_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).first()
-        if row is not None and not (row.analysis_excluded or memory.is_disabled(row.trigger_author_id)):
-            row.member_addresses = _attached_addresses(row.member_addresses, row.trigger_author_id, addresses, {}, ())
+        row = session.exec(select(AIMessageLog).where(AIMessageLog.trigger_message_id == trigger_message_id)).first()
+        if row is not None:
+            _point(session, row, dict.fromkeys(addresses, row.trigger_author_id))
         session.commit()
     except BaseException:
         session.rollback()

@@ -114,9 +114,9 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
 
     async def record(entry: log.Exchange) -> None:
         await off_loop(log.record_exchange, entry)
-        # 抽取還沒跑完時，抽到的稱呼等它結束後補到這筆紀錄
+        # 抽取還沒跑完時，抽到的稱呼等它結束後在這筆紀錄補記位置
         if extraction is not None:
-            _spawn(_record_addresses(extraction, message.id, deps.addresses))
+            _spawn(_point_addresses(extraction, message.id, deps.addresses))
 
     prompt = ""
     usage = RunUsage()
@@ -334,13 +334,13 @@ async def _extract(
     return False
 
 
-async def _record_addresses(extraction: asyncio.Task[bool], trigger_message_id: int, addresses: set[str]) -> None:
+async def _point_addresses(extraction: asyncio.Task[bool], trigger_message_id: int, addresses: set[str]) -> None:
     # 抽取逾時或失敗時 `_extract` 回 False，不丟例外
     await extraction
     if not addresses:
         return
     try:
-        await off_loop(log.add_member_addresses, trigger_message_id, sorted(addresses))
+        await off_loop(log.point_to_author, trigger_message_id, sorted(addresses))
     except Exception:
         _log.exception("exchange address record failed", extra={"message_id": trigger_message_id})
 

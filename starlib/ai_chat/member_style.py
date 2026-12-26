@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -127,15 +128,24 @@ def _valid(kind: Kind, text: str) -> str | None:
 
 
 def spellings(name: str) -> tuple[str, ...]:
-    """比對一個名稱或稱呼時要找的寫法，搭配忽略大小寫；話題分析遮蔽與對話紀錄共用。
+    """比對一個名稱或稱呼時要找的寫法，搭配忽略大小寫；話題分析遮蔽、對話紀錄的位置與事實過濾共用。
 
     少於 2 個字的會命中一般文字，不比對。casefold 會改字形（ß → ss），忽略大小寫認不得兩者相同，所以兩種都找。
     """
     return tuple(dict.fromkeys((name, name.casefold()))) if len(name) >= 2 else ()
 
 
-def mentions(text: str, name: str) -> bool:
-    return any(re.search(re.escape(s), text, re.IGNORECASE) for s in spellings(name))
+def find_names[T](text: str, names: Mapping[str, T]) -> list[tuple[int, int, T]]:
+    """`text` 裡出現的名稱：忽略大小寫、長的優先、不重疊。回傳（起點, 長度, 該名稱對應的值）。"""
+    values: dict[str, T] = {}
+    for name, value in names.items():
+        for spelling in spellings(name):
+            values.setdefault(spelling, value)
+    if not values:
+        return []
+    ordered = sorted(values, key=len, reverse=True)
+    pattern = re.compile("|".join(f"({re.escape(s)})" for s in ordered), re.IGNORECASE)
+    return [(m.start(), len(m[0]), values[ordered[m.lastindex - 1]]) for m in pattern.finditer(text)]  # type: ignore[operator]
 
 
 def read(session: Session, user_id: int, guild_id: int) -> Style:

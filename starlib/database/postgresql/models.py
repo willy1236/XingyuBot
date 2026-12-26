@@ -661,12 +661,26 @@ class AIMessageLog(AIChatSchema, table=True):
     config_version: str | None = Field(default=None, sa_column=Column(String(12)))
     #: `starlib.ai_chat.tool_trace` 產生的 `[{name, args, result, ok}]`
     tool_calls: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
-    #: 這則對話用到與講到的成員稱呼；話題分析遮蔽名稱用，稱呼之後改掉或清除時仍遮得到
-    member_addresses: dict[str, list[str]] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
     #: 所屬話題；None 表示還沒收攏，0 表示不分析（部署前的紀錄與主動插話）
     topic_id: int | None = Field(default=None, sa_column=Column(BigInteger))
     #: 寫入時成員關閉了記憶，之後重新開啟也不進分析
     analysis_excluded: bool | None = Field(default=None, sa_column=Column(Boolean))
+
+
+class AIMessagePerson(AIChatSchema, table=True):
+    """對話紀錄的原文在哪裡指到哪位成員，只存 ID 與位置；話題分析靠它遮蔽，稱呼之後改掉或清除仍遮得到。"""
+
+    __tablename__ = "ai_message_person"
+    __table_args__ = (Index("ix_ai_message_person_user_id", "user_id"), {**AIChatSchema.__table_args__})
+
+    log_id: int = Field(
+        sa_column=Column(BigInteger, ForeignKey("ai_chat.ai_message_log.id", ondelete="CASCADE"), primary_key=True)
+    )
+    #: `trigger`（`trigger_content`）或 `reply`（`reply_content`）
+    part: str = Field(sa_column=Column(String(7), primary_key=True))
+    start: int = Field(sa_column=Column(Integer, primary_key=True, comment="起點，以 Python 字串的字元計"))
+    length: int = Field(sa_column=Column(Integer, primary_key=True, comment="長度，以 Python 字串的字元計"))
+    user_id: int = Field(sa_column=Column(BigInteger, nullable=False))
 
 
 class AITopic(AIChatSchema, table=True):

@@ -177,7 +177,7 @@ async def extract(
         speaker_id,
         guild_id,
         # 提到本次稱呼的事實不存：之後刪掉稱呼，不會又從事實冒出來
-        [fact for fact in _clean(output.facts) if not member_style.mentions(fact, address)],
+        [fact for fact in _clean(output.facts) if not member_style.find_names(fact, {address: None})],
         change,
         said_at,
         result.usage.total_tokens,

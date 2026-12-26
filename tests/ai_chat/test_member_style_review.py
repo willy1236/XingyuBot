@@ -13,7 +13,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import text
 
 from starlib import sqldb
-from starlib.ai_chat import member_style, memory
+from starlib.ai_chat import log, member_style, memory
 from starlib.utils import nowtz
 from tests.ai_chat.analytics import Clock
 from tests.ai_chat.fakes import next_guild_id, next_id, patch_seam, remember
@@ -109,14 +109,35 @@ def test_given_an_address_renamed_around_the_reply_when_analyzed_then_the_one_in
         patch.setattr(memory, "addresses_in_guild", roster)
         patch.setattr(memory, "style_for", then(memory.style_for, rename("船長丙")))
         chat(bot, scene, "明天約琥珀貓頭鷹跟灰色野狼去哪", extraction=extracting())
+
+    def stored() -> list[tuple]:
+        query = text(
+            "SELECT l.trigger_content, p.part, p.start, p.length, p.user_id FROM ai_chat.ai_message_log l "
+            "JOIN ai_chat.ai_message_person p ON p.log_id = l.id ORDER BY p.part, p.start"
+        )
+        with sqldb.engine.connect() as conn:
+            return [tuple(row) for row in conn.execute(query)]
+
+    # 清除記憶只動自己的設定：別人的原文與指到他的位置不變
+    before = stored()
+    assert {silent, former} <= {row[4] for row in before}
+    release(memory.delete_all, silent)
     release(memory.delete_all, user)
+    assert stored() == before
 
     prompt, summary = analyze()
     assert "明天約某成員跟某成員去哪" in prompt
     assert OLD not in prompt and OLD not in summary, (prompt, summary)
 
+    # 紀錄到期刪除時位置跟著刪
+    with sqldb.engine.begin() as conn:
+        conn.execute(text("UPDATE ai_chat.ai_message_log SET at = at - interval '60 days'"))
+    release(log.purge_expired)
+    with sqldb.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM ai_chat.ai_message_person")).scalar_one() == 0
 
-def test_given_memory_turned_off_midway_then_nothing_old_is_resent_and_no_address_is_copied(
+
+def test_given_memory_turned_off_midway_then_nothing_old_is_resent(
     monkeypatch,
     bot,
     scene,
@@ -153,8 +174,7 @@ def test_given_memory_turned_off_midway_then_nothing_old_is_resent_and_no_addres
         conn.execute(text("DELETE FROM ai_chat.ai_message_log"))
     chat(bot, scene, "後天呢", extraction=extracting())
     with sqldb.engine.connect() as conn:
-        rows = conn.execute(text("SELECT member_addresses, analysis_excluded FROM ai_chat.ai_message_log")).all()
-    assert [tuple(r) for r in rows] == [(None, True)]
+        assert conn.execute(text("SELECT analysis_excluded FROM ai_chat.ai_message_log")).scalars().all() == [True]
 
 
 @pytest.mark.parametrize("delay", [0, 0.5], ids=["before-record", "after-record"])

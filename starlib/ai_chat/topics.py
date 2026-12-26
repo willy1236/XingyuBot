@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import groupby
@@ -27,7 +27,7 @@ from sqlmodel import Session, col, select
 from sentry_bootstrap import ai_entry, capture_exception_safe
 from starlib.ai_chat import config_version, log, member_style, memory
 from starlib.ai_chat.model import MEMORY_MODEL_NAME, classify_failure, memory_model, model_settings
-from starlib.database import AIConfigVersion, AIMessageLog, AITopic, sqldb
+from starlib.database import AIConfigVersion, AIMessageLog, AIMessagePerson, AITopic, sqldb
 from starlib.threads import off_loop
 from starlib.utils import nowtz
 
@@ -92,6 +92,12 @@ type NamesOf = Callable[[int, int], list[str]]
 _paused_until: datetime | None = None
 
 
+#: （起點, 長度, 成員 ID）
+type Span = tuple[int, int, int]
+#: 遮蔽一段文字；第二個參數是這段原文指到成員的位置
+type Redact = Callable[..., str]
+
+
 @dataclass(frozen=True)
 class _Row:
     author_id: int
@@ -99,6 +105,9 @@ class _Row:
     reply_content: str | None
     outcome: str
     failure_kind: str | None
+    #: 兩段原文指到成員的位置
+    trigger_people: list[Span]
+    reply_people: list[Span]
 
 
 @dataclass(frozen=True)
@@ -109,8 +118,8 @@ class _Job:
     rows: list[_Row]
     #: 話題裡的所有成員，含不送分析的：別人的訊息可能提到他們
     members: list[int]
-    #: 成員在這個伺服器約好的稱呼，跟名稱一樣要遮掉
-    addresses: dict[int, set[str]]
+    #: 成員在這個伺服器現有的稱呼，跟名稱一樣要遮掉
+    addresses: dict[int, str]
     has_tool: bool
     has_failed_tool: bool
     model: Model
@@ -150,7 +159,7 @@ async def run_once(names_of: NamesOf) -> None:
         result = await asyncio.wait_for(
             analysis_agent.run(transcript, model=job.model, model_settings=settings), TIMEOUT_SECONDS
         )
-        await off_loop(_save, job, result.output, redact(result.output.summary))
+        await off_loop(_save, job, result.output, _redactor(job, names_of, _pointed(job))(result.output.summary))
     except Exception as exc:
         await off_loop(_record_failure, job.topic_id, exc)
 
@@ -253,16 +262,25 @@ def _next_job() -> _Job | None:
             calls = [c for r in usable for c in r.tool_calls or []]
             members = list(dict.fromkeys([*(r.trigger_author_id for r in usable), *members]))
             # 現有的整個伺服器的：沒發話的成員也可能被提到。查不到就丟例外，這次不送
-            addresses = {u: {a} for u, a in memory.all_addresses_in_guild(session, topic.guild_id).items()}
-            # 本話題紀錄附的：寫紀錄之後改掉或清除的稱呼靠這個
-            for r in rows:
-                for owner, names in (r.member_addresses or {}).items():
-                    addresses.setdefault(int(owner), set()).update(names)
+            addresses = memory.all_addresses_in_guild(session, topic.guild_id)
+            # 寫紀錄時記下的位置：之後改掉或清除的稱呼靠這個
+            people: dict[tuple[int, str], list[Span]] = {}
+            stmt = select(AIMessagePerson).where(col(AIMessagePerson.log_id).in_([r.id for r in usable]))
+            for p in session.exec(stmt):
+                people.setdefault((p.log_id, p.part), []).append((p.start, p.length, p.user_id))
             return _Job(
                 topic_id=topic.id,
                 guild_id=topic.guild_id,
                 rows=[
-                    _Row(r.trigger_author_id, r.trigger_content, r.reply_content, r.outcome, r.failure_kind)
+                    _Row(
+                        r.trigger_author_id,
+                        r.trigger_content,
+                        r.reply_content,
+                        r.outcome,
+                        r.failure_kind,
+                        trigger_people=people.get((r.id, "trigger"), []),
+                        reply_people=people.get((r.id, "reply"), []),
+                    )
                     for r in usable
                 ],
                 members=members,
@@ -294,41 +312,64 @@ def _label(index: int) -> str:
     return f"成員{_MEMBER_LABELS[index] if index < len(_MEMBER_LABELS) else index + 1}"
 
 
-def _redactor(job: _Job, names_of: NamesOf) -> Callable[[str], str]:
-    """把 mention、話題成員的名稱與伺服器裡的稱呼換掉。一次比對完，換上去的代號不會再被下一個名稱換掉。"""
+def _pointed(job: _Job) -> Iterator[tuple[int, str]]:
+    """紀錄指到的（成員, 原文那幾個字）：摘要沒有位置可對，清掉的稱呼靠這個比對。"""
+    for row in job.rows:
+        for text, people in ((row.trigger_content, row.trigger_people), (row.reply_content, row.reply_people)):
+            for start, length, user_id in people:
+                yield user_id, (text or "")[start : start + length]
+
+
+def _redactor(job: _Job, names_of: NamesOf, extra: Iterable[tuple[int, str]] = ()) -> Redact:
+    """把 mention、話題成員的名稱、伺服器裡的稱呼與紀錄指到成員的段落換成代號。
+
+    全部在原文上找完才替換，換上去的代號不會再被下一個名稱換掉；重疊的段落併成一段。
+    """
     labels: dict[str, str] = {}
+    member_labels = {user_id: _label(index) for index, user_id in enumerate(job.members)}
     # 話題成員排在前面：同一個稱呼多人用時取發話者的代號
-    named = [
-        (_label(index), [*names_of(job.guild_id, user_id), *sorted(job.addresses.get(user_id, ()))])
-        for index, user_id in enumerate(job.members)
-    ]
-    named += [(OTHER_MEMBER, sorted(job.addresses[u])) for u in sorted(job.addresses.keys() - set(job.members))]
-    for label, names in named:
-        for name in names:
-            for spelling in member_style.spellings(name):
-                labels.setdefault(spelling, label)
+    named = [(user_id, name) for user_id in job.members for name in names_of(job.guild_id, user_id)]
+    for user_id, name in sorted(
+        [*named, *job.addresses.items(), *extra],
+        key=lambda n: job.members.index(n[0]) if n[0] in member_labels else len(job.members),
+    ):
+        for spelling in member_style.spellings(name):
+            labels.setdefault(spelling, member_labels.get(user_id, OTHER_MEMBER))
     # 長的名稱先比對，短名稱是它的一部分時才不會只換掉一半
     names = sorted(labels, key=len, reverse=True)
     alternatives = [*_MENTIONS.items(), *((re.escape(n), labels[n]) for n in names)]
     # 每個寫法一個群組，用命中的群組找代號，不必拿比對到的文字反查
     pattern = re.compile("|".join(f"({regex})" for regex, _ in alternatives), re.IGNORECASE)
     replacements = [text for _, text in alternatives]
-    return lambda text: pattern.sub(lambda m: replacements[m.lastindex - 1], text)  # type: ignore[operator]
+
+    def redact(text: str, people: Sequence[Span] = ()) -> str:
+        found = [(m.start(), len(m[0]), replacements[m.lastindex - 1]) for m in pattern.finditer(text)]  # type: ignore[operator]
+        found += [(start, length, member_labels.get(user_id, OTHER_MEMBER)) for start, length, user_id in people]
+        pieces, done = [], 0
+        for start, length, label in sorted(found, key=lambda f: (f[0], -f[1])):
+            if start >= done:
+                pieces += [text[done:start], label]
+            done = max(done, start + length)
+        return "".join([*pieces, text[done:]])
+
+    return redact
 
 
 def _clip(text: str) -> str:
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 1] + "…"
 
 
-def _transcript(job: _Job, redact: Callable[[str], str]) -> str:
+def _transcript(job: _Job, redact: Redact) -> str:
     """送給模型的對話。超過字數上限時保留第一輪與最新的幾輪。"""
     rounds: list[str] = []
     for row in job.rows:
-        said = BLOCKED_TEXT if row.outcome == "safety_blocked" else _clip(redact(row.trigger_content))
+        said = (
+            BLOCKED_TEXT if row.outcome == "safety_blocked" else _clip(redact(row.trigger_content, row.trigger_people))
+        )
         # 輪次標記在替換之後才加，不受名稱替換影響
         lines = [f"{_label(job.members.index(row.author_id))}：{said}"]
         if row.reply_content is not None:
-            lines.append(f"星羽：{_clip(redact(row.reply_content))}")
+            lines.append(f"星羽：{_clip(redact(row.reply_content, row.reply_people))}")
         if row.failure_kind is not None:
             lines.append(f"（失敗原因：{row.failure_kind}）")
         rounds.append("\n".join(lines))
