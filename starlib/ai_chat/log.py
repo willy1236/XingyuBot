@@ -43,6 +43,8 @@ class Exchange:
     config_version: str | None = None
     #: `tool_trace.entry` 的清單；沒有呼叫 tool 為 None
     tool_calls: list[ToolCall] | None = None
+    #: 這則對話用到與講到的成員稱呼
+    member_addresses: list[str] | None = None
 
 
 def _cutoff() -> datetime:
@@ -51,8 +53,9 @@ def _cutoff() -> datetime:
 
 def record_exchange(ex: Exchange) -> None:
     """寫一筆紀錄；`at` 是觸發訊息的時間。"""
+    session = sqldb.session
     try:
-        sqldb.session.add(
+        session.add(
             AIMessageLog(
                 at=ex.trigger_at,
                 guild_id=ex.guild_id,
@@ -71,12 +74,31 @@ def record_exchange(ex: Exchange) -> None:
                 duration_ms=ex.duration_ms,
                 config_version=ex.config_version,
                 tool_calls=ex.tool_calls,
+                member_addresses=ex.member_addresses,
                 analysis_excluded=memory.is_disabled(ex.trigger_author_id),
             )
         )
-        sqldb.commit()
+        session.commit()
     except BaseException:
-        sqldb.session.rollback()
+        session.rollback()
+        raise
+
+
+def add_member_addresses(trigger_message_id: int, addresses: list[str]) -> None:
+    """把稱呼併進該則紀錄：抽取比回覆慢，抽到的稱呼要事後補上。沒有該則紀錄時不做事。"""
+    session = sqldb.session
+    try:
+        row = session.exec(
+            select(AIMessageLog)
+            .where(AIMessageLog.trigger_message_id == trigger_message_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).first()
+        if row is not None:
+            row.member_addresses = sorted({*(row.member_addresses or []), *addresses})
+        session.commit()
+    except BaseException:
+        session.rollback()
         raise
 
 

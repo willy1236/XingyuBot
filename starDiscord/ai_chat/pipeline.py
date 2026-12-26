@@ -107,20 +107,30 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
             duration_ms=round((time.monotonic() - started) * 1000) if ran else None,
             config_version=deps.config_version if ran else None,
             tool_calls=_tool_calls(messages) or None,
+            member_addresses=sorted(deps.addresses) or None,
         )
+
+    async def record(entry: log.Exchange) -> None:
+        await off_loop(log.record_exchange, entry)
+        # 抽取還沒跑完時，抽到的稱呼等它結束後補到這筆紀錄
+        if extraction is not None:
+            _spawn(_record_addresses(extraction, message.id, deps.addresses))
 
     prompt = ""
     usage = RunUsage()
     deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
     failure_kind: FailureKind | None = None
     messages: list[ModelMessage] = []
+    extraction: asyncio.Task[bool] | None = None
 
     if quota.check(guild.id, author.id) == "limited":
-        await off_loop(log.record_exchange, exchange("limited"))
+        await record(exchange("limited"))
         return await _react_as_response(message, "⏳")
 
     # 抽取比主回覆慢得多，回覆不等它；第一次記下時才在抽取完成後編輯回覆補上提示
     # 只有 mention 沒有文字時不可能抽到東西，省一次呼叫
+    # 本則訊息的抽取可能改掉稱呼，改之前的先記下來
+    deps.addresses.update((await off_loop(memory.addresses_in_guild, [author.id], guild.id)).values())
     extraction = (
         _spawn(
             _extract(
@@ -129,6 +139,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
                 message.clean_content,
                 parent.clean_content if replied_bot and parent else None,
                 message.created_at,
+                deps.addresses,
             )
         )
         if _MENTION.sub("", message.content).strip()
@@ -172,6 +183,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
             # 被擋下的內容不送去抽取記憶
             if extraction is not None:
                 extraction.cancel()
+                extraction = None
             event = safety.BlockedEvent(
                 guild_id=guild.id,
                 channel_id=channel.id,
@@ -182,7 +194,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
                 detail=str(output),
             )
             await safety.report_blocked(bot, event)
-        await off_loop(log.record_exchange, exchange("safety_blocked" if kind == "safety" else "error"))
+        await record(exchange("safety_blocked" if kind == "safety" else "error"))
         return await _react_as_response(message, "❌")
 
     notice_texts = await off_loop(notices.take_notices, author.id, {"log_retention", "analysis_retention"})
@@ -198,13 +210,13 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
     except discord.HTTPException:
         _log.warning("AI reply send failed", extra={"message_id": message.id}, exc_info=True)
         failure_kind = "send_failed"
-        await off_loop(log.record_exchange, exchange("error"))
+        await record(exchange("error"))
         return await _react_as_response(message, "❌")
     if extraction is not None:
         _spawn(_add_memory_hint(extraction, author.id, reply, content))
 
     try:
-        await off_loop(log.record_exchange, exchange("replied", reply, content))
+        await record(exchange("replied", reply, content))
     except Exception:
         # 回覆已經送出；例外往上丟會讓 `on_message` 當成成員沒得到回應
         _log.exception("exchange record failed", extra={"message_id": message.id})
@@ -279,11 +291,21 @@ async def drain_background() -> None:
         await asyncio.gather(*pending, return_exceptions=True)
 
 
-async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: str | None, said_at: datetime) -> bool:
+async def _extract(
+    speaker_id: int,
+    guild_id: int,
+    text: str,
+    replied_bot_text: str | None,
+    said_at: datetime,
+    addresses_seen: set[str],
+) -> bool:
     """失敗或逾時只記 log、當作沒有新記憶：抽取是附帶功能，不影響回覆。"""
     try:
         return await asyncio.wait_for(
-            memory.extract(speaker_id, guild_id, text, replied_bot_text, said_at=said_at), EXTRACT_TIMEOUT_SECONDS
+            memory.extract(
+                speaker_id, guild_id, text, replied_bot_text, said_at=said_at, addresses_seen=addresses_seen
+            ),
+            EXTRACT_TIMEOUT_SECONDS,
         )
     except TimeoutError:
         _log.warning("memory extract timed out", extra={"user_id": speaker_id, "guild_id": guild_id})
@@ -292,6 +314,17 @@ async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: 
             capture_exception_safe(exc, tags={"service": "discord", "source": "ai_memory"})
         _log.warning("memory extract failed", extra={"user_id": speaker_id, "guild_id": guild_id}, exc_info=True)
     return False
+
+
+async def _record_addresses(extraction: asyncio.Task[bool], trigger_message_id: int, addresses: set[str]) -> None:
+    # 抽取逾時或失敗時 `_extract` 回 False，不丟例外
+    await extraction
+    if not addresses:
+        return
+    try:
+        await off_loop(log.add_member_addresses, trigger_message_id, sorted(addresses))
+    except Exception:
+        _log.exception("exchange address record failed", extra={"message_id": trigger_message_id})
 
 
 async def _add_memory_hint(extraction: asyncio.Task[bool], user_id: int, reply: discord.Message, content: str) -> None:

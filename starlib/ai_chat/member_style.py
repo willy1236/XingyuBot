@@ -35,15 +35,23 @@ MAX_JOKES = 3
 _MAX_LENGTH: dict[Kind, int] = {"address": MAX_ADDRESS, "joke": MAX_JOKE}
 _LABELS: dict[Kind, str] = {"address": "稱呼", "joke": "梗"}
 
+# 不帶協定的網址只認常見的頂級域名，或後面接路徑的：任意英文字母都算的話，「Mr.Chen」這類稱呼會被擋
+_TLDS = "com|net|org|io|gg|tw|me|co|jp|cn|hk|xyz|app|dev|ai|tv|ly|info|top|shop|site|online|link|cc|us|uk|ru|kr"
 # 這些字元能組出 mention、頻道連結或跳出單行；網址與長串 ID 也不收
-_FORBIDDEN = re.compile(r"[<@#]|://|www\.|discord\.gg|\d{17,}", re.IGNORECASE)
+_FORBIDDEN = re.compile(
+    rf"""[<@#]|://|www\.|\d{{17,}}
+    | [a-z0-9-]\.(?:{_TLDS})(?![a-z0-9-])
+    | [a-z0-9-]\.[a-z]{{2,}}/
+    | (?<![\d.])(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?![\d.])""",
+    re.IGNORECASE | re.VERBOSE,
+)
 
 # 指認一項相處方式：`s:<guild_id>:address`、`s:<guild_id>:tone`、`s:<guild_id>:joke:<內容雜湊>`
 _REF = re.compile(r"s:(\d{1,19}):(address|tone|joke:[0-9a-f]{12})")
 
 # 固定句子不得含 `TONE_WORDS` 的詞：語氣只由成員那一行表達
 HEADING = "# 和這位成員的相處方式（只用在他本人身上）"
-INTRO = "以下是發話者自己在本伺服器跟你約好的稱呼、語氣與梗。"
+INTRO = "以下是在本伺服器和發話者相處時用的稱呼、語氣與梗。"
 RULES = "\n".join(
     [
         "- 只影響稱呼、語氣與接梗。",
@@ -106,6 +114,9 @@ def invalid_reason(kind: Kind, text: str) -> str | None:
         return f"{label}不能超過 {_MAX_LENGTH[kind]} 字"
     if len(text.splitlines()) > 1:
         return f"{label}不能換行"
+    # PostgreSQL 存不進 NUL
+    if "\x00" in text:
+        return f"{label}不能含無法顯示的字元"
     if _FORBIDDEN.search(text):
         return f"{label}不能含 <、@、#、網址或很長的數字"
     return None
@@ -321,7 +332,7 @@ def render(style: Style) -> str | None:
         items.append(f"- 稱呼對方：{quote(style.address)}")
     if style.tone is not None:
         items.append(f"- 語氣：{TONE_SENTENCES[style.tone]}")
-    items += [f"- 你們之間的梗：{quote(joke)}" for joke in style.jokes]
+    items += [f"- 梗：{quote(joke)}" for joke in style.jokes]
     if not items:
         return None
     return "\n".join([HEADING, "", INTRO, *items, "", RULES])

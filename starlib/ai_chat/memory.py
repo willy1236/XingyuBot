@@ -90,7 +90,7 @@ class Extracted(BaseModel):
     @classmethod
     def _known_tone(cls, value: object) -> object:
         # 模型自創的語氣只丟掉這一欄，不讓整次抽取失敗
-        return value if value in member_style.TONE_WORDS else None
+        return value if isinstance(value, str) and value in member_style.TONE_WORDS else None
 
 
 extract_agent = Agent(None, output_type=Extracted, instructions=EXTRACT_INSTRUCTIONS, retries={"output": 0})
@@ -112,13 +112,20 @@ async def _off_loop[R](fn: Callable[..., R], *args) -> R:
 
 
 async def extract(
-    speaker_id: int, guild_id: int, text: str, replied_bot_text: str | None, *, said_at: datetime
+    speaker_id: int,
+    guild_id: int,
+    text: str,
+    replied_bot_text: str | None,
+    *,
+    said_at: datetime,
+    addresses_seen: set[str] | None = None,
 ) -> bool:
     """從觸發訊息抽取發話者關於自己的事與相處方式並寫入；回傳這次是否新增或修改了內容。
 
     輸入只有觸發訊息（去掉引用行）、它回覆的 bot 訊息與該成員最近的記憶，不含頻道其他人的訊息。
     抽到的一律記在發話者名下；`said_at` 是觸發訊息的時間，較舊訊息的結果不蓋掉較新的相處方式。
     token 計入伺服器用量但不算一次 key 呼叫（Gemma 的額度另計）。
+    抽到的稱呼不論有沒有寫入都加進 `addresses_seen`，給呼叫端記在對話紀錄上。
     """
     prepared = await _off_loop(_prepare, speaker_id, guild_id)
     if prepared is None:
@@ -137,6 +144,10 @@ async def extract(
         # 原例外附著模型輸出，裡面可能有稱呼與梗的原文，不能讓它進 log
         raise UnexpectedModelBehavior("memory extract output invalid") from None
     output = result.output
+    if addresses_seen is not None and output.address:
+        # NUL 存不進 jsonb
+        if address := output.address.replace("\x00", "").strip():
+            addresses_seen.add(address)
     change = member_style.Change(
         address=output.address,
         forget_address=output.forget_address,
@@ -185,7 +196,8 @@ def _clean(facts: list[str]) -> list[str]:
     """去掉空白、重複與超過字數上限的條目；超長的整條捨棄，不截成半句。"""
     cleaned: list[str] = []
     for fact in facts:
-        fact = fact.strip()
+        # PostgreSQL 存不進 NUL，留著會讓同一次抽取的其他內容一起回滾
+        fact = fact.replace("\x00", "").strip()
         if fact and len(fact) <= MAX_CONTENT and fact not in cleaned:
             cleaned.append(fact)
     return cleaned
@@ -213,7 +225,7 @@ def _store(
     """同一個交易寫入事實記憶與相處方式。"""
     session = sqldb.session
     try:
-        _lock_member(user_id)
+        _lock_member(session, user_id)
         # 抽取要跑數十秒，成員可能在這段期間關閉記憶
         if is_disabled(user_id):
             session.rollback()
@@ -262,9 +274,9 @@ def _add_facts(user_id: int, guild_id: int, facts: list[str]) -> bool:
     return True
 
 
-def _lock_member(user_id: int) -> None:
+def _lock_member(session: Session, user_id: int) -> None:
     """同一位成員的寫入、關閉、刪除排隊到交易結束：抽取要跑數十秒，常有兩個同時在寫。"""
-    sqldb.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"ai_memory:{user_id}", 0))))
+    session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"ai_memory:{user_id}", 0))))
 
 
 def _recent(user_id: int, limit: int) -> list[str]:
@@ -403,7 +415,7 @@ def _write_style[R](user_id: int, write: Callable[[Session], R]) -> R:
     """在成員鎖與同一個交易裡執行 `write`。"""
     session = sqldb.session
     try:
-        _lock_member(user_id)
+        _lock_member(session, user_id)
         result = write(session)
         session.commit()
     except SQLAlchemyError as exc:
@@ -425,7 +437,7 @@ def _delete_where(user_id: int, *conditions, styles: bool = False) -> int:
         return 0
     session = sqldb.session
     try:
-        _lock_member(user_id)
+        _lock_member(session, user_id)
         result = session.execute(sql_delete(AIMemory).where(col(AIMemory.user_id) == user_id, *conditions))
         cleared = member_style.forget_all(session, user_id, nowtz()) if styles else 0
         session.commit()
@@ -448,7 +460,7 @@ def set_disabled(user_id: int, disabled: bool) -> None:
     values = {"disabled": disabled, "updated_at": nowtz()}
     session = sqldb.session
     try:
-        _lock_member(user_id)
+        _lock_member(session, user_id)
         session.execute(
             pg_insert(AIMemoryPref)
             .values(user_id=user_id, **values)

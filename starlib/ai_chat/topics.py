@@ -110,7 +110,7 @@ class _Job:
     #: 話題裡的所有成員，含不送分析的：別人的訊息可能提到他們
     members: list[int]
     #: 成員在這個伺服器約好的稱呼，跟名稱一樣要遮掉
-    addresses: dict[int, str]
+    addresses: dict[int, set[str]]
     has_tool: bool
     has_failed_tool: bool
     model: Model
@@ -192,7 +192,7 @@ def _collect() -> None:
                 settled = now - group[-1].at > SETTLE_AFTER_LAST
                 if settled or (cut_at is not None and now - cut_at > SETTLE_AFTER_CUT):
                     _create_topic(session, group)
-        sqldb.commit()
+        session.commit()
     except BaseException:
         session.rollback()
         raise
@@ -247,10 +247,14 @@ def _next_job() -> _Job | None:
             ]
             if not usable or topic.started_at < now - timedelta(days=log.RETENTION_DAYS):
                 topic.status, topic.exchange_count = "skipped", 0
-                sqldb.commit()
+                session.commit()
                 continue
             calls = [c for r in usable for c in r.tool_calls or []]
             members = list(dict.fromkeys([*(r.trigger_author_id for r in usable), *members]))
+            addresses = {i: {a} for i, a in memory.addresses_in_guild(members, topic.guild_id).items()}
+            # 當時用過、之後改掉或清除的稱呼記在各則紀錄上
+            for r in rows:
+                addresses.setdefault(r.trigger_author_id, set()).update(r.member_addresses or [])
             return _Job(
                 topic_id=topic.id,
                 guild_id=topic.guild_id,
@@ -259,7 +263,7 @@ def _next_job() -> _Job | None:
                     for r in usable
                 ],
                 members=members,
-                addresses=memory.addresses_in_guild(members, topic.guild_id),
+                addresses=addresses,
                 has_tool=bool(calls),
                 has_failed_tool=any(not c["ok"] for c in calls),
                 model=memory_model(),
@@ -287,8 +291,7 @@ def _redactor(job: _Job, names_of: NamesOf) -> Callable[[str], str]:
     """把 mention 與話題成員的名稱換掉。一次比對完，換上去的代號不會再被下一個名稱換掉。"""
     labels: dict[str, str] = {}
     for index, user_id in enumerate(job.members):
-        address = job.addresses.get(user_id)
-        for name in [*names_of(job.guild_id, user_id), *([address] if address else [])]:
+        for name in [*names_of(job.guild_id, user_id), *sorted(job.addresses.get(user_id, ()))]:
             # 少於 2 個字的名稱會把一般文字換掉
             if len(name) >= 2:
                 # casefold 會改字形（ß → ss），IGNORECASE 認不得兩者相同，所以原名與 casefold 後的寫法都要比對
@@ -379,11 +382,12 @@ def _record_failure(topic_id: int, exc: Exception) -> None:
 
 
 def _update_topic(topic_id: int, **values: object) -> None:
+    session = sqldb.session
     try:
-        sqldb.session.execute(update(AITopic).where(col(AITopic.id) == topic_id).values(**values))
-        sqldb.commit()
+        session.execute(update(AITopic).where(col(AITopic.id) == topic_id).values(**values))
+        session.commit()
     except BaseException:
-        sqldb.session.rollback()
+        session.rollback()
         raise
 
 

@@ -1,6 +1,7 @@
 """模型 503 的回報：SDK 在重試前自動送出的丟棄，重試後仍失敗由呼叫端回報的保留。"""
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from google.genai.errors import ServerError
@@ -43,11 +44,11 @@ def test_memory_extract_reports_final_503(monkeypatch):
     error = unavailable()
     reported = []
 
-    async def fail(*args):
+    async def fail(*args, **kwargs):
         raise error
 
     monkeypatch.setattr(memory, "extract", fail)
     monkeypatch.setattr(pipeline, "capture_exception_safe", lambda exc, **kwargs: reported.append(exc))
 
-    assert asyncio.run(pipeline._extract(1, 2, "text", None)) is False
+    assert asyncio.run(pipeline._extract(1, 2, "text", None, datetime.now(UTC), set())) is False
     assert reported == [error]

@@ -27,6 +27,8 @@ class ChatDeps:
     channel: ChatChannel
     speaker: discord.Member
     trigger: discord.Message
+    #: 這次對話用到與講到的稱呼，寫進對話紀錄
+    addresses: set[str] = field(default_factory=set)
     #: 這輪對話提出的設定變更，經 `proposal.propose` 加入；非空時 pipeline 把提案貼在回覆上
     proposal: list[ChangeItem] = field(default_factory=list)
     #: 這輪計入整把 key 的模型請求數，含失敗的、不含 503；由 `agent.py` 的 `_ModelRequests` 累加
