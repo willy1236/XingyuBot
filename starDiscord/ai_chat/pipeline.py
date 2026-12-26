@@ -19,7 +19,7 @@ from pydantic_ai.exceptions import ModelUnavailableError, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, RetryPromptPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 
-from sentry_bootstrap import ai_entry, capture_exception_safe
+from sentry_bootstrap import ai_context, ai_entry, capture_exception_safe
 from starDiscord.bot import DiscordBot
 from starlib.ai_chat import access, log, memory, notices, quota, scheduled, tool_trace
 from starlib.ai_chat.model import FailureKind, chat_model, classify_failure, model_settings
@@ -278,7 +278,12 @@ async def _react_as_response(message: discord.Message, emoji: str) -> Handling:
 
 
 def _spawn[R](coro: Coroutine[Any, Any, R]) -> asyncio.Task[R]:
-    task = asyncio.create_task(coro)
+    async def marked() -> R:
+        # 背景 task 丟出的例外沒經過入口，在這裡標記
+        with ai_context():
+            return await coro
+
+    task = asyncio.create_task(marked())
     _background.add(task)
     task.add_done_callback(_background.discard)
     return task

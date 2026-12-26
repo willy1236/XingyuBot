@@ -3,7 +3,7 @@ import logging
 import discord
 from discord.ext import commands
 
-from sentry_bootstrap import capture_exception_safe
+from sentry_bootstrap import capture_exception_safe, is_ai_private
 from starlib import Jsondb
 from starlib.exceptions import *
 from starlib.instance import debug_guilds, debug_mode
@@ -17,7 +17,13 @@ permissions_tl = Jsondb.jdict.get("permissions")
 class error(Cog_Extension):
     @commands.Cog.listener()
     async def on_application_command_error(self, ctx: discord.ApplicationContext, error: discord.DiscordException):
-        if isinstance(error, commands.CommandOnCooldown):
+        original = getattr(error, "original", error)
+        if is_ai_private(original):
+            # 下面各分支會把例外文字放進 log 欄位、回覆與回報頻道，AI 指令一律走這裡
+            log.error("AI 指令發生錯誤", exc_info=original)
+            await ctx.respond("發生未知錯誤，請等待修復", ephemeral=True)
+            await self.bot.error(ctx, original)
+        elif isinstance(error, commands.CommandOnCooldown):
             await ctx.respond(f"尚在冷卻：指令還在冷卻中(尚須{int(error.retry_after)}秒)", ephemeral=True)
         elif isinstance(error, commands.errors.NotOwner):
             await ctx.respond("缺少權限：你不是機器人擁有者", ephemeral=True)

@@ -9,7 +9,7 @@ from pathlib import Path
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from sentry_bootstrap import is_ai_private
+from sentry_bootstrap import format_private_exception, is_ai_private
 from starlib import BotEmbed, runtime, sqldb
 from starlib.database import APIType, NotifyChannelType, NotifyCommunityType
 from starlib.exceptions import FeatureNotConfiguredError
@@ -42,6 +42,17 @@ from starlib.utils import nowtz
 from . import scheduler_status
 
 log = logging.getLogger(__name__)
+
+
+def _ai_error_embed(ctx: discord.ApplicationContext, error: object) -> discord.Embed:
+    """AI 對話的錯誤只送指令名稱、例外類別與程式位置：例外文字、參數與成員、伺服器、頻道都不帶。"""
+    detail = format_private_exception(error) if isinstance(error, BaseException) else type(error).__name__
+    embed = BotEmbed.general(name="AI 對話", title="❌錯誤回報")
+    embed.add_field(name="錯誤位置", value=f"```\n{_truncate(detail)}```", inline=False)
+    if ctx.command:
+        embed.add_field(name="使用指令", value=f"```{ctx.command}```", inline=False)
+    embed.timestamp = datetime.datetime.now()
+    return embed
 
 
 def _truncate(text: str, limit: int = 1000) -> str:
@@ -131,9 +142,13 @@ class DiscordBot(discord.Bot):
             return None
         return channel
 
-    async def error(self, ctx: discord.ApplicationContext, error: str) -> None:
+    async def error(self, ctx: discord.ApplicationContext, error: str | Exception) -> None:
         error_report_channel = self._report_channel(error_report_id, "錯誤回報")
         if error_report_channel is None:
+            return
+        original = getattr(error, "original", error)
+        if is_ai_private(original if isinstance(original, BaseException) else None):
+            await error_report_channel.send(embed=_ai_error_embed(ctx, original))
             return
         embed = BotEmbed.general(name=str(ctx.author), icon_url=ctx.author.display_avatar.url, title="❌錯誤回報")
         embed.add_field(name="錯誤訊息", value=f"```py\n{_truncate(str(error))}```", inline=True)

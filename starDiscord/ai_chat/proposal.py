@@ -222,6 +222,7 @@ class ProposalView(BaseView):
         finally:
             self._posting.set()
 
+    @ai_entry
     async def _expire_at_deadline(self) -> None:
         await asyncio.sleep(max(self.deadline - monotonic(), 0))
         await self.on_timeout()

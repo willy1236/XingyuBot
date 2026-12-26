@@ -12,7 +12,14 @@ import warnings
 
 import structlog
 
-from sentry_bootstrap import format_private_exception, init_sentry, is_ai_private
+from sentry_bootstrap import (
+    AI_ROUTE_PREFIX,
+    ai_message_template,
+    ai_record_location,
+    format_private_exception,
+    init_sentry,
+    is_ai_private,
+)
 
 
 def _exception_in(exc_info) -> BaseException | None:
@@ -24,33 +31,55 @@ def _exception_in(exc_info) -> BaseException | None:
 
 
 def format_exc_info(logger, method_name: str, event_dict):
-    """同 structlog 的 `format_exc_info`；AI 對話情境的紀錄只留訊息首行、數字欄位、呼叫位置與例外類別。"""
+    """同 structlog 的 `format_exc_info`；AI 對話的紀錄照 `sentry_bootstrap` 的白名單重建。"""
     exc = _exception_in(event_dict.get("exc_info"))
     if not is_ai_private(exc):
         return structlog.processors.format_exc_info(logger, method_name, event_dict)
     record = event_dict.get("_record")
-    kept = {
-        key: value
-        for key, value in event_dict.items()
-        if key in {"level", "logger", "timestamp", "_record", "_from_structlog"}
-        or isinstance(value, int | float | None)
-    }
-    kept.pop("exc_info", None)
-    # 用樣板而不是組好的訊息：參數可能帶原文
-    kept["event"] = str(record.msg if record is not None else event_dict.get("event")).split("\n", 1)[0]
+    kept = {k: v for k, v in event_dict.items() if k in {"level", "logger", "timestamp", "_record", "_from_structlog"}}
+    kept["event"] = ai_message_template(record.msg if record is not None else event_dict.get("event"))
+    if record is not None:
+        kept["location"] = ai_record_location(record)
     if exc is not None:
         kept["exception"] = format_private_exception(exc)
     return kept
 
 
-class _RedactTraceback(logging.Filter):
+class _RedactRecord(logging.Filter):
     """給自帶 handler、不經 structlog 的 logger：`Formatter` 會沿用先填好的 `exc_text`。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
         exc = _exception_in(record.exc_info)
-        if exc is not None and is_ai_private(exc):
-            record.exc_text = format_private_exception(exc)
+        if is_ai_private(exc):
+            record.msg, record.args = ai_message_template(record.msg), ()
+            record.__dict__.pop("color_message", None)
+            if exc is not None:
+                record.exc_text = format_private_exception(exc)
         return True
+
+
+class _AIRouteAccess(logging.Filter):
+    """uvicorn 的存取紀錄：AI 後台路由只留路由模板與狀態碼。改在 logger 上，Sentry 的麵包屑看到的也是改過的。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and AI_ROUTE_PREFIX in str(args[2]):
+            record.args = ("-", args[1], _route_template(str(args[2])), args[3], args[4])
+        return True
+
+
+def _route_template(path: str) -> str:
+    # 延遲 import：logging 設定早於網站模組載入，Twitch process 沒有這些路由
+    from urllib.parse import unquote
+
+    path = unquote(path.split("?", 1)[0])
+    # 從各 router 取模板：`app.routes` 只放子 router，沒有攤平的路由
+    for name, module in list(sys.modules.items()):
+        if name.startswith("starServer.dashboard.ops_ai"):
+            for route in module.router.routes:
+                if route.path_regex.match(path):
+                    return route.path
+    return f"{AI_ROUTE_PREFIX}…"
 
 
 def log_formatter() -> structlog.stdlib.ProcessorFormatter:
@@ -72,8 +101,13 @@ def _setup_logging() -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(log_formatter())
     logging.basicConfig(handlers=[handler], level=logging.ERROR)
-    # uvicorn 的錯誤 logger 有自己的 handler、不往上傳
-    logging.getLogger("uvicorn.error").addFilter(_RedactTraceback())
+    install_log_filters()
+
+
+def install_log_filters() -> None:
+    # uvicorn 的 logger 有自己的 handler、不往上傳
+    logging.getLogger("uvicorn.error").addFilter(_RedactRecord())
+    logging.getLogger("uvicorn.access").addFilter(_AIRouteAccess())
 
 
 def setup_runtime(service: str) -> None:

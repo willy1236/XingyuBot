@@ -8,13 +8,17 @@ import io
 import json
 import logging
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import discord
 import pytest
 import sentry_sdk
 from pydantic_ai.exceptions import ModelHTTPError, ModelUnavailableError
 from pydantic_ai.models.function import FunctionModel
-from sentry_sdk.integrations.logging import LoggingIntegration
+from sentry_sdk.transport import Transport
 from sqlalchemy.exc import SQLAlchemyError
 
 import bootstrap
@@ -22,14 +26,18 @@ import sentry_bootstrap
 import starServer.dashboard
 from starDiscord.ai_chat import pipeline
 from starDiscord.ai_chat.proposal import ProposalView
+from starDiscord.bot import DiscordBot
 from starDiscord.cmds.ai_chat import AIChat
+from starDiscord.cmds.error import error as ErrorCog
 from starDiscord.cmds.memory import Memory, _memory_autocomplete
 from starlib import sqldb
-from starlib.ai_chat import memory, safety_events
+from starlib.ai_chat import access, memory, safety_events
+from starlib.ai_chat import persona as ai_persona
 from starlib.ai_chat.safety_events import BlockedEvent
 from starServer.dashboard.db import run_db
 from tests.ai_chat.fakes import next_guild_id, next_id, remember
 from tests.ai_chat.test_memory import handle, persona_file, scene, trigger, user  # noqa: F401  (fixtures)
+from tests.ai_chat.test_memory_cmd import make_ctx
 
 pytestmark = pytest.mark.usefixtures("real_memory")
 
@@ -42,31 +50,45 @@ ECHO = "機密的" + "供應商回顯"
 SECRETS = (ADDRESS, JOKE, FACT, SAID, ECHO)
 
 
+class Collect(Transport):
+    def __init__(self, sent: list[dict]):
+        super().__init__()
+        self.sent = sent
+
+    def capture_envelope(self, envelope) -> None:
+        if (event := envelope.get_event()) is not None:
+            self.sent.append(event)
+
+
 @pytest.fixture
 def events():
-    """照正式環境的 `before_send` 處理過、原本會送出的事件。"""
+    """照正式環境的初始化設定處理過、原本會送出的事件；只換掉傳送端。"""
     sent: list[dict] = []
-
-    def keep(event, hint):
-        if (kept := sentry_bootstrap.before_send(event, hint)) is not None:
-            sent.append(kept)
-        return None
-
     client = sentry_sdk.Client(
-        dsn="https://public@sentry.invalid/1",
-        before_send=keep,
-        default_integrations=False,
-        integrations=[LoggingIntegration()],
+        dsn="https://public@sentry.invalid/1", transport=Collect(sent), **sentry_bootstrap.sentry_options()
     )
     with sentry_sdk.isolation_scope() as scope:
         scope.set_client(client)
+        scope.clear_breadcrumbs()
         yield sent
 
 
-def assert_clean(sent: list[dict]) -> None:
+@pytest.fixture
+def output():
+    """照正式環境格式化的本機 log。"""
+    text = io.StringIO()
+    handler = logging.StreamHandler(text)
+    handler.setFormatter(bootstrap.log_formatter())
+    logging.getLogger().addHandler(handler)
+    yield text
+    logging.getLogger().removeHandler(handler)
+
+
+def assert_clean(sent: list[dict], *outputs: str, ids: tuple[int, ...] = ()) -> None:
     assert sent
-    dumped = json.dumps(sent, default=repr, ensure_ascii=False)
-    assert not [s for s in SECRETS if s in dumped]
+    dumped = [json.dumps(sent, default=repr, ensure_ascii=False), *outputs]
+    forbidden = [*SECRETS, *map(str, ids)]
+    assert not [s for s in forbidden for d in dumped if s in d]
 
 
 def unavailable(*args, **kwargs):
@@ -77,8 +99,8 @@ def store(user: int, guild: int) -> None:
     remember(user, guild, facts=[FACT], address=ADDRESS, add_jokes=[JOKE])
 
 
-def test_given_extraction_keeps_failing_when_reported_then_the_event_has_no_member_text(
-    monkeypatch, real_memory, events
+def test_given_extraction_keeps_failing_when_reported_then_no_member_text_or_id_gets_out(
+    monkeypatch, real_memory, events, output
 ):
     user, guild = next_id(), next_guild_id()
     real_memory.append(user)
@@ -89,7 +111,7 @@ def test_given_extraction_keeps_failing_when_reported_then_the_event_has_no_memb
     with memory.extract_agent.override(model=FunctionModel(unavailable)):
         asyncio.run(pipeline._extract(user, guild, SAID, None, datetime.now(UTC), set()))
 
-    assert_clean(events)
+    assert_clean(events, output.getvalue(), ids=(user, guild))
 
 
 def test_given_the_reply_model_fails_when_reported_then_the_event_has_no_prompt_text(
@@ -119,12 +141,8 @@ def test_given_the_reply_model_fails_when_reported_then_the_event_has_no_prompt_
     assert_clean(events)
 
 
-def test_given_a_db_write_fails_when_reported_then_neither_events_nor_local_output_have_the_text(events):
+def test_given_a_db_write_fails_when_reported_then_neither_events_nor_local_output_have_the_text(events, output):
     """第一筆事件來自共用 DB 層，早於呼叫端；之後呼叫端在情境外記同一個例外鏈。"""
-    output = io.StringIO()
-    handler = logging.StreamHandler(output)
-    handler.setFormatter(bootstrap.log_formatter())
-    logging.getLogger().addHandler(handler)
     # bigint 溢位讓寫入在 DB 失敗，SQLAlchemy 的例外訊息附上整組參數
     blocked = BlockedEvent(
         guild_id=2**64, channel_id=1, user_id=1, kind="reply", trigger_message_id=1, context=SAID, detail=ECHO
@@ -143,12 +161,66 @@ def test_given_a_db_write_fails_when_reported_then_neither_events_nor_local_outp
         except RuntimeError:
             logging.getLogger("uvicorn_like_caller").exception("寫入失敗")
     finally:
-        logging.getLogger().removeHandler(handler)
         sqldb.release_session()
 
-    assert_clean(events)
+    assert_clean(events, output.getvalue())
     assert "DataError" in output.getvalue() and "RuntimeError" in output.getvalue()
-    assert not [secret for secret in SECRETS if secret in output.getvalue()]
+
+
+def test_given_an_ai_command_fails_when_the_error_listener_handles_it_then_every_outlet_gets_only_types_and_places(
+    monkeypatch, bot, events, output
+):
+    user, guild = next_id(), next_guild_id()
+
+    def fail(*args):
+        raise SQLAlchemyError(SAID)
+
+    monkeypatch.setattr(ai_persona, "set_supplement", fail)
+    monkeypatch.setattr(access, "guild_enabled", lambda guild_id: True)
+    ctx = make_ctx(bot, user, guild_id=guild)
+    ctx.command, ctx.selected_options, ctx.channel = "ai persona set", [SAID], SimpleNamespace(id=next_id())
+    ctx.author.guild_permissions = SimpleNamespace(manage_guild=True)
+    ctx.author.display_avatar = SimpleNamespace(url="")
+    report = AsyncMock()
+    reporter = SimpleNamespace(_report_channel=lambda *args: SimpleNamespace(send=report))
+    errors = ErrorCog(SimpleNamespace(error=partial(DiscordBot.error, reporter)))
+    [set_command] = [c for c in commands_of(AIChat) if c.name == "set"]
+
+    async def go():
+        try:
+            await set_command.callback(AIChat(bot), ctx, SAID)
+        except SQLAlchemyError as exc:
+            await errors.on_application_command_error(ctx, discord.ApplicationCommandInvokeError(exc))
+        logging.getLogger("unrelated").error("下一筆無關的事件")
+
+    asyncio.run(go())
+
+    embed = json.dumps(report.await_args.kwargs["embed"].to_dict(), ensure_ascii=False)
+    assert "SQLAlchemyError" in embed
+    assert events[-1]["logentry"]["message"] == "下一筆無關的事件"
+    assert_clean(events, output.getvalue(), embed, str(ctx.respond.await_args_list), ids=(user, guild))
+
+
+def test_given_a_dashboard_ai_route_when_access_logged_then_only_the_route_template_and_status_remain(
+    monkeypatch, events
+):
+    """存取紀錄由 uvicorn 自己的 logger 寫，E2E 不看它。"""
+    importlib.import_module("starServer.bot_website")
+    bootstrap.install_log_filters()
+    access_log = logging.getLogger("uvicorn.access")
+    lines = io.StringIO()
+    handler = logging.StreamHandler(lines)
+    monkeypatch.setattr(access_log, "handlers", [handler])
+    monkeypatch.setattr(access_log, "level", logging.INFO)
+    access_log.manager._clear_cache()
+    user = next_id()
+
+    path = f"/dashboard/ops/ai/memories/{user}/style/s%3A1%3Aaddress?guild_id=1"
+    access_log.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5", "DELETE", path, "1.1", 204)
+    logging.getLogger("unrelated").error("下一筆無關的事件")
+
+    assert lines.getvalue() == '- - "DELETE /dashboard/ops/ai/memories/{user_id}/style/{ref} HTTP/1.1" 204\n'
+    assert_clean(events, ids=(user,))
 
 
 def commands_of(cog: type) -> list:

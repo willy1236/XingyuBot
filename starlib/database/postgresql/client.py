@@ -40,7 +40,8 @@ def _log_db_error(action: str, exc: BaseException) -> None:
     """只記錯誤種類與限制名稱：例外訊息附 SQL 參數與資料庫回的原文。完整例外照原樣往外丟，由呼叫端記錄。"""
     orig = getattr(exc, "orig", None)
     constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
-    log.error("%s: %s constraint=%s", action, type(orig or exc).__name__, constraint)
+    # 值直接寫進樣板：AI 情境的紀錄只留樣板，這三樣都不含資料
+    log.error(f"{action}: {type(orig or exc).__name__} constraint={constraint}")
 
 
 T = TypeVar("T")
@@ -153,8 +154,9 @@ class BaseRepository:
         session.expire_on_commit = False
         try:
             session.commit()
-        except SQLAlchemyError as e:
-            _log_db_error("SQL: failed to end read transaction", e)
+        except SQLAlchemyError:
+            # 這裡不往外丟，是唯一的紀錄；AI 情境由 log 端遮蔽
+            log.exception("SQL: failed to end read transaction")
             session.rollback()
         finally:
             session.expire_on_commit = expire_on_commit

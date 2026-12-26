@@ -73,6 +73,8 @@ _ai_context: ContextVar[bool] = ContextVar("xingyu_ai_context", default=False)
 #: 離開情境後才被記錄的例外（指令錯誤處理、HTTP 框架）靠這個屬性認出來
 _PRIVATE_ATTR = "_xingyu_ai_private"
 _REDACTED = "[Filtered]"
+#: AI 對話的後台路由；網址含成員 ID 與相處方式的 ref
+AI_ROUTE_PREFIX = "/dashboard/ops/ai/"
 
 
 @contextmanager
@@ -131,45 +133,73 @@ def is_ai_private(exc: BaseException | None) -> bool:
     )
 
 
+def _code_path(filename: str) -> str:
+    """專案內的檔案用相對路徑，其他只留檔名：完整路徑含本機帳號。"""
+    path = Path(filename)
+    root = _project_root()
+    return path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+
+
+# ── AI 紀錄的白名單 ───────────────────────────────────────
+# AI 對話的紀錄不是「刪掉敏感欄位」，而是只挑下列幾樣重建：例外類別、程式位置、log 訊息樣板。
+# Sentry、本機 log、Discord 回報都從這裡取，新增的欄位預設就不會出去。
+
+
+def ai_message_template(message: object) -> str:
+    """log 的訊息樣板（參數不套進去）；不是字串的（直接記例外物件）只留型別。"""
+    return message.split("\n", 1)[0] if isinstance(message, str) else type(message).__name__
+
+
+def ai_record_location(record: logging.LogRecord) -> str:
+    return f"{_code_path(record.pathname)}:{record.lineno} in {record.funcName}"
+
+
 def format_private_exception(exc: BaseException) -> str:
-    """只有呼叫位置與類別的 traceback 文字（含例外鏈）。"""
-    parts = [
-        "".join(["Traceback (most recent call last):\n", *traceback.extract_tb(e.__traceback__).format()])
-        + f"{type(e).__module__}.{type(e).__qualname__}: {_REDACTED}"
-        for e in reversed(_exception_chain(exc))
-    ]
-    return "\n\n".join(parts)
+    """例外鏈上每一個的類別與呼叫位置；沒有例外訊息、原始碼行與區域變數。"""
+    lines: list[str] = []
+    for item in reversed(_exception_chain(exc)):
+        lines.append(f"{type(item).__module__}.{type(item).__qualname__}")
+        lines.extend(
+            f"  {_code_path(frame.f_code.co_filename)}:{lineno} in {frame.f_code.co_name}"
+            for frame, lineno in traceback.walk_tb(item.__traceback__)
+        )
+    return "\n".join(lines)
 
 
-def _first_line(message: object) -> str:
-    return str(message).split("\n", 1)[0]
+_EVENT_KEYS = ("event_id", "timestamp", "level", "release", "environment", "platform", "logger")
+_FRAME_KEYS = ("filename", "function", "module", "lineno", "in_app")
 
 
-def _redact_ai_event(event: dict[str, Any]) -> None:
-    """拿掉區域變數、例外訊息、log 參數、附加的字串與請求本文。就地修改。"""
-    exceptions = (event.get("exception") or {}).get("values") or []
-    threads = (event.get("threads") or {}).get("values") or []
-    stacks = [item.get("stacktrace") or {} for item in (*exceptions, *threads)]
-    stacks.append(event.get("stacktrace") or {})
-    for stack in stacks:
-        for frame in stack.get("frames") or []:
-            frame.pop("vars", None)
-    for item in exceptions:
-        item["value"] = _REDACTED
-    if logentry := event.get("logentry"):
-        event["logentry"] = {"message": _first_line(logentry.get("message") or ""), "params": []}
-    if message := event.get("message"):
-        event["message"] = _first_line(message)
-    if extra := event.get("extra"):
-        event["extra"] = {k: v for k, v in extra.items() if isinstance(v, int | float | None)}
-    if request := event.get("request"):
-        request.pop("data", None)
+def _rebuild_exception(value: dict[str, Any]) -> dict[str, Any]:
+    kept = {key: value[key] for key in ("type", "module") if key in value}
+    kept["value"] = _REDACTED
+    if mechanism := value.get("mechanism"):
+        kept["mechanism"] = {key: mechanism[key] for key in ("type", "handled") if key in mechanism}
+    if frames := (value.get("stacktrace") or {}).get("frames"):
+        kept["stacktrace"] = {"frames": [{k: f[k] for k in _FRAME_KEYS if k in f} for f in frames]}
+    return kept
+
+
+def _rebuild_ai_event(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any]:
+    kept = {key: event[key] for key in _EVENT_KEYS if key in event}
+    if values := (event.get("exception") or {}).get("values"):
+        kept["exception"] = {"values": [_rebuild_exception(value) for value in values]}
+    if record := hint.get("log_record"):
+        kept["logentry"] = {"message": ai_message_template(record.msg), "params": []}
+        kept["extra"] = {"location": ai_record_location(record)}
+    return kept
 
 
 def before_breadcrumb(crumb: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
-    # 麵包屑會附在之後任何事件上，AI 情境裡的整筆不留
+    # 麵包屑會附在之後任何事件上，AI 的整筆不留
+    return None if is_ai_private(_exception_of(hint)) else crumb
+
+
+def before_send_transaction(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
+    # 效能追蹤帶網址與各段呼叫的內容；AI 的路由整筆不送
     del hint
-    return None if _ai_context.get() else crumb
+    url = (event.get("request") or {}).get("url") or ""
+    return None if is_ai_private(None) or AI_ROUTE_PREFIX in url else event
 
 
 def _project_root() -> Path:
@@ -301,7 +331,7 @@ def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] |
     if _is_twitch_chat_reconnect_failure(event):
         return None
     if is_ai_private(_exception_of(hint)):
-        _redact_ai_event(event)
+        event = _rebuild_ai_event(event, hint)
     return _sanitize_data(event)
 
 
@@ -342,6 +372,21 @@ def _is_unclosed_gateway_connection(event: dict[str, Any]) -> bool:
     return message.startswith("Unclosed connection") and "gateway.discord.gg" in message
 
 
+def sentry_options() -> dict[str, Any]:
+    """決定哪些內容送出去的初始化設定；測試用同一份，只換掉傳送端。"""
+    return {
+        "before_send": before_send,
+        "before_breadcrumb": before_breadcrumb,
+        "before_send_transaction": before_send_transaction,
+        "integrations": [
+            LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
+            AsyncioIntegration(),
+            ThreadingIntegration(),
+            SqlalchemyIntegration(),
+        ],
+    }
+
+
 def init_sentry(service: str = "xingyubot") -> bool:
     global _SENTRY_INITIALIZED, config_error
 
@@ -366,14 +411,7 @@ def init_sentry(service: str = "xingyubot") -> bool:
             debug=_read_bool("SENTRY_DEBUG", False),
             send_default_pii=_read_bool("SENTRY_SEND_DEFAULT_PII", False),
             traces_sample_rate=_read_float("SENTRY_TRACES_SAMPLE_RATE", 0.0),
-            before_send=before_send,
-            before_breadcrumb=before_breadcrumb,
-            integrations=[
-                LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
-                AsyncioIntegration(),
-                ThreadingIntegration(),
-                SqlalchemyIntegration(),
-            ],
+            **sentry_options(),
         )
     except ValueError as exc:
         # DSN 格式錯誤
