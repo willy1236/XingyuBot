@@ -18,7 +18,7 @@ from starlib.utils import nowtz
 from tests.ai_chat.fakes import quoted, remember, style_of
 from tests.ai_chat.test_memory_cmd import autocomplete, make_ctx, run, shown
 from tests.ai_chat.test_memory_cmd import bot as memory_bot  # noqa: F401  (fixture)
-from tests.dashboard.test_ops_ai_memory import BASE, client_for
+from tests.dashboard.test_ops_ai_memory import BASE
 from tests.dashboard.test_ops_ai_memory_style import (
     GUILD,
     JOKE,
@@ -31,7 +31,6 @@ from tests.dashboard.test_ops_ai_memory_style import (
     ref_of,
     styles,
 )
-from tests.helpers.dashboard_auth import make_session
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
@@ -163,11 +162,11 @@ def test_given_memory_off_when_owner_writes_then_409_and_nothing_is_written(owne
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT"])
-def test_given_a_non_owner_when_writing_then_403_and_nothing_changes(repo, env, owner, method):  # noqa: F811
+def test_given_a_non_owner_when_writing_then_403_and_nothing_changes(env, owner, method):  # noqa: F811
     remember(USER, GUILD, address=NICKNAME)
     ref = ref_of(owner, NICKNAME)
     env.owners.clear()
-    other = client_for(make_session(repo))
+    other = owner
 
     r = add(other, "address", "阿明") if method == "POST" else edit(other, ref, "阿明")
 

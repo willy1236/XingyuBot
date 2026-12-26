@@ -142,12 +142,12 @@ def test_given_a_bad_user_id_when_deleting_a_style_then_400(owner):
     assert (r.status_code, r.json()["error"]) == (400, "invalid_id")
 
 
-def test_given_a_non_owner_when_deleting_a_style_then_403_and_it_stays(repo, owner, env):
+def test_given_a_non_owner_when_deleting_a_style_then_403_and_it_stays(owner, env):
     remember(USER, GUILD, address=NICKNAME)
     ref = ref_of(owner, NICKNAME)
     env.owners.clear()
 
-    r = client_for(make_session(repo)).delete(f"{BASE}/{USER}/style/{ref}")
+    r = owner.delete(f"{BASE}/{USER}/style/{ref}")
 
     assert (r.status_code, r.json()["error"]) == (403, "not_bot_owner")
     assert style_of(USER, GUILD) is not None
