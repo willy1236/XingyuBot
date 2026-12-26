@@ -191,8 +191,8 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     style = await off_loop(memory.style_for, deps.speaker.id, deps.guild.id)
     if style:
         parts.append(style)
-        addresses = await off_loop(memory.addresses_in_guild, [deps.speaker.id], deps.guild.id)
-        deps.addresses.update(addresses.values())
+        if style.address:
+            deps.addresses.add(style.address)
     return "\n\n".join(parts)
 
 

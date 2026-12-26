@@ -35,14 +35,13 @@ MAX_JOKES = 3
 _MAX_LENGTH: dict[Kind, int] = {"address": MAX_ADDRESS, "joke": MAX_JOKE}
 _LABELS: dict[Kind, str] = {"address": "稱呼", "joke": "梗"}
 
-# 不帶協定的網址只認常見的頂級域名，或後面接路徑的：任意英文字母都算的話，「Mr.Chen」這類稱呼會被擋
-_TLDS = "com|net|org|io|gg|tw|me|co|jp|cn|hk|xyz|app|dev|ai|tv|ly|info|top|shop|site|online|link|cc|us|uk|ru|kr"
-# 這些字元能組出 mention、頻道連結或跳出單行；網址與長串 ID 也不收
+# 這些字元能組出 mention、頻道連結或跳出單行；網址與長串 ID 也不收。不帶協定的網域看形狀：ASCII 標籤、
+# 「.」、兩個以上且大小寫一致的字母。「Mr.Chen」「Dr.Who」照收，「Example.Com」這種混合大小寫擋不到
 _FORBIDDEN = re.compile(
-    rf"""[<@#]|://|www\.|\d{{17,}}
-    | [a-z0-9-]\.(?:{_TLDS})(?![a-z0-9-])
-    | [a-z0-9-]\.[a-z]{{2,}}/
-    | (?<![\d.])(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?![\d.])""",
+    r"""[<@#]|://|www\.|\d{17,}
+    | (?-i:[A-Za-z0-9-]\.(?:[a-z]{2,}|[A-Z]{2,})(?![A-Za-z]))
+    | [a-z0-9-]\.[a-z]{2,}/
+    | (?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])""",
     re.IGNORECASE | re.VERBOSE,
 )
 
