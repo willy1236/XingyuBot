@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import re
+import traceback
 from collections.abc import Mapping
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -58,6 +59,62 @@ _TRUNCATE_SECTIONS = {"extra"}
 _SENTRY_INITIALIZED = False
 #: Sentry 設定無法使用的原因，由 runtime.init() 當成啟動錯誤回報
 config_error: str | None = None
+
+
+# 這些模組的堆疊裡有對話原文、成員記憶、相處方式與 prompt：區域變數、例外訊息（SQL 參數、供應商錯誤本文）都不能帶出
+_PRIVATE_MODULES = (
+    "starlib.ai_chat",
+    "starDiscord.ai_chat",
+    "starDiscord.cmds.ai_chat",
+    "starDiscord.cmds.memory",
+    "starServer.dashboard.ops_ai",
+    "pydantic_ai",
+    "google.genai",
+)
+_REDACTED = "[Filtered]"
+
+
+def _is_private_module(name: str | None) -> bool:
+    return name is not None and name.startswith(_PRIVATE_MODULES)
+
+
+def format_private_exception(exc: BaseException) -> str | None:
+    """經過上述模組的例外改成只有呼叫位置與類別的文字（含例外鏈）；與它們無關時回 None。給本機 log 用。"""
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and current not in chain:
+        chain.append(current)
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    if not any(
+        _is_private_module(f.f_globals.get("__name__")) for e in chain for f, _ in traceback.walk_tb(e.__traceback__)
+    ):
+        return None
+    parts = [
+        "".join(["Traceback (most recent call last):\n", *traceback.extract_tb(e.__traceback__).format()])
+        + f"{type(e).__module__}.{type(e).__qualname__}: {_REDACTED}"
+        for e in reversed(chain)
+    ]
+    return "\n\n".join(parts)
+
+
+def _redact_private(event: dict[str, Any]) -> None:
+    """事件經過上述模組時，拿掉所有堆疊的區域變數與例外訊息。就地修改。"""
+    exceptions = (event.get("exception") or {}).get("values") or []
+    threads = (event.get("threads") or {}).get("values") or []
+    stacks = [item.get("stacktrace") or {} for item in (*exceptions, *threads)]
+    stacks.append(event.get("stacktrace") or {})
+    frames = [frame for stack in stacks for frame in stack.get("frames") or []]
+    private = (
+        _is_private_module(event.get("logger"))
+        or any(_is_private_module(frame.get("module")) for frame in frames)
+        or any((e.get("mechanism") or {}).get("type") in _AI_SDK_MECHANISMS for e in exceptions)
+    )
+    if not private:
+        return
+    for frame in frames:
+        frame.pop("vars", None)
+    for item in exceptions:
+        item["value"] = _REDACTED
 
 
 def _project_root() -> Path:
@@ -188,6 +245,7 @@ def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] |
     # twitchAPI 聊天室重連失敗後會停止接收，由 TwitchBotThread 的 watchdog 重啟，不需另外回報
     if _is_twitch_chat_reconnect_failure(event):
         return None
+    _redact_private(event)
     return _sanitize_data(event)
 
 

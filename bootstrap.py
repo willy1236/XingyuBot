@@ -12,7 +12,23 @@ import warnings
 
 import structlog
 
-from sentry_bootstrap import init_sentry
+from sentry_bootstrap import format_private_exception, init_sentry
+
+
+def format_exc_info(logger, method_name: str, event_dict):
+    """同 structlog 的 `format_exc_info`，但 AI 對話路徑的例外只留呼叫位置與類別。"""
+    exc_info = event_dict.get("exc_info")
+    if exc_info:
+        if isinstance(exc_info, BaseException):
+            exc = exc_info
+        else:
+            exc = (exc_info if isinstance(exc_info, tuple) else sys.exc_info())[1]
+        redacted = None if exc is None else format_private_exception(exc)
+        if redacted is not None:
+            del event_dict["exc_info"]
+            event_dict["exception"] = redacted
+            return event_dict
+    return structlog.processors.format_exc_info(logger, method_name, event_dict)
 
 
 def _setup_logging() -> None:
@@ -22,7 +38,7 @@ def _setup_logging() -> None:
         structlog.stdlib.add_logger_name,  # 加入 logger 名稱
         structlog.stdlib.ExtraAdder(),  # 加入額外的上下文資訊（如函式名稱、行號等）
         structlog.processors.TimeStamper(fmt="%Y-%m-%dT%H:%M:%S.%f%z", utc=False),  # 加入 ISO 時間戳記
-        structlog.processors.format_exc_info,  # 格式化異常資訊
+        format_exc_info,  # 格式化異常資訊
     ]
     formatter = structlog.stdlib.ProcessorFormatter(
         foreign_pre_chain=shared_processors,
