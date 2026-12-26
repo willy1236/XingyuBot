@@ -1315,7 +1315,7 @@ graph LR
 
 **進度**：實作完成（2026-12-26）
 - commit：本卡的 `feat(ai-chat)` commit
-- 未驗：真 Gemma 的抽取品質、真模型照相處方式回覆；`test_agreed_address_of_a_topic_member_is_replaced` 缺 `real_memory` fixture 會紅，待寫測試的人修正；完整 CI 待合併回 main 前
+- 未驗：真 Gemma 的抽取品質、真模型照相處方式回覆；完整 CI 待合併回 main 前
 
 ### A-25 成員能在 `/memory` 查看、刪除相處方式
 
