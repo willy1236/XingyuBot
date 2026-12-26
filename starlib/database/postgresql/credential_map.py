@@ -80,7 +80,6 @@ CREDENTIAL_MAP: tuple[CredentialEntry, ...] = (
         "Google Drive OAuth（重新授權）",
         "Google Drive 指令與個人雲端硬碟後台",
     ),
-    _token(APIType.Twitter, "Twitter API", "Twitter API client"),
     _token(APIType.Rettiwt, "Rettiwt", "Twitter 指令與通知排程"),
     CredentialEntry(
         APIType.Line,

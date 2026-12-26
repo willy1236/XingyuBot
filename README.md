@@ -123,7 +123,7 @@ XingyuBot/
 | 主要資料庫 | PostgreSQL（SQLModel / SQLAlchemy） |
 | 排程 | APScheduler |
 | TwitchBot | TwitchAPI（EventSub + Chat） |
-| Twitter/X | Tweepy |
+| Twitter/X | Rettiwt |
 | LINE | LINE Bot SDK v3 |
 | 音樂 | yt-dlp + FFmpeg |
 | 認證 | OAuth 2.0（Discord / Twitch / Google）、JWT |
@@ -199,7 +199,6 @@ scripts/run_twitch.bat   # Twitch bot
 | Google AI（對話） | Google seq 6 | Discord AI 對話、AI 話題分析排程 |
 | Google Drive OAuth（個人） | Google seq 2 | Google Drive 指令與個人雲端硬碟後台 |
 | Google Drive OAuth（重新授權） | Google seq 3 | Google Drive 指令與個人雲端硬碟後台 |
-| Twitter API | Twitter seq 1 | Twitter API client |
 | Rettiwt | Rettiwt seq 1 | Twitter 指令與通知排程 |
 | LINE | Line seq 1 | web 端點 /callback/linebot |
 | DocAccount | DocAccount seq 1 | web 文件端點 |
