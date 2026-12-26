@@ -133,14 +133,14 @@ def read(session: Session, user_id: int, guild_id: int) -> Style:
     return Style(row.address, row.tone, tuple(j["text"] for j in row.jokes))  # type: ignore[arg-type]
 
 
-def addresses(session: Session, user_ids: list[int], guild_id: int) -> dict[int, str]:
-    rows = session.exec(
-        select(AIMemberStyle.user_id, AIMemberStyle.address).where(
-            col(AIMemberStyle.user_id).in_(user_ids),
-            AIMemberStyle.guild_id == guild_id,
-            col(AIMemberStyle.address).is_not(None),
-        )
-    ).all()
+def addresses(session: Session, user_ids: list[int] | None, guild_id: int) -> dict[int, str]:
+    """`user_ids` 為 None 時回本伺服器所有成員的。"""
+    stmt = select(AIMemberStyle.user_id, AIMemberStyle.address).where(
+        AIMemberStyle.guild_id == guild_id, col(AIMemberStyle.address).is_not(None)
+    )
+    if user_ids is not None:
+        stmt = stmt.where(col(AIMemberStyle.user_id).in_(user_ids))
+    rows = session.exec(stmt).all()
     return {user_id: address for user_id, address in rows if address is not None}
 
 

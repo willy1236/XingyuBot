@@ -15,7 +15,6 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import datetime
-from functools import partial
 
 from pydantic import BaseModel, field_validator
 from pydantic_ai import Agent
@@ -129,27 +128,32 @@ async def extract(
     token 計入伺服器用量但不算一次 key 呼叫（Gemma 的額度另計）。
     抽到的稱呼不論有沒有寫入都加進 `addresses_seen`，給呼叫端記在對話紀錄上。
     """
-    prepared = await _off_loop(_prepare, speaker_id, guild_id)
-    if prepared is None:
-        return False
-    recent, style, model = prepared
-    prompt = _extract_prompt(_strip_quotes(text), replied_bot_text, recent, style)
-    run = partial(extract_agent.run, prompt, model=model, model_settings=model_settings())
     try:
-        try:
-            result = await run()
-        except ModelUnavailableError:
-            # 只重試暫時不可用；429 是另一類例外，重試只會多耗額度。整體時間由呼叫端的逾時限制
-            await asyncio.sleep(RETRY_DELAY_SECONDS)
-            result = await run()
+        attempt = 0
+        while True:
+            # 每次送出前重讀：重送前的等待期間，成員可能關閉記憶或刪掉稱呼
+            prepared = await _off_loop(_prepare, speaker_id, guild_id)
+            if prepared is None:
+                return False
+            recent, style, model = prepared
+            prompt = _extract_prompt(_strip_quotes(text), replied_bot_text, recent, style)
+            try:
+                result = await extract_agent.run(prompt, model=model, model_settings=model_settings())
+                break
+            except ModelUnavailableError:
+                # 只重試暫時不可用；429 是另一類例外，重試只會多耗額度。整體時間由呼叫端的逾時限制
+                if attempt:
+                    raise
+                attempt += 1
+                await asyncio.sleep(RETRY_DELAY_SECONDS)
     except UnexpectedModelBehavior:
         # 原例外附著模型輸出，裡面可能有稱呼與梗的原文，不能讓它進 log
         raise UnexpectedModelBehavior("memory extract output invalid") from None
     output = result.output
-    if addresses_seen is not None and output.address:
-        # NUL 存不進 jsonb
-        if address := output.address.replace("\x00", "").strip():
-            addresses_seen.add(address)
+    # NUL 存不進 jsonb
+    address = (output.address or "").replace("\x00", "").strip()
+    if addresses_seen is not None and address:
+        addresses_seen.add(address)
     change = member_style.Change(
         address=output.address,
         forget_address=output.forget_address,
@@ -159,7 +163,13 @@ async def extract(
         forget_jokes=tuple(style.jokes[i - 1] for i in output.forget_jokes if 0 < i <= len(style.jokes)),
     )
     return await _off_loop(
-        _save, speaker_id, guild_id, _clean(output.facts), change, said_at, result.usage.total_tokens
+        _save,
+        speaker_id,
+        guild_id,
+        _without_address(_clean(output.facts), address),
+        change,
+        said_at,
+        result.usage.total_tokens,
     )
 
 
@@ -203,6 +213,17 @@ def _clean(facts: list[str]) -> list[str]:
         if fact and len(fact) <= MAX_CONTENT and fact not in cleaned:
             cleaned.append(fact)
     return cleaned
+
+
+def _without_address(facts: list[str], address: str) -> list[str]:
+    """丟掉提到本次稱呼的事實：事實記憶其他成員查得到，稱呼只能本人用。
+
+    單一個字的稱呼（「哥」）會出現在一般句子裡，只丟同時有「叫」的句子。
+    """
+    if not address:
+        return facts
+    name = address.casefold()
+    return [f for f in facts if name not in f.casefold() or (len(name) < 2 and "叫" not in f)]
 
 
 def _save(
@@ -336,6 +357,11 @@ def style_for(speaker_id: int, guild_id: int) -> StyleSection | None:
 def addresses_in_guild(user_ids: list[int], guild_id: int) -> dict[int, str]:
     """成員在本伺服器約好的稱呼，給遮蔽名稱用；關閉記憶的成員也列出（別人的訊息可能提到）。查 DB。"""
     return member_style.addresses(sqldb.session, user_ids, guild_id)
+
+
+def all_addresses_in_guild(session: Session, guild_id: int) -> dict[int, str]:
+    """本伺服器每位成員現有的稱呼，給遮蔽名稱用。查 DB。"""
+    return member_style.addresses(session, None, guild_id)
 
 
 def memories_in_guild(user_id: int, guild_id: int) -> list[str]:

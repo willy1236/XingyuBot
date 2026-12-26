@@ -55,6 +55,7 @@ def record_exchange(ex: Exchange) -> None:
     """寫一筆紀錄；`at` 是觸發訊息的時間。"""
     session = sqldb.session
     try:
+        disabled = memory.is_disabled(ex.trigger_author_id)
         session.add(
             AIMessageLog(
                 at=ex.trigger_at,
@@ -74,8 +75,9 @@ def record_exchange(ex: Exchange) -> None:
                 duration_ms=ex.duration_ms,
                 config_version=ex.config_version,
                 tool_calls=ex.tool_calls,
-                member_addresses=ex.member_addresses,
-                analysis_excluded=memory.is_disabled(ex.trigger_author_id),
+                # 關閉記憶的成員不另存稱呼
+                member_addresses=None if disabled else ex.member_addresses,
+                analysis_excluded=disabled,
             )
         )
         session.commit()
@@ -94,12 +96,27 @@ def add_member_addresses(trigger_message_id: int, addresses: list[str]) -> None:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).first()
-        if row is not None:
+        if row is not None and not (row.analysis_excluded or memory.is_disabled(row.trigger_author_id)):
             row.member_addresses = sorted({*(row.member_addresses or []), *addresses})
         session.commit()
     except BaseException:
         session.rollback()
         raise
+
+
+def addresses_in_guild(session: Session, guild_id: int) -> dict[int, set[str]]:
+    """本伺服器保存期限內的紀錄裡存過的稱呼，依觸發者分；之後改掉或清除的也在。查 DB。"""
+    rows = session.exec(
+        select(AIMessageLog.trigger_author_id, AIMessageLog.member_addresses).where(
+            AIMessageLog.guild_id == guild_id,
+            col(AIMessageLog.at) >= _cutoff(),
+            col(AIMessageLog.member_addresses).is_not(None),
+        )
+    ).all()
+    found: dict[int, set[str]] = {}
+    for user_id, addresses in rows:
+        found.setdefault(user_id, set()).update(addresses or [])
+    return found
 
 
 def list_page(

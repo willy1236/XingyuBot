@@ -252,8 +252,11 @@ def _next_job() -> _Job | None:
                 continue
             calls = [c for r in usable for c in r.tool_calls or []]
             members = list(dict.fromkeys([*(r.trigger_author_id for r in usable), *members]))
-            addresses = {i: {a} for i, a in memory.addresses_in_guild(members, topic.guild_id).items()}
-            # 當時用過、之後改掉或清除的稱呼記在各則紀錄上
+            # 整個伺服器的：沒發話的成員也可能被提到。任一步查不到就丟例外，這次不送
+            addresses = log.addresses_in_guild(session, topic.guild_id)
+            for user_id, address in memory.all_addresses_in_guild(session, topic.guild_id).items():
+                addresses.setdefault(user_id, set()).add(address)
+            # 超過保存期限邊界的本話題紀錄也算
             for r in rows:
                 addresses.setdefault(r.trigger_author_id, set()).update(r.member_addresses or [])
             return _Job(
@@ -284,20 +287,30 @@ def _topic_rows(session: Session, topic_id: int) -> list[AIMessageLog]:
     return list(session.exec(stmt).all())
 
 
+#: 沒在話題裡發話的成員
+OTHER_MEMBER = "某成員"
+
+
 def _label(index: int) -> str:
     return f"成員{_MEMBER_LABELS[index] if index < len(_MEMBER_LABELS) else index + 1}"
 
 
 def _redactor(job: _Job, names_of: NamesOf) -> Callable[[str], str]:
-    """把 mention 與話題成員的名稱換掉。一次比對完，換上去的代號不會再被下一個名稱換掉。"""
+    """把 mention、話題成員的名稱與伺服器裡的稱呼換掉。一次比對完，換上去的代號不會再被下一個名稱換掉。"""
     labels: dict[str, str] = {}
-    for index, user_id in enumerate(job.members):
-        for name in [*names_of(job.guild_id, user_id), *sorted(job.addresses.get(user_id, ()))]:
+    # 話題成員排在前面：同一個稱呼多人用時取發話者的代號
+    named = [
+        (_label(index), [*names_of(job.guild_id, user_id), *sorted(job.addresses.get(user_id, ()))])
+        for index, user_id in enumerate(job.members)
+    ]
+    named += [(OTHER_MEMBER, sorted(job.addresses[u])) for u in sorted(job.addresses.keys() - set(job.members))]
+    for label, names in named:
+        for name in names:
             # 少於 2 個字的名稱會把一般文字換掉
             if len(name) >= 2:
                 # casefold 會改字形（ß → ss），IGNORECASE 認不得兩者相同，所以原名與 casefold 後的寫法都要比對
                 for spelling in (name, name.casefold()):
-                    labels.setdefault(spelling, _label(index))
+                    labels.setdefault(spelling, label)
     # 長的名稱先比對，短名稱是它的一部分時才不會只換掉一半
     names = sorted(labels, key=len, reverse=True)
     alternatives = [*_MENTIONS.items(), *((re.escape(n), labels[n]) for n in names)]
