@@ -1372,7 +1372,7 @@ graph LR
 **進度**：部分完成（2026-12-26）
 - commit：本卡的 `feat(ai-chat)` commit（後端）
 - 續做：前端（`domalyze_frontend`：`lib/dashboard-ops-ai-memories.ts`＋`.test.ts`、`ops-ai-memories.tsx`）
-- 未驗：前端與真後端串接；完整 CI 待合併回 main 前
+- 未驗：非 bot owner 刪除的驗收測試因測試重複建立 session 而紅；前端與真後端串接；完整 CI 待合併回 main 前
 
 ### A-27 星羽被鬧時接得住梗又不跑掉角色
 
