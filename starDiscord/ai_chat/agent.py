@@ -108,6 +108,9 @@ class _ModelRequests(AbstractCapability[ChatDeps]):
             raise error
         ctx.deps.retried_unavailable = True
         await asyncio.sleep(RETRY_DELAY_SECONDS)
+        # 重送的內容含第一次讀到的記憶與相處方式：等待期間成員改了就放棄
+        if await off_loop(_member_state, ctx.deps.speaker.id, ctx.deps.guild.id) != ctx.deps.member_state:
+            raise error
         # 只重送這一個請求：重跑整個 run 會讓 tool 做過的事（例如收集提案）再做一次。
         # `wrap_model_request` 的 handler 只能呼叫一次，所以直接呼叫模型
         ctx.deps.model_requests += 1
@@ -175,6 +178,11 @@ def _register_version(supplement: str | None, serves: bool) -> str | None:
         return None
 
 
+def _member_state(user_id: int, guild_id: int) -> tuple[bool, memory.StyleSection | None]:
+    """記憶開關與要放進 prompt 的相處方式。查 DB。"""
+    return memory.is_disabled(user_id), memory.style_for(user_id, guild_id)
+
+
 @reply_agent.instructions
 async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     deps = ctx.deps
@@ -188,7 +196,10 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id)
     if remembered:
         parts.append(remembered)
-    style = await off_loop(memory.style_for, deps.speaker.id, deps.guild.id)
+    state = await off_loop(_member_state, deps.speaker.id, deps.guild.id)
+    if deps.member_state is None:
+        deps.member_state = state
+    _, style = state
     if style:
         parts.append(style)
         if style.address:

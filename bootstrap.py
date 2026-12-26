@@ -19,6 +19,7 @@ from sentry_bootstrap import (
     format_private_exception,
     init_sentry,
     is_ai_private,
+    is_ai_route,
 )
 
 
@@ -63,7 +64,7 @@ class _AIRouteAccess(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) == 5 and AI_ROUTE_PREFIX in str(args[2]):
+        if isinstance(args, tuple) and len(args) == 5 and is_ai_route(str(args[2])):
             record.args = ("-", args[1], _route_template(str(args[2])), args[3], args[4])
         return True
 

@@ -126,6 +126,18 @@ def _valid(kind: Kind, text: str) -> str | None:
     return None if invalid_reason(kind, text) else text
 
 
+def spellings(name: str) -> tuple[str, ...]:
+    """比對一個名稱或稱呼時要找的寫法，搭配忽略大小寫；話題分析遮蔽與對話紀錄共用。
+
+    少於 2 個字的會命中一般文字，不比對。casefold 會改字形（ß → ss），忽略大小寫認不得兩者相同，所以兩種都找。
+    """
+    return tuple(dict.fromkeys((name, name.casefold()))) if len(name) >= 2 else ()
+
+
+def mentions(text: str, name: str) -> bool:
+    return any(re.search(re.escape(s), text, re.IGNORECASE) for s in spellings(name))
+
+
 def read(session: Session, user_id: int, guild_id: int) -> Style:
     row = session.get(AIMemberStyle, (user_id, guild_id), populate_existing=True)
     if row is None:

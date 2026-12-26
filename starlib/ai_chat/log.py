@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
 from sqlalchemy import delete, update
 from sqlmodel import Session, col, select
 
-from starlib.ai_chat import memory
+from starlib.ai_chat import member_style, memory
 from starlib.ai_chat.model import FailureKind
 from starlib.ai_chat.tool_trace import ToolCall
 from starlib.database import AIMessageLog, sqldb
@@ -43,8 +44,10 @@ class Exchange:
     config_version: str | None = None
     #: `tool_trace.entry` 的清單；沒有呼叫 tool 為 None
     tool_calls: list[ToolCall] | None = None
-    #: 這則對話用到與講到的成員稱呼
-    member_addresses: list[str] | None = None
+    #: 這則對話用到與講到的發話者稱呼
+    own_addresses: frozenset[str] = frozenset()
+    #: 開始處理時本伺服器每位成員的稱呼；只有原文提到的會存進紀錄
+    guild_addresses: Mapping[int, str] = field(default_factory=dict)
 
 
 def _cutoff() -> datetime:
@@ -76,7 +79,15 @@ def record_exchange(ex: Exchange) -> None:
                 config_version=ex.config_version,
                 tool_calls=ex.tool_calls,
                 # 關閉記憶的成員不另存稱呼
-                member_addresses=None if disabled else ex.member_addresses,
+                member_addresses=None
+                if disabled
+                else _attached_addresses(
+                    None,
+                    ex.trigger_author_id,
+                    ex.own_addresses,
+                    ex.guild_addresses,
+                    (ex.trigger_content, ex.reply_content),
+                ),
                 analysis_excluded=disabled,
             )
         )
@@ -86,8 +97,26 @@ def record_exchange(ex: Exchange) -> None:
         raise
 
 
+def _attached_addresses(
+    stored: dict[str, list[str]] | None,
+    author_id: int,
+    own: Iterable[str],
+    guild_addresses: Mapping[int, str],
+    texts: tuple[str | None, ...],
+) -> dict[str, list[str]] | None:
+    """紀錄要附的稱呼，依擁有者分：發話者自己的，加上原文提到的其他成員的。查 DB。"""
+    found = {user: set(names) for user, names in (stored or {}).items()}
+    if own := set(own):
+        found.setdefault(str(author_id), set()).update(own)
+    for user_id, address in guild_addresses.items():
+        mentioned = any(member_style.mentions(text, address) for text in texts if text)
+        if mentioned and not memory.is_disabled(user_id):
+            found.setdefault(str(user_id), set()).add(address)
+    return {user: sorted(names) for user, names in found.items()} or None
+
+
 def add_member_addresses(trigger_message_id: int, addresses: list[str]) -> None:
-    """把稱呼併進該則紀錄：抽取比回覆慢，抽到的稱呼要事後補上。沒有該則紀錄時不做事。"""
+    """把發話者的稱呼併進該則紀錄：抽取比回覆慢，抽到的稱呼要事後補上。沒有該則紀錄時不做事。"""
     session = sqldb.session
     try:
         row = session.exec(
@@ -97,26 +126,11 @@ def add_member_addresses(trigger_message_id: int, addresses: list[str]) -> None:
             .execution_options(populate_existing=True)
         ).first()
         if row is not None and not (row.analysis_excluded or memory.is_disabled(row.trigger_author_id)):
-            row.member_addresses = sorted({*(row.member_addresses or []), *addresses})
+            row.member_addresses = _attached_addresses(row.member_addresses, row.trigger_author_id, addresses, {}, ())
         session.commit()
     except BaseException:
         session.rollback()
         raise
-
-
-def addresses_in_guild(session: Session, guild_id: int) -> dict[int, set[str]]:
-    """本伺服器保存期限內的紀錄裡存過的稱呼，依觸發者分；之後改掉或清除的也在。查 DB。"""
-    rows = session.exec(
-        select(AIMessageLog.trigger_author_id, AIMessageLog.member_addresses).where(
-            AIMessageLog.guild_id == guild_id,
-            col(AIMessageLog.at) >= _cutoff(),
-            col(AIMessageLog.member_addresses).is_not(None),
-        )
-    ).all()
-    found: dict[int, set[str]] = {}
-    for user_id, addresses in rows:
-        found.setdefault(user_id, set()).update(addresses or [])
-    return found
 
 
 def list_page(

@@ -25,7 +25,7 @@ from sqlalchemy import ColumnElement, delete, func, update
 from sqlmodel import Session, col, select
 
 from sentry_bootstrap import ai_entry, capture_exception_safe
-from starlib.ai_chat import config_version, log, memory
+from starlib.ai_chat import config_version, log, member_style, memory
 from starlib.ai_chat.model import MEMORY_MODEL_NAME, classify_failure, memory_model, model_settings
 from starlib.database import AIConfigVersion, AIMessageLog, AITopic, sqldb
 from starlib.threads import off_loop
@@ -252,13 +252,12 @@ def _next_job() -> _Job | None:
                 continue
             calls = [c for r in usable for c in r.tool_calls or []]
             members = list(dict.fromkeys([*(r.trigger_author_id for r in usable), *members]))
-            # 整個伺服器的：沒發話的成員也可能被提到。任一步查不到就丟例外，這次不送
-            addresses = log.addresses_in_guild(session, topic.guild_id)
-            for user_id, address in memory.all_addresses_in_guild(session, topic.guild_id).items():
-                addresses.setdefault(user_id, set()).add(address)
-            # 超過保存期限邊界的本話題紀錄也算
+            # 現有的整個伺服器的：沒發話的成員也可能被提到。查不到就丟例外，這次不送
+            addresses = {u: {a} for u, a in memory.all_addresses_in_guild(session, topic.guild_id).items()}
+            # 本話題紀錄附的：寫紀錄之後改掉或清除的稱呼靠這個
             for r in rows:
-                addresses.setdefault(r.trigger_author_id, set()).update(r.member_addresses or [])
+                for owner, names in (r.member_addresses or {}).items():
+                    addresses.setdefault(int(owner), set()).update(names)
             return _Job(
                 topic_id=topic.id,
                 guild_id=topic.guild_id,
@@ -306,11 +305,8 @@ def _redactor(job: _Job, names_of: NamesOf) -> Callable[[str], str]:
     named += [(OTHER_MEMBER, sorted(job.addresses[u])) for u in sorted(job.addresses.keys() - set(job.members))]
     for label, names in named:
         for name in names:
-            # 少於 2 個字的名稱會把一般文字換掉
-            if len(name) >= 2:
-                # casefold 會改字形（ß → ss），IGNORECASE 認不得兩者相同，所以原名與 casefold 後的寫法都要比對
-                for spelling in (name, name.casefold()):
-                    labels.setdefault(spelling, label)
+            for spelling in member_style.spellings(name):
+                labels.setdefault(spelling, label)
     # 長的名稱先比對，短名稱是它的一部分時才不會只換掉一半
     names = sorted(labels, key=len, reverse=True)
     alternatives = [*_MENTIONS.items(), *((re.escape(n), labels[n]) for n in names)]

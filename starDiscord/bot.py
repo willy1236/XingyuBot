@@ -1,6 +1,7 @@
 # pyright: reportArgumentType=false, reportOptionalMemberAccess=false
 import asyncio
 import datetime
+import functools
 import logging
 import sys
 from collections.abc import Coroutine
@@ -9,7 +10,7 @@ from pathlib import Path
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from sentry_bootstrap import format_private_exception, is_ai_private
+from sentry_bootstrap import ai_context, ai_entry, format_private_exception, is_ai_private
 from starlib import BotEmbed, runtime, sqldb
 from starlib.database import APIType, NotifyChannelType, NotifyCommunityType
 from starlib.exceptions import FeatureNotConfiguredError
@@ -66,6 +67,31 @@ def _command_mention(bot: discord.Bot, name: str) -> str:
     return command.mention if command else f"/{name}"
 
 
+def _guard_ai_autocomplete(command: discord.ApplicationCommand) -> None:
+    """AI 指令的自動完成整段放進 AI 情境。
+
+    只標 autocomplete callback 不夠：py-cord 在 callback 回傳後才送出選項，整段又跑在沒人接例外的背景 task。
+    """
+    commands = command.walk_commands() if isinstance(command, discord.SlashCommandGroup) else [command]
+    invoke = command.invoke_autocomplete_callback
+    if getattr(invoke, "__ai_entry__", False) or not any(
+        getattr(getattr(c, "callback", None), "__ai_entry__", False) for c in commands
+    ):
+        return
+    marked = ai_entry(invoke)
+
+    @functools.wraps(marked)
+    async def guarded(ctx: discord.AutocompleteContext) -> None:
+        try:
+            await marked(ctx)
+        except Exception:
+            # 在這裡記完：往外丟只會由 asyncio 在情境外印出 task 的內容
+            with ai_context():
+                log.error("AI 指令的自動完成失敗", exc_info=True)
+
+    command.invoke_autocomplete_callback = guarded
+
+
 class DiscordBot(discord.Bot):
     _COG_PATH = Path("./starDiscord/cmds")
 
@@ -94,6 +120,12 @@ class DiscordBot(discord.Bot):
             super().run(token)
         except discord.LoginFailure as exc:
             runtime.abort("Discord 登入被拒：bot token 無效", exc)
+
+    async def on_application_command_auto_complete(
+        self, interaction: discord.Interaction, command: discord.ApplicationCommand
+    ) -> None:
+        _guard_ai_autocomplete(command)
+        await super().on_application_command_auto_complete(interaction, command)
 
     async def on_error(self, event_method: str, *args, **kwargs):
         # 事件監聽取用到未設定的外部服務：靜默略過，不回報

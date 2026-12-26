@@ -166,7 +166,8 @@ async def extract(
         _save,
         speaker_id,
         guild_id,
-        _without_address(_clean(output.facts), address),
+        _clean(output.facts),
+        {address, style.address or ""},
         change,
         said_at,
         result.usage.total_tokens,
@@ -215,21 +216,25 @@ def _clean(facts: list[str]) -> list[str]:
     return cleaned
 
 
-def _without_address(facts: list[str], address: str) -> list[str]:
-    """丟掉提到本次稱呼的事實：事實記憶其他成員查得到，稱呼只能本人用。
+def _without_addresses(facts: list[str], addresses: set[str]) -> list[str]:
+    """丟掉含有稱呼的事實：事實記憶其他成員查得到，稱呼只能本人用。
 
-    單一個字的稱呼（「哥」）會出現在一般句子裡，只丟同時有「叫」的句子。
+    單一個字的稱呼（「哥」）也照丟，含這個字的一般事實因此記不住。
     """
-    if not address:
-        return facts
-    name = address.casefold()
-    return [f for f in facts if name not in f.casefold() or (len(name) < 2 and "叫" not in f)]
+    names = [a.casefold() for a in addresses if a]
+    return [f for f in facts if not any(n in f.casefold() for n in names)]
 
 
 def _save(
-    user_id: int, guild_id: int, facts: list[str], change: member_style.Change, said_at: datetime, tokens: int
+    user_id: int,
+    guild_id: int,
+    facts: list[str],
+    addresses: set[str],
+    change: member_style.Change,
+    said_at: datetime,
+    tokens: int,
 ) -> bool:
-    written = _store(user_id, guild_id, facts, change, said_at) if facts or change else False
+    written = _store(user_id, guild_id, facts, change, said_at, addresses) if facts or change else False
     try:
         quota.record(guild_id, user_id, tokens, count_call=False)
     except Exception:
@@ -244,6 +249,7 @@ def _store(
     facts: list[str],
     change: member_style.Change | None = None,
     said_at: datetime | None = None,
+    addresses: set[str] | None = None,
 ) -> bool:
     """同一個交易寫入事實記憶與相處方式。"""
     session = sqldb.session
@@ -253,6 +259,10 @@ def _store(
         if is_disabled(user_id):
             session.rollback()
             return False
+        if addresses is not None:
+            # 抽取期間稱呼可能剛被改過，寫入時的那個也算
+            current = member_style.read(session, user_id, guild_id).address
+            facts = _without_addresses(facts, addresses | {current or ""})
         written = _add_facts(user_id, guild_id, facts) if facts else False
         if change:
             assert said_at is not None
@@ -354,8 +364,8 @@ def style_for(speaker_id: int, guild_id: int) -> StyleSection | None:
     return section
 
 
-def addresses_in_guild(user_ids: list[int], guild_id: int) -> dict[int, str]:
-    """成員在本伺服器約好的稱呼，給遮蔽名稱用；關閉記憶的成員也列出（別人的訊息可能提到）。查 DB。"""
+def addresses_in_guild(user_ids: list[int] | None, guild_id: int) -> dict[int, str]:
+    """成員在本伺服器約好的稱呼（`None` 為全部成員），給遮蔽名稱用；關閉記憶的成員也列出（別人的訊息可能提到）。查 DB。"""
     return member_style.addresses(sqldb.session, user_ids, guild_id)
 
 

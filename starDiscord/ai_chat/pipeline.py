@@ -108,7 +108,8 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
             duration_ms=round((time.monotonic() - started) * 1000) if ran else None,
             config_version=deps.config_version if ran else None,
             tool_calls=_tool_calls(messages) or None,
-            member_addresses=sorted(deps.addresses) or None,
+            own_addresses=frozenset(deps.addresses),
+            guild_addresses=guild_addresses,
         )
 
     async def record(entry: log.Exchange) -> None:
@@ -124,14 +125,17 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
     messages: list[ModelMessage] = []
     extraction: asyncio.Task[bool] | None = None
 
+    # 一開始就讀：等回覆完才讀，中間被刪掉的稱呼就記不到了。本則訊息的抽取也可能改掉稱呼
+    guild_addresses = await off_loop(memory.addresses_in_guild, None, guild.id)
+    if own_address := guild_addresses.get(author.id):
+        deps.addresses.add(own_address)
+
     if quota.check(guild.id, author.id) == "limited":
         await record(exchange("limited"))
         return await _react_as_response(message, "⏳")
 
     # 抽取比主回覆慢得多，回覆不等它；第一次記下時才在抽取完成後編輯回覆補上提示
     # 只有 mention 沒有文字時不可能抽到東西，省一次呼叫
-    # 本則訊息的抽取可能改掉稱呼，改之前的先記下來
-    deps.addresses.update((await off_loop(memory.addresses_in_guild, [author.id], guild.id)).values())
     extraction = (
         _spawn(
             _extract(

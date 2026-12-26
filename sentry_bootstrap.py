@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from dotenv import dotenv_values
 
@@ -75,6 +76,11 @@ _PRIVATE_ATTR = "_xingyu_ai_private"
 _REDACTED = "[Filtered]"
 #: AI 對話的後台路由；網址含成員 ID 與相處方式的 ref
 AI_ROUTE_PREFIX = "/dashboard/ops/ai/"
+
+
+def is_ai_route(url: str) -> bool:
+    """網址或請求路徑是不是 AI 後台路由。只看 path 的開頭：query 可能帶著這個前綴（登入頁的 `next`）。"""
+    return unquote(urlsplit(url).path).startswith(AI_ROUTE_PREFIX)
 
 
 @contextmanager
@@ -199,7 +205,7 @@ def before_send_transaction(event: dict[str, Any], hint: dict[str, Any]) -> dict
     # 效能追蹤帶網址與各段呼叫的內容；AI 的路由整筆不送
     del hint
     url = (event.get("request") or {}).get("url") or ""
-    return None if is_ai_private(None) or AI_ROUTE_PREFIX in url else event
+    return None if is_ai_private(None) or is_ai_route(url) else event
 
 
 def _project_root() -> Path:

@@ -662,7 +662,7 @@ class AIMessageLog(AIChatSchema, table=True):
     #: `starlib.ai_chat.tool_trace` 產生的 `[{name, args, result, ok}]`
     tool_calls: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
     #: 這則對話用到與講到的成員稱呼；話題分析遮蔽名稱用，稱呼之後改掉或清除時仍遮得到
-    member_addresses: list[str] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
+    member_addresses: dict[str, list[str]] | None = Field(default=None, sa_column=Column(JSONB(none_as_null=True)))
     #: 所屬話題；None 表示還沒收攏，0 表示不分析（部署前的紀錄與主動插話）
     topic_id: int | None = Field(default=None, sa_column=Column(BigInteger))
     #: 寫入時成員關閉了記憶，之後重新開啟也不進分析

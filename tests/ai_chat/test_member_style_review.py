@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
-from types import SimpleNamespace
+from functools import partial
 
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError, ModelUnavailableError
@@ -16,7 +16,7 @@ from starlib import sqldb
 from starlib.ai_chat import member_style, memory
 from starlib.utils import nowtz
 from tests.ai_chat.analytics import Clock
-from tests.ai_chat.fakes import make_member, next_guild_id, next_id, patch_seam, remember
+from tests.ai_chat.fakes import next_guild_id, next_id, patch_seam, remember
 from tests.ai_chat.test_memory import handle, persona_file, scene, trigger, user  # noqa: F401  (fixtures)
 from tests.ai_chat.test_topics import Analyzer, all_topics, clean_db  # noqa: F401  (fixture)
 
@@ -84,31 +84,30 @@ def test_given_an_address_renamed_around_the_reply_when_analyzed_then_the_one_in
     user, guild = scene.member.id, scene.guild.id
     real_memory.append(user)
     release(memory.add_style, user, guild, "address", "船長甲")
-    # 沒在話題裡發話的兩位成員：一位的稱呼還在，一位的只剩別的紀錄裡存過
+    # 沒在話題裡發話的兩位成員：一位的稱呼還在，一位的在讀完名單後立刻清掉
     silent, former = next_id(), next_id()
     real_memory.extend([silent, former])
     release(memory.add_style, silent, guild, "address", "琥珀貓頭鷹")
     release(memory.add_style, former, guild, "address", "灰色野狼")
-    other = SimpleNamespace(guild=scene.guild, channel=scene.channel, member=make_member(scene.guild, user_id=former))
-    chat(bot, other, "早安", extraction=extracting())
-    with sqldb.engine.begin() as conn:
-        conn.execute(text("UPDATE ai_chat.ai_message_log SET topic_id = 0"))
-    release(memory.delete_all, former)
 
-    def then_rename(fn, new: str):
-        pending = [new]
+    def then(fn, *actions):
+        pending = list(actions)
 
         def wrapped(*args):
             result = fn(*args)
-            if pending:
-                release(memory.add_style, user, guild, "address", pending.pop())
+            while pending:
+                pending.pop(0)()
             return result
 
         return wrapped
 
+    def rename(new: str):
+        return partial(release, memory.add_style, user, guild, "address", new)
+
     with monkeypatch.context() as patch:
-        patch.setattr(memory, "addresses_in_guild", then_rename(memory.addresses_in_guild, OLD))
-        patch.setattr(memory, "style_for", then_rename(memory.style_for, "船長丙"))
+        roster = then(memory.addresses_in_guild, rename(OLD), partial(release, memory.delete_all, former))
+        patch.setattr(memory, "addresses_in_guild", roster)
+        patch.setattr(memory, "style_for", then(memory.style_for, rename("船長丙")))
         chat(bot, scene, "明天約琥珀貓頭鷹跟灰色野狼去哪", extraction=extracting())
     release(memory.delete_all, user)
 
@@ -139,6 +138,18 @@ def test_given_memory_turned_off_then_no_retry_is_sent_and_no_address_is_copied(
         asyncio.run(memory.extract(user, scene.guild.id, "明天去哪", None, said_at=nowtz()))
     assert len(sent) == 1
 
+    # 主回覆同樣不重送：重送的內容含第一次讀到的相處方式
+    from starDiscord.ai_chat import agent
+
+    release(memory.set_disabled, user, False)
+    monkeypatch.setattr(agent, "RETRY_DELAY_SECONDS", 0)
+    sent.clear()
+    msg, _ = trigger(bot, scene, "今天呢")
+    with agent.reply_agent.override(model=FunctionModel(turn_off_then_fail)):
+        with memory.extract_agent.override(model=extracting()):
+            handle(bot, msg)
+    assert len(sent) == 1
+
     with sqldb.engine.begin() as conn:
         conn.execute(text("DELETE FROM ai_chat.ai_message_log"))
     chat(bot, scene, "後天呢", extraction=extracting())
@@ -159,10 +170,10 @@ def test_given_an_address_extracted_from_the_message_when_cleared_before_analysi
     user = scene.member.id
     real_memory.append(user)
 
-    chat(
-        bot, scene, f"以後叫我{OLD}", extraction=extracting(delay=delay, address=OLD, facts=[f"我叫{OLD}", "我喜歡貓"])
-    )
-    # 事實記憶其他成員查得到，提到本次稱呼的句子不能存
+    release(memory.add_style, user, scene.guild.id, "address", "哥")
+    facts = [f"我叫{OLD}", "哥哥在唸書", "我喜歡貓"]
+    chat(bot, scene, f"以後叫我{OLD}", extraction=extracting(delay=delay, address=OLD, facts=facts))
+    # 事實記憶其他成員查得到，含本次抽到的或原有稱呼的句子不能存
     assert [r.content for r in release(memory.list_for, user)] == ["我喜歡貓"]
     release(memory.delete_all, user)
 

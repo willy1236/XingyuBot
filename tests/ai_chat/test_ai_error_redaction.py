@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
@@ -200,6 +200,35 @@ def test_given_an_ai_command_fails_when_the_error_listener_handles_it_then_every
     assert events[-1]["logentry"]["message"] == "下一筆無關的事件"
     assert_clean(events, output.getvalue(), embed, str(ctx.respond.await_args_list), ids=(user, guild))
 
+    # 自動完成：選項正常產生，py-cord 在 callback 回傳後送出時才失敗
+    monkeypatch.setattr(memory, "styles_of", lambda user_id: [])
+    monkeypatch.setattr(memory, "list_for", lambda user_id: [SimpleNamespace(content=SAID, id=1)])
+    events.clear()
+    send = AsyncMock(side_effect=RuntimeError(ECHO))
+    focused = {"name": "memory", "value": "", "focused": True}
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=user),
+        data={"options": [{"name": "delete", "type": 1, "options": [focused]}]},
+        response=SimpleNamespace(send_autocomplete_result=send),
+    )
+
+    async def autocomplete() -> None:
+        async def wait_for(*args, **kwargs):
+            await asyncio.sleep(0.5)
+            raise TimeoutError
+
+        fake = MagicMock(spec=DiscordBot)
+        fake._bot = SimpleNamespace(loop=asyncio.get_running_loop(), wait_for=wait_for)
+        fake.get_autocomplete_context = AsyncMock(return_value=SimpleNamespace(interaction=interaction, bot=bot))
+        [group] = Memory(bot).__cog_commands__
+        await DiscordBot.on_application_command_auto_complete(fake, interaction, group)
+
+    asyncio.run(autocomplete())
+
+    assert [c.value for c in send.await_args.kwargs["choices"]] == ["1"]
+    assert "RuntimeError" in output.getvalue()
+    assert_clean(events, output.getvalue(), ids=(user, guild))
+
 
 def test_given_a_dashboard_ai_route_when_access_logged_then_only_the_route_template_and_status_remain(
     monkeypatch, events
@@ -217,9 +246,16 @@ def test_given_a_dashboard_ai_route_when_access_logged_then_only_the_route_templ
 
     path = f"/dashboard/ops/ai/memories/{user}/style/s%3A1%3Aaddress?guild_id=1"
     access_log.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5", "DELETE", path, "1.1", 204)
+    # 登入頁的 query 帶著後台網址，本身不是 AI 路由
+    login = "/to/dashboard-login?next=/dashboard/ops/ai/memories"
+    access_log.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5", "GET", login, "1.1", 200)
     logging.getLogger("unrelated").error("下一筆無關的事件")
 
-    assert lines.getvalue() == '- - "DELETE /dashboard/ops/ai/memories/{user_id}/style/{ref} HTTP/1.1" 204\n'
+    assert lines.getvalue().splitlines() == [
+        '- - "DELETE /dashboard/ops/ai/memories/{user_id}/style/{ref} HTTP/1.1" 204',
+        f'127.0.0.1:5 - "GET {login} HTTP/1.1" 200',
+    ]
+    assert sentry_bootstrap.before_send_transaction({"request": {"url": f"https://x.invalid{login}"}}, {})
     assert_clean(events, ids=(user,))
 
 
