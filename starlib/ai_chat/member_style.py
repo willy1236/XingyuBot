@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from starlib.database import AIMemberStyle
 
 Tone = Literal["teasing", "gentle", "serious"]
 Kind = Literal["address", "joke"]
+ItemKind = Literal["address", "tone", "joke"]
 
 TONE_WORDS: dict[Tone, str] = {"teasing": "嗆", "gentle": "溫柔", "serious": "正經"}
 TONE_SENTENCES: dict[Tone, str] = {
@@ -32,6 +34,9 @@ _LABELS: dict[Kind, str] = {"address": "稱呼", "joke": "梗"}
 
 # 這些字元能組出 mention、頻道連結或跳出單行；網址與長串 ID 也不收
 _FORBIDDEN = re.compile(r"[<@#]|://|www\.|discord\.gg|\d{17,}", re.IGNORECASE)
+
+# 指認一項相處方式：`s:<guild_id>:address`、`s:<guild_id>:tone`、`s:<guild_id>:joke:<內容雜湊>`
+_REF = re.compile(r"s:(\d{1,19}):(address|tone|joke:[0-9a-f]{12})")
 
 # 固定句子不得含 `TONE_WORDS` 的詞：語氣只由成員那一行表達
 HEADING = "# 和這位成員的相處方式（只用在他本人身上）"
@@ -71,6 +76,17 @@ class Style:
     address: str | None = None
     tone: Tone | None = None
     jokes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Item:
+    """一項相處方式，給成員與 bot 擁有者查看、刪除。"""
+
+    ref: str
+    guild_id: int
+    kind: ItemKind
+    #: 稱呼或梗的原文；語氣是 `TONE_WORDS` 的詞
+    text: str
 
 
 def invalid_reason(kind: Kind, text: str) -> str | None:
@@ -145,6 +161,66 @@ def apply(session: Session, user_id: int, guild_id: int, change: Change, said_at
         # 指派新串列：JSONB 欄位就地修改不會被 ORM 偵測到
         row.jokes, row.jokes_at = kept, said_at
     return changed
+
+
+def _joke_ref(guild_id: int, text: str) -> str:
+    # 用內容雜湊指認：序號會在梗增減後位移，刪到別條
+    return f"s:{guild_id}:joke:{hashlib.sha256(text.encode()).hexdigest()[:12]}"
+
+
+def _rows(session: Session, user_id: int) -> list[AIMemberStyle]:
+    stmt = select(AIMemberStyle).where(AIMemberStyle.user_id == user_id).order_by(col(AIMemberStyle.guild_id))
+    return list(session.exec(stmt.execution_options(populate_existing=True)).all())
+
+
+def _row_items(row: AIMemberStyle) -> list[Item]:
+    guild_id = row.guild_id
+    found: list[Item] = []
+    if row.address is not None:
+        found.append(Item(f"s:{guild_id}:address", guild_id, "address", row.address))
+    if row.tone is not None:
+        found.append(Item(f"s:{guild_id}:tone", guild_id, "tone", TONE_WORDS[row.tone]))  # type: ignore[index]
+    found += [Item(_joke_ref(guild_id, j["text"]), guild_id, "joke", j["text"]) for j in row.jokes]
+    return found
+
+
+def items(session: Session, user_id: int) -> list[Item]:
+    """該成員在所有伺服器的相處方式。"""
+    return [item for row in _rows(session, user_id) for item in _row_items(row)]
+
+
+def _cleared_at(at: datetime | None, now: datetime) -> datetime:
+    # 已存的訊息時間可能略晚於本機時鐘；刪除一律要贏過它
+    return now if at is None else max(at, now)
+
+
+def forget(session: Session, user_id: int, ref: str, now: datetime) -> bool:
+    """清掉 `ref` 指的那一項；格式不符、查無或不屬於該成員回 False。"""
+    matched = _REF.fullmatch(ref)
+    if matched is None or (guild_id := int(matched[1])) >= 2**63:
+        return False
+    row = session.get(AIMemberStyle, (user_id, guild_id), populate_existing=True)
+    if row is None or all(item.ref != ref for item in _row_items(row)):
+        return False
+    if matched[2] == "address":
+        row.address, row.address_at = None, _cleared_at(row.address_at, now)
+    elif matched[2] == "tone":
+        row.tone, row.tone_at = None, _cleared_at(row.tone_at, now)
+    else:
+        row.jokes = [j for j in row.jokes if _joke_ref(guild_id, j["text"]) != ref]
+        row.jokes_at = _cleared_at(row.jokes_at, now)
+    return True
+
+
+def forget_all(session: Session, user_id: int, now: datetime) -> int:
+    """清掉該成員的所有相處方式，回傳清掉的項數。列保留著當時間記號，擋掉還在跑的舊抽取。"""
+    count = 0
+    for row in _rows(session, user_id):
+        count += len(_row_items(row))
+        row.address, row.address_at = None, _cleared_at(row.address_at, now)
+        row.tone, row.tone_at = None, _cleared_at(row.tone_at, now)
+        row.jokes, row.jokes_at = [], _cleared_at(row.jokes_at, now)
+    return count
 
 
 def quote(value: str) -> str:

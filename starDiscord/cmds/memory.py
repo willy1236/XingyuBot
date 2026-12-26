@@ -1,4 +1,4 @@
-"""`/memory`：成員查看、刪除、關閉 bot 記得的關於自己的事。
+"""`/memory`：成員查看、刪除、關閉 bot 記得的關於自己的事與相處方式。
 
 記憶是成員自己的資料：DM、未開放 AI 的伺服器、被 bot 擁有者封鎖的成員都能用，這裡不做任何開放檢查。
 回應一律 ephemeral。
@@ -10,6 +10,7 @@ from discord.commands import SlashCommandGroup
 from starlib import ChoiceList
 from starlib.ai_chat import memory as ai_memory
 from starlib.ai_chat import notices
+from starlib.ai_chat.member_style import Item
 from starlib.database import AIMemory
 
 from ..ai_chat import off_loop
@@ -22,13 +23,29 @@ NOT_FOUND = "找不到這條記憶"
 _PAGE_LIMIT = 4096
 #: autocomplete 選項的數量與名稱字數上限
 _CHOICE_COUNT, _CHOICE_NAME = 25, 100
+_STYLE_LABELS = {"address": "稱呼", "tone": "語氣", "joke": "梗"}
+#: 相處方式選項值的開頭；事實記憶的值是純數字 ID
+_STYLE_PREFIX = "s:"
+
+
+def _source_name(bot: discord.Bot, guild_id: int) -> str:
+    guild = bot.get_guild(guild_id)
+    return guild.name if guild is not None else f"伺服器 {guild_id}"
+
+
+def _style_text(item: Item) -> str:
+    return f"{_STYLE_LABELS[item.kind]}：{item.text}"
 
 
 async def _memory_autocomplete(ctx: discord.AutocompleteContext) -> list[discord.OptionChoice]:
     typed = (ctx.value or "").lower()
-    rows = await off_loop(ai_memory.list_for, ctx.interaction.user.id)
-    matched = [r for r in rows if typed in r.content.lower()]
-    return [discord.OptionChoice(name=r.content[:_CHOICE_NAME], value=str(r.id)) for r in matched[:_CHOICE_COUNT]]
+    user_id = ctx.interaction.user.id
+    styles = await off_loop(ai_memory.styles_of, user_id)
+    rows = await off_loop(ai_memory.list_for, user_id)
+    choices = [(f"{_style_text(s)}（{_source_name(ctx.bot, s.guild_id)}）", s.ref) for s in styles]
+    choices += [(r.content, str(r.id)) for r in rows]
+    matched = [(name, value) for name, value in choices if typed in name.lower()]
+    return [discord.OptionChoice(name=name[:_CHOICE_NAME], value=value) for name, value in matched[:_CHOICE_COUNT]]
 
 
 def _pages(lines: list[str]) -> list[str]:
@@ -54,18 +71,21 @@ class Memory(Cog_Extension):
     )
 
     def _line(self, row: AIMemory) -> str:
-        guild = self.bot.get_guild(row.source_guild_id)
-        source = guild.name if guild is not None else f"伺服器 {row.source_guild_id}"
-        return f"- {row.content}（來源：{source}）"
+        return f"- {row.content}（來源：{_source_name(self.bot, row.source_guild_id)}）"
+
+    def _style_line(self, item: Item) -> str:
+        return f"- 相處方式・{_style_text(item)}（來源：{_source_name(self.bot, item.guild_id)}）"
 
     @memory_cmd.command(description="查看 AI 記得的關於你的事", name_localizations=ChoiceList.name("memory_view"))
     async def view(self, ctx: discord.ApplicationContext):
+        styles = await off_loop(ai_memory.styles_of, ctx.author.id)
         rows = await off_loop(ai_memory.list_for, ctx.author.id)
         retention = [notices.TEXTS["log_retention"], notices.TEXTS["analysis_retention"]]
-        if not rows:
+        lines = [*(self._style_line(s) for s in styles), *(self._line(r) for r in rows)]
+        if not lines:
             await ctx.respond("".join([NO_MEMORY, *(f"\n-# {r}" for r in retention)]), ephemeral=True)
             return
-        embeds = [discord.Embed(description=page) for page in _pages([self._line(r) for r in rows])]
+        embeds = [discord.Embed(description=page) for page in _pages(lines)]
         embeds[0].title = "我記得的事"
         embeds[-1].set_footer(text="\n".join(retention))
         # 一則訊息的所有 embed 合計上限 6000 字，所以一則只放一個
@@ -80,12 +100,16 @@ class Memory(Cog_Extension):
         memory: discord.Option(str, description="要刪除的記憶", autocomplete=_memory_autocomplete),
     ):
         # autocomplete 只是建議，成員可以手打任意文字
-        deleted = memory.isdecimal() and await off_loop(ai_memory.delete, ctx.author.id, int(memory))
+        if memory.startswith(_STYLE_PREFIX):
+            deleted = await off_loop(ai_memory.delete_style, ctx.author.id, memory)
+        else:
+            deleted = memory.isdecimal() and await off_loop(ai_memory.delete, ctx.author.id, int(memory))
         await ctx.respond("已刪除這條記憶" if deleted else NOT_FOUND, ephemeral=True)
 
     @memory_cmd.command(description="刪除全部記憶", name_localizations=ChoiceList.name("memory_clear"))
     async def clear(self, ctx: discord.ApplicationContext):
-        if not await off_loop(ai_memory.list_for, ctx.author.id):
+        user_id = ctx.author.id
+        if not (await off_loop(ai_memory.list_for, user_id) or await off_loop(ai_memory.styles_of, user_id)):
             await ctx.respond(NO_MEMORY, ephemeral=True)
             return
         view = ConfirmView(ctx.author.id, confirm_label="全部刪除")

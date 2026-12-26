@@ -347,23 +347,46 @@ def delete(user_id: int, memory_id: int) -> bool:
     return _delete_where(user_id, col(AIMemory.id) == memory_id) > 0
 
 
+def styles_of(user_id: int) -> list[member_style.Item]:
+    """該成員在所有伺服器的相處方式；不受關閉記憶影響。查 DB。"""
+    if user_id > _BIGINT_MAX:
+        return []
+    return member_style.items(sqldb.session, user_id)
+
+
+def delete_style(user_id: int, ref: str) -> bool:
+    """刪除該成員的一項相處方式；`ref` 查無或屬於別人時回 False。寫 DB。"""
+    if user_id > _BIGINT_MAX:
+        return False
+    session = sqldb.session
+    try:
+        _lock_member(user_id)
+        found = member_style.forget(session, user_id, ref, nowtz())
+        session.commit()
+    except BaseException:
+        session.rollback()
+        raise
+    return found
+
+
 def delete_all(user_id: int) -> int:
-    """刪除該成員的所有記憶，回傳刪掉的條數。寫 DB。"""
-    return _delete_where(user_id)
+    """刪除該成員的所有記憶與相處方式，回傳刪掉的條數。寫 DB。"""
+    return _delete_where(user_id, styles=True)
 
 
-def _delete_where(user_id: int, *conditions) -> int:
+def _delete_where(user_id: int, *conditions, styles: bool = False) -> int:
     if user_id > _BIGINT_MAX:
         return 0
     session = sqldb.session
     try:
         _lock_member(user_id)
         result = session.execute(sql_delete(AIMemory).where(col(AIMemory.user_id) == user_id, *conditions))
+        cleared = member_style.forget_all(session, user_id, nowtz()) if styles else 0
         session.commit()
     except BaseException:
         session.rollback()
         raise
-    return result.rowcount  # pyright: ignore[reportAttributeAccessIssue]
+    return result.rowcount + cleared  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def is_disabled(user_id: int) -> bool:
