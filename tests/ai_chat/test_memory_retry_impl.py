@@ -1,4 +1,4 @@
-"""記憶抽取遇到模型暫時不可用（503）時重試一次。"""
+"""記憶抽取遇到模型暫時不可用（503）時改用備援模型抽一次。"""
 
 from __future__ import annotations
 
@@ -48,11 +48,6 @@ def user(real_memory) -> int:
     return user_id
 
 
-@pytest.fixture(autouse=True)
-def no_delay(monkeypatch):
-    monkeypatch.setattr(memory, "RETRY_DELAY_SECONDS", 0, raising=False)
-
-
 @pytest.fixture
 def recorded(monkeypatch) -> list[bool]:
     calls: list[bool] = []
@@ -65,7 +60,14 @@ def extract(flaky: FlakyModel, user_id: int) -> bool:
         return asyncio.run(memory.extract(user_id, next_guild_id(), FACT, None, said_at=nowtz()))
 
 
-def test_unavailable_is_retried_once_and_not_counted(user, recorded):
+@pytest.fixture
+def key_calls(monkeypatch) -> list[int]:
+    calls: list[int] = []
+    monkeypatch.setattr(quota, "record_key_calls", calls.append)
+    return calls
+
+
+def test_unavailable_falls_back_once_and_the_fallback_counts_against_the_key(user, recorded, key_calls):
     flaky = FlakyModel(http_error(ModelUnavailableError, 503))
 
     assert extract(flaky, user) is True
@@ -73,3 +75,4 @@ def test_unavailable_is_retried_once_and_not_counted(user, recorded):
     assert flaky.requests == 2
     assert [content for content, _ in memories(user)] == [FACT]
     assert recorded == [False]
+    assert key_calls == [1]

@@ -27,7 +27,7 @@ TONE_WORDS: dict[Tone, str] = {"teasing": "嗆", "gentle": "溫柔", "serious": 
 TONE_SENTENCES: dict[Tone, str] = {
     "teasing": "可以嗆一點，開玩笑地回嘴。",
     "gentle": "溫柔一點，放軟了講。",
-    "serious": "正經一點，少開玩笑。",
+    "serious": "正經一點：認真回答，不開玩笑也不吐槽。",
 }
 MAX_ADDRESS = 12
 MAX_JOKE = 60

@@ -106,7 +106,6 @@ def test_given_extraction_keeps_failing_when_reported_then_no_member_text_or_id_
     real_memory.append(user)
     store(user, guild)
     events.clear()
-    monkeypatch.setattr(memory, "RETRY_DELAY_SECONDS", 0)
 
     with memory.extract_agent.override(model=FunctionModel(unavailable)):
         asyncio.run(pipeline._extract(user, guild, SAID, None, datetime.now(UTC), set()))
@@ -135,7 +134,6 @@ def test_given_the_reply_model_fails_when_reported_then_the_event_has_no_prompt_
         agent.reply_agent.override(model=FunctionModel(unavailable)),
         memory.extract_agent.override(model=FunctionModel(unavailable)),
     ):
-        monkeypatch.setattr(memory, "RETRY_DELAY_SECONDS", 0)
         handle(bot, msg)
 
     assert_clean(events)

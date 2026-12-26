@@ -116,7 +116,7 @@ def test_given_an_address_renamed_around_the_reply_when_analyzed_then_the_one_in
     assert OLD not in prompt and OLD not in summary, (prompt, summary)
 
 
-def test_given_memory_turned_off_then_no_retry_is_sent_and_no_address_is_copied(
+def test_given_memory_turned_off_midway_then_nothing_old_is_resent_and_no_address_is_copied(
     monkeypatch,
     bot,
     scene,
@@ -126,7 +126,6 @@ def test_given_memory_turned_off_then_no_retry_is_sent_and_no_address_is_copied(
     user = scene.member.id
     real_memory.append(user)
     release(memory.add_style, user, scene.guild.id, "address", OLD)
-    monkeypatch.setattr(memory, "RETRY_DELAY_SECONDS", 0)
     sent = []
 
     def turn_off_then_fail(messages, info):
@@ -138,7 +137,7 @@ def test_given_memory_turned_off_then_no_retry_is_sent_and_no_address_is_copied(
         asyncio.run(memory.extract(user, scene.guild.id, "明天去哪", None, said_at=nowtz()))
     assert len(sent) == 1
 
-    # 主回覆同樣不重送：重送的內容含第一次讀到的相處方式
+    # 主回覆整輪重跑一次，重新組出的內容不含已關閉的相處方式
     from starDiscord.ai_chat import agent
 
     release(memory.set_disabled, user, False)
@@ -148,7 +147,7 @@ def test_given_memory_turned_off_then_no_retry_is_sent_and_no_address_is_copied(
     with agent.reply_agent.override(model=FunctionModel(turn_off_then_fail)):
         with memory.extract_agent.override(model=extracting()):
             handle(bot, msg)
-    assert len(sent) == 1
+    assert [OLD in messages[-1].instructions for messages in sent] == [True, False]
 
     with sqldb.engine.begin() as conn:
         conn.execute(text("DELETE FROM ai_chat.ai_message_log"))
@@ -173,8 +172,8 @@ def test_given_an_address_extracted_from_the_message_when_cleared_before_analysi
     release(memory.add_style, user, scene.guild.id, "address", "哥")
     facts = [f"我叫{OLD}", "哥哥在唸書", "我喜歡貓"]
     chat(bot, scene, f"以後叫我{OLD}", extraction=extracting(delay=delay, address=OLD, facts=facts))
-    # 事實記憶其他成員查得到，含本次抽到的或原有稱呼的句子不能存
-    assert [r.content for r in release(memory.list_for, user)] == ["我喜歡貓"]
+    # 本次抽到的稱呼不從事實留下來；單一個字的稱呼不擋
+    assert sorted(r.content for r in release(memory.list_for, user)) == sorted(["哥哥在唸書", "我喜歡貓"])
     release(memory.delete_all, user)
 
     prompt, summary = analyze()
