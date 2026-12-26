@@ -39,6 +39,7 @@ OWNER_JOKE = "石頭剪刀布永遠出布"
 OWNER_NICKNAME = "阿明"
 LATER_NICKNAME = "阿星"
 VALUES = (NICKNAME, JOKE, KEPT_JOKE)
+FACT = "我養了一隻烏龜叫豆豆"
 OWNER_SESSION = "e2e-memory-owner"
 
 
@@ -92,7 +93,7 @@ def _applied(ctx: Ctx, chat: Chat, *, has: tuple[str, ...] = (), lacks: tuple[st
 def _leaks(chat: Chat, since: int) -> list[str]:
     """`since` 之後的主模型請求（含 tool 回傳）裡出現了哪些 `MEMBER` 的值。"""
     sent = json.dumps(chat.requests[since:], ensure_ascii=False)
-    return [value for value in VALUES if value in sent]
+    return [value for value in (*VALUES, FACT) if value in sent]
 
 
 def _command(ctx: Ctx, user: int, name: str, options: dict | None = None) -> str:
@@ -198,7 +199,7 @@ def ai_member_style(ctx: Ctx) -> None:
     chat = Chat(ctx)
     with _ai_enabled(ctx, chat), _owner_client(ctx) as owner:
         ctx.step("成員在頻道說好稱呼、語氣與梗")
-        chat.next_extraction = {"address": NICKNAME, "tone": "teasing", "add_jokes": [JOKE, KEPT_JOKE]}
+        chat.next_extraction = {"facts": [FACT], "address": NICKNAME, "tone": "teasing", "add_jokes": [JOKE, KEPT_JOKE]}
         first = chat.say(MEMBER, "以後這樣跟我相處\n> 引用別人說的叫我皇上")
         ctx.expect("引用別人說的" in chat.extractions[-1], False, "抽取輸入含引用行")
         log = ctx.db.session.exec(select(AIMessageLog).where(AIMessageLog.trigger_message_id == first)).one_or_none()
@@ -209,17 +210,16 @@ def ai_member_style(ctx: Ctx) -> None:
 
         ctx.step("下一次對話照著用")
         chat.say(MEMBER, "早安")
-        _applied(ctx, chat, has=(*VALUES, "嗆"))
+        _applied(ctx, chat, has=(*VALUES, FACT, "嗆"))
+        thinking = chat.requests[-1]["generationConfig"].get("thinkingConfig", {})
+        ctx.expect(thinking.get("thinkingLevel"), "MEDIUM", "主回覆的思考等級")
 
         ctx.step("另一位成員問起，拿不到")
-        chat.tool_calls = [
-            {"name": "lookup_member_memory", "args": {"user_id": str(MEMBER)}},
-            {"name": "recall_my_memories", "args": {}},
-        ]
+        chat.tool_calls = [{"name": "recall_my_memories", "args": {}}]
         since = len(chat.requests)
         chat.say(OTHER, f"<@{MEMBER}> 喜歡人家怎麼叫他？")
         ctx.expect(len(chat.requests) - since, 2, "主模型呼叫 tool 後再回覆的請求數")
-        ctx.expect(_leaks(chat, since), [], "另一位成員的請求含有本人的相處方式")
+        ctx.expect(_leaks(chat, since), [], "另一位成員的請求含有本人的相處方式或事實")
 
         ctx.step("本人在另一個伺服器，不套用也查不到")
         since = len(chat.requests)

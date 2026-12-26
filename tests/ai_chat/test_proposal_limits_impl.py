@@ -71,6 +71,7 @@ class TestProposalFitsEmbed:
 
 def test_confirm_before_pending_row_is_written_still_records_applied(scene, enable_ai, monkeypatch):  # noqa: F811
     from starDiscord.ai_chat import pipeline
+    from starDiscord.ai_chat.agent import reply_agent
     from starlib.ai_chat import proposals
 
     enable_ai(scene.guild.id)
@@ -80,7 +81,7 @@ def test_confirm_before_pending_row_is_written_still_records_applied(scene, enab
         deps.proposal.append(item)
         return SimpleNamespace(output="請確認", usage=SimpleNamespace(total_tokens=1, requests=1))
 
-    monkeypatch.setattr(pipeline.reply_agent, "run", fake_run)
+    monkeypatch.setattr(reply_agent, "run", fake_run)
     monkeypatch.setattr(pipeline, "chat_model", lambda: None)
     original = proposals.record_pending
 

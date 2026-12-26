@@ -33,10 +33,6 @@ class ChatDeps:
     proposal: list[ChangeItem] = field(default_factory=list)
     #: 這輪計入整把 key 的模型請求數，含失敗的、不含 503；由 `agent.py` 的 `_ModelRequests` 累加
     model_requests: int = 0
-    #: 503 重試一次回覆只有一次
-    retried_unavailable: bool = False
-    #: 第一次組 instructions 時的記憶開關與相處方式；重送前比對
-    member_state: tuple[bool, str | None] | None = None
     #: 實際送出的主模型請求次數，含 503；寫進對話紀錄。跟配額用的 `model_requests` 分開計
     sent_requests: int = 0
     #: 這次回覆的設定版本；組出 instructions 時填入

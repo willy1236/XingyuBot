@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import importlib
 import logging
 import pkgutil
@@ -15,6 +14,7 @@ from pydantic_ai.capabilities import AbstractCapability, RaiseContentFilterError
 from pydantic_ai.exceptions import ModelUnavailableError
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.models.google import GoogleModelSettings
 
 from starlib.ai_chat import config_version, member_style, memory, persona
 from starlib.ai_chat.model import CHAT_TIMEOUT_SECONDS, MODEL_NAME, model_settings
@@ -39,7 +39,7 @@ _log = logging.getLogger(__name__)
 #: 一次觸發最多送幾次模型請求（tool 輪次加最後的文字）；超過時 run 失敗
 REQUEST_LIMIT = 5
 
-#: 模型暫時不可用（503）時，隔這麼久重試一次。執行時讀取，測試會 monkeypatch
+#: 模型暫時不可用（503）時，隔這麼久整輪重跑一次。執行時讀取，測試會 monkeypatch
 RETRY_DELAY_SECONDS = 3.0
 
 #: 用對話改設定時給模型的規則。跟 propose 系列 tool 同版本，不放在不進 repo 的 persona.md
@@ -76,6 +76,11 @@ NO_MCSERVER_RULE = (
 )
 
 
+def reply_settings() -> GoogleModelSettings:
+    """主回覆的模型設定。思考只開在主回覆；沒有另設輸出上限（模型上限 65536），思考不會擠掉回覆。"""
+    return model_settings() | {"google_thinking_config": {"thinking_level": "MEDIUM"}}
+
+
 def _collect_tools() -> list[Tool[ChatDeps]]:
     collected: list[Tool[ChatDeps]] = []
     for info in pkgutil.iter_modules(tools.__path__):
@@ -85,7 +90,7 @@ def _collect_tools() -> list[Tool[ChatDeps]]:
 
 
 class _ModelRequests(AbstractCapability[ChatDeps]):
-    """計入整把 key 的模型請求數，並在模型暫時不可用（503）時重送一次。
+    """計入整把 key 的模型請求數。
 
     `RunUsage.requests` 只算有回應的請求；Google 的每日次數連 429、500、被擋的都算，所以在送出前計數。
     503 不算進 Google 的每日次數，扣回來。
@@ -101,27 +106,9 @@ class _ModelRequests(AbstractCapability[ChatDeps]):
     async def on_model_request_error(
         self, ctx: RunContext[ChatDeps], *, request_context: ModelRequestContext, error: Exception
     ) -> ModelResponse:
-        if not isinstance(error, ModelUnavailableError):
-            raise error
-        ctx.deps.model_requests -= 1
-        if ctx.deps.retried_unavailable:
-            raise error
-        ctx.deps.retried_unavailable = True
-        await asyncio.sleep(RETRY_DELAY_SECONDS)
-        # 重送的內容含第一次讀到的記憶與相處方式：等待期間成員改了就放棄
-        if await off_loop(_member_state, ctx.deps.speaker.id, ctx.deps.guild.id) != ctx.deps.member_state:
-            raise error
-        # 只重送這一個請求：重跑整個 run 會讓 tool 做過的事（例如收集提案）再做一次。
-        # `wrap_model_request` 的 handler 只能呼叫一次，所以直接呼叫模型
-        ctx.deps.model_requests += 1
-        ctx.deps.sent_requests += 1
-        try:
-            return await request_context.model.request(
-                request_context.messages, request_context.model_settings, request_context.model_request_parameters
-            )
-        except ModelUnavailableError:
+        if isinstance(error, ModelUnavailableError):
             ctx.deps.model_requests -= 1
-            raise
+        raise error
 
 
 _TOOLS = _collect_tools()
@@ -163,7 +150,8 @@ def config_base() -> dict[str, Any]:
             for t in sorted(_TOOLS, key=lambda t: t.name)
         ],
         "model": MODEL_NAME,
-        "safety": model_settings().get("google_safety_settings"),
+        "safety": reply_settings().get("google_safety_settings"),
+        "thinking": reply_settings().get("google_thinking_config"),
         "chat_timeout": CHAT_TIMEOUT_SECONDS,
         "request_limit": REQUEST_LIMIT,
     }
@@ -176,11 +164,6 @@ def _register_version(supplement: str | None, serves: bool) -> str | None:
     except Exception:
         _log.exception("config version unavailable")
         return None
-
-
-def _member_state(user_id: int, guild_id: int) -> tuple[bool, memory.StyleSection | None]:
-    """記憶開關與要放進 prompt 的相處方式。查 DB。"""
-    return memory.is_disabled(user_id), memory.style_for(user_id, guild_id)
 
 
 @reply_agent.instructions
@@ -196,10 +179,7 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id)
     if remembered:
         parts.append(remembered)
-    state = await off_loop(_member_state, deps.speaker.id, deps.guild.id)
-    if deps.member_state is None:
-        deps.member_state = state
-    _, style = state
+    style = await off_loop(memory.style_for, deps.speaker.id, deps.guild.id)
     if style:
         parts.append(style)
         if style.address:
