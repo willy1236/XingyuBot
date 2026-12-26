@@ -197,15 +197,6 @@ wheels = [
 ]
 
 [[package]]
-name = "async-lru"
-version = "2.3.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e8/1f/989ecfef8e64109a489fff357450cb73fa73a865a92bd8c272170a6922c2/async_lru-2.3.0.tar.gz", hash = "sha256:89bdb258a0140d7313cf8f4031d816a042202faa61d0ab310a0a538baa1c24b6", size = 16332, upload-time = "2026-03-19T01:04:32.413Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/e2/c2e3abf398f80732e58b03be77bde9022550d221dd8781bf586bd4d97cc1/async_lru-2.3.0-py3-none-any.whl", hash = "sha256:eea27b01841909316f2cc739807acea1c623df2be8c5cfad7583286397bb8315", size = 8403, upload-time = "2026-03-19T01:04:30.883Z" },
-]
-
-[[package]]
 name = "asyncio-dgram"
 version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2145,12 +2136,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2e/01/c23575054cf6ca9590562ea6f32e75af1ea812d9670ac3f334bbcd50b571/tweepy-4.17.0-py3-none-any.whl", hash = "sha256:1244d7f2959091542f8e4a2c0c4256294e3beb69c0aa26eaf634b126d81eee49", size = 98989, upload-time = "2026-07-02T19:11:29.949Z" },
 ]
 
-[package.optional-dependencies]
-async = [
-    { name = "aiohttp" },
-    { name = "async-lru" },
-]
-
 [[package]]
 name = "twitchapi"
 version = "4.5.0"
@@ -2354,7 +2339,7 @@ dependencies = [
     { name = "sentry-sdk" },
     { name = "sqlmodel" },
     { name = "structlog" },
-    { name = "tweepy", extra = ["async"] },
+    { name = "tweepy" },
     { name = "twitchapi" },
     { name = "uvicorn" },
     { name = "yt-dlp" },
@@ -2399,7 +2384,7 @@ requires-dist = [
     { name = "sentry-sdk", specifier = ">=2.34.1" },
     { name = "sqlmodel", specifier = ">=0.0.24" },
     { name = "structlog", specifier = ">=25.5.0" },
-    { name = "tweepy", extras = ["async"], specifier = ">=4.16.0" },
+    { name = "tweepy", specifier = ">=4.16.0" },
     { name = "twitchapi", specifier = ">=4.5.0" },
     { name = "uvicorn", specifier = ">=0.35.0" },
     { name = "yt-dlp", specifier = ">=2026.8.19" },
