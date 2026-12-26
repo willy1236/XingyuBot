@@ -16,7 +16,7 @@ from pydantic_ai.exceptions import ModelUnavailableError
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import ModelRequestContext
 
-from starlib.ai_chat import config_version, memory, persona
+from starlib.ai_chat import config_version, member_style, memory, persona
 from starlib.ai_chat.model import CHAT_TIMEOUT_SECONDS, MODEL_NAME, model_settings
 
 from . import context, off_loop, tools
@@ -149,6 +149,12 @@ def config_base() -> dict[str, Any]:
             "SUPPLEMENT_HEADING": persona.SUPPLEMENT_HEADING,
             "SUPPLEMENT_PREAMBLE": persona.SUPPLEMENT_PREAMBLE,
         },
+        "member_style_framing": {
+            "HEADING": member_style.HEADING,
+            "INTRO": member_style.INTRO,
+            "RULES": member_style.RULES,
+            "TONE_SENTENCES": member_style.TONE_SENTENCES,
+        },
         "tools": [
             {"name": t.name, "description": t.description, "parameters": t.function_schema.json_schema}
             for t in sorted(_TOOLS, key=lambda t: t.name)
@@ -182,6 +188,9 @@ async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id)
     if remembered:
         parts.append(remembered)
+    style = await off_loop(memory.style_for, deps.speaker.id, deps.guild.id)
+    if style:
+        parts.append(style)
     return "\n\n".join(parts)
 
 

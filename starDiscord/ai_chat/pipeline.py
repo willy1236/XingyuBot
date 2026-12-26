@@ -8,6 +8,7 @@ import logging
 import re
 import time
 from collections.abc import Coroutine
+from datetime import datetime
 from enum import Enum, auto
 from functools import partial
 from typing import Any
@@ -123,7 +124,11 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
     extraction = (
         _spawn(
             _extract(
-                author.id, guild.id, message.clean_content, parent.clean_content if replied_bot and parent else None
+                author.id,
+                guild.id,
+                message.clean_content,
+                parent.clean_content if replied_bot and parent else None,
+                message.created_at,
             )
         )
         if _MENTION.sub("", message.content).strip()
@@ -274,11 +279,11 @@ async def drain_background() -> None:
         await asyncio.gather(*pending, return_exceptions=True)
 
 
-async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: str | None) -> bool:
+async def _extract(speaker_id: int, guild_id: int, text: str, replied_bot_text: str | None, said_at: datetime) -> bool:
     """失敗或逾時只記 log、當作沒有新記憶：抽取是附帶功能，不影響回覆。"""
     try:
         return await asyncio.wait_for(
-            memory.extract(speaker_id, guild_id, text, replied_bot_text), EXTRACT_TIMEOUT_SECONDS
+            memory.extract(speaker_id, guild_id, text, replied_bot_text, said_at=said_at), EXTRACT_TIMEOUT_SECONDS
         )
     except TimeoutError:
         _log.warning("memory extract timed out", extra={"user_id": speaker_id, "guild_id": guild_id})

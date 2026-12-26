@@ -60,7 +60,7 @@
 | 21 | A-21 | 部分完成 | bot 擁有者能在對話紀錄看到每則回覆呼叫了哪些 tool | A-20 | — | 部署前 `ALTER TABLE` |
 | 22 | A-22 | 部分完成 | 話題結束後自動分析，bot 擁有者能在 ops console 看到每段話題的結果 | A-21 | — | 部署時停 bot 跑 SQL |
 | 23 | A-23 | 部分完成 | bot 擁有者能依問題類別與設定版本比較話題分析，並點進原始對話 | A-22 | — | |
-| 24 | A-24 | 未完成 | 成員跟星羽說好的稱呼、語氣與梗，隔天仍照著做 | A-08、A-15 | — | 新增表；與 A-25、A-26 一起部署 |
+| 24 | A-24 | 實作完成 | 成員跟星羽說好的稱呼、語氣與梗，隔天仍照著做 | A-08、A-15 | — | 新增表；與 A-25、A-26 一起部署 |
 | 25 | A-25 | 未完成 | 成員能在 `/memory` 查看、刪除相處方式 | A-24 | — | |
 | 26 | A-26 | 未完成 | bot 擁有者能在 ops console 查看、刪除成員的相處方式 | A-24、A-17 | — | 含前端 |
 | 27 | A-27 | 未完成 | 星羽被鬧時接得住梗又不跑掉角色 | 無 | — | 只改 `persona.md` |
@@ -1290,7 +1290,7 @@ graph LR
   - `*_at` 是造成該值的訊息時間。某欄只在訊息時間晚於它的 `*_at` 時套用，三欄各自比較。取消與刪除是「值清空、時間更新」。
   - 不在 `ai_memory` 加欄位：記憶是多條、累加、只當資料，相處方式是定格、覆寫、要照著做。
 - 介面：
-  - `memory.Extracted`（`extract_agent` 的 `output_type`，pydantic `BaseModel`，欄位都有預設值）：`facts: list[str]`、`address: str | None`、`forget_address: bool`、`tone: Literal["teasing", "gentle", "serious"] | None`、`add_jokes: list[str]`、`forget_jokes: list[int]`。`forget_jokes` 是抽取輸入裡現有梗的編號，從 1 起、舊的在前，程式用同一次讀到的清單轉回原文。`address` 有值時忽略 `forget_address`。
+  - `memory.Extracted`（`extract_agent` 的 `output_type`，pydantic `BaseModel`，欄位都有預設值）：`facts: list[str]`、`address: str | None`、`forget_address: bool`、`tone: Literal["teasing", "gentle", "serious"] | None`、`forget_tone: bool`、`add_jokes: list[str]`、`forget_jokes: list[int]`。`forget_jokes` 是抽取輸入裡現有梗的編號，從 1 起、舊的在前，程式用同一次讀到的清單轉回原文。`address` 有值時忽略 `forget_address`，`tone` 有值時忽略 `forget_tone`。
   - `memory.extract(speaker_id, guild_id, text, replied_bot_text, *, said_at: datetime) -> bool`：`said_at` 是訊息的 `created_at`。事實或相處方式有新增或修改時回 True。
   - `memory.style_for(speaker_id, guild_id) -> str | None`：同步、查 DB；沒有任何相處方式或成員已關閉記憶時回 None。
 - 後端：
@@ -1310,8 +1310,12 @@ graph LR
 - Gemma 只支援 tool output，輸出結構越淺越好。
 - 梗是自由文字，擋不住不含符號、寫得像梗的指示；影響限於本人觸發的回覆。
 - 抽取每次約多數百 token，實作時量。抽取品質只能用真 Gemma 驗。
+- 模型回了三種以外的語氣時只丟掉語氣欄，不讓整次抽取失敗。
+- 抽取例外不帶模型輸出，DB 寫入例外不帶 SQL 參數：兩者的原訊息都含稱呼與梗的原文。
 
-**進度**：未完成
+**進度**：實作完成（2026-12-26）
+- commit：本卡的 `feat(ai-chat)` commit
+- 未驗：真 Gemma 的抽取品質、真模型照相處方式回覆；`test_agreed_address_of_a_topic_member_is_replaced` 缺 `real_memory` fixture 會紅，待寫測試的人修正；完整 CI 待合併回 main 前
 
 ### A-25 成員能在 `/memory` 查看、刪除相處方式
 

@@ -850,6 +850,25 @@ class AIMemoryPref(AIChatSchema, table=True):
     updated_at: datetime = Field(default_factory=nowtz, sa_column=Column(TIMESTAMP(True, 0), nullable=False))
 
 
+class AIMemberStyle(AIChatSchema, table=True):
+    """成員跟星羽說好的相處方式（稱呼、語氣、梗），只在說好的伺服器生效。
+
+    `*_at` 是造成該值的訊息時間，取消與刪除是「值清空、時間更新」：晚完成的舊抽取蓋不掉較新的結果。
+    """
+
+    __tablename__ = "ai_member_style"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    address: str | None = Field(default=None, sa_column=Column(String(12)))
+    address_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True)))
+    tone: str | None = Field(default=None, sa_column=Column(String(16)))
+    tone_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True)))
+    #: `{"text": str}`，舊的在前
+    jokes: list[dict[str, str]] = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
+    jokes_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True)))
+
+
 class TwitchEnforcementLog(BasicSchema, table=True):
     """聊天室過濾器每次嘗試的處罰，包括失敗的嘗試。"""
 
