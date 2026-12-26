@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from .database import APIType, sqldb
 from .providers import *
 from .runtime import lazy
 from .settings import get_settings
