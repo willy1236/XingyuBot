@@ -25,7 +25,7 @@ from sqlalchemy import text
 
 from starlib import sqldb
 from tests.ai_chat.analytics import Clock
-from tests.ai_chat.fakes import next_guild_id, next_id, patch_seam
+from tests.ai_chat.fakes import delete_rows_if_table, next_guild_id, next_id, patch_seam, remember
 from tests.ai_chat.topic_data import insert_log, insert_topic
 
 RESULT = {"resolved": "yes", "corrected": False, "dissatisfied": False, "category": "none", "summary": "問了開台通知"}
@@ -237,6 +237,22 @@ def test_mentions_and_member_names_are_replaced(env):
         assert kept in prompt, (kept, prompt)
     summary = the_topic()["summary"]
     assert "王大明" not in summary and "阿華" not in summary and "<@" not in summary
+
+
+def test_agreed_address_of_a_topic_member_is_replaced(env):
+    remember(env.user, env.guild, address="阿哲大王")
+    env.log(60, content="阿哲大王明天去", reply="好的阿哲大王")
+    env.analyzer.result = {**RESULT, "summary": "阿哲大王問行程"}
+
+    try:
+        env.run()
+    finally:
+        delete_rows_if_table(sqldb.engine, "ai_chat.ai_member_style", "user_id = :u", {"u": env.user})
+
+    [prompt] = env.analyzer.prompts
+    assert "阿哲大王" not in prompt, prompt
+    assert "明天去" in prompt
+    assert "阿哲大王" not in the_topic()["summary"]
 
 
 # ── 排除與略過 ────────────────────────────────────────────

@@ -6,7 +6,9 @@ Discord 物件用 `MagicMock(spec=...)` 組，`isinstance` 判斷與 async 方�
 
 from __future__ import annotations
 
+import asyncio
 import itertools
+import json
 import sys
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
@@ -14,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from starDiscord.bot import DiscordBot
@@ -362,3 +364,36 @@ def delete_rows_if_table(engine, table: str, where: str, params: dict) -> None:
         if conn.execute(text("SELECT to_regclass(:t)"), {"t": table}).scalar() is None:
             return
         conn.execute(text(f"DELETE FROM {table} WHERE {where}"), params)  # noqa: S608  表名與條件由測試寫死
+
+
+# ── A-24～A-26：相處方式 ──────────────────────────────────
+
+
+def extraction_model(**fields) -> FunctionModel:
+    """抽取 agent 的模型替身：以 `memory.Extracted` 的欄位作為輸出，沒給的欄位用預設值。"""
+    return FunctionModel(lambda messages, info: ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, fields)]))
+
+
+def remember(user_id: int, guild_id: int, *, said_at: datetime | None = None, said: str = "跟你約好", **fields) -> bool:
+    """經 `memory.extract` 存下事實或相處方式；`said_at` 省略時是現在。回傳 `extract` 的回傳值。"""
+    from starlib.ai_chat import memory
+    from starlib.utils import nowtz
+
+    with memory.extract_agent.override(model=extraction_model(**fields)):
+        return asyncio.run(memory.extract(user_id, guild_id, said, None, said_at=said_at or nowtz()))
+
+
+def style_of(user_id: int, guild_id: int) -> str | None:
+    """`memory.style_for` 的結果，讀完釋放 session。"""
+    from starlib import sqldb
+    from starlib.ai_chat import memory
+
+    try:
+        return memory.style_for(user_id, guild_id)
+    finally:
+        sqldb.release_session()
+
+
+def quoted(value: str) -> str:
+    """相處方式裡成員的字在 prompt 中的寫法。"""
+    return json.dumps(value, ensure_ascii=False)

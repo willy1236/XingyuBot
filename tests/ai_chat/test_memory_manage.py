@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
+from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
     call_text,
     delete_rows_if_table,
@@ -88,11 +89,11 @@ def user(new_user) -> int:
 
 def extract(facts: list[str], user_id: int, guild_id: int) -> bool:
     def respond(messages, info: AgentInfo) -> ModelResponse:
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"response": facts})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"facts": facts})])
 
     memory = memory_module()
     with memory.extract_agent.override(model=FunctionModel(respond)):
-        return asyncio.run(memory.extract(user_id, guild_id, "我喜歡貓", None))
+        return asyncio.run(memory.extract(user_id, guild_id, "我喜歡貓", None, said_at=nowtz()))
 
 
 class TestDisabled:
@@ -123,9 +124,7 @@ def test_disabled_member_can_still_chat(user, enable_ai, model):
     model.reply = "你好"
     memory = memory_module()
     extracted = FunctionModel(
-        lambda messages, info: ModelResponse(
-            parts=[ToolCallPart(info.output_tools[0].name, {"response": ["我住台南"]})]
-        )
+        lambda messages, info: ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"facts": ["我住台南"]})])
     )
 
     async def run():

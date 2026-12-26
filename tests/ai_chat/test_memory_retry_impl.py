@@ -13,6 +13,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from starlib.ai_chat import memory, quota
+from starlib.utils import nowtz
 from tests.ai_chat.fakes import next_guild_id, next_id
 from tests.ai_chat.test_memory import memories
 
@@ -37,7 +38,7 @@ class FlakyModel:
         self.requests += 1
         if self.errors:
             raise self.errors.pop(0)
-        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"response": [FACT]})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"facts": [FACT]})])
 
 
 @pytest.fixture
@@ -61,7 +62,7 @@ def recorded(monkeypatch) -> list[bool]:
 
 def extract(flaky: FlakyModel, user_id: int) -> bool:
     with memory.extract_agent.override(model=flaky.model):
-        return asyncio.run(memory.extract(user_id, next_guild_id(), FACT, None))
+        return asyncio.run(memory.extract(user_id, next_guild_id(), FACT, None, said_at=nowtz()))
 
 
 def test_unavailable_is_retried_once_and_not_counted(user, recorded):

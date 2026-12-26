@@ -19,7 +19,7 @@ def gemini() -> Iterator[tuple[str, list[dict]]]:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append(body)
             if "/models/gemma-" in self.path:
-                part = {"functionCall": {"name": "final_result", "args": {"response": [FACT]}}}
+                part = {"functionCall": {"name": "final_result", "args": {"facts": [FACT]}}}
             else:
                 part = {"text": REPLY}
             reply = json.dumps(

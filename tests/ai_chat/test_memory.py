@@ -95,7 +95,7 @@ class ExtractSpy:
         if self.error is not None:
             raise self.error
         if info.output_tools:
-            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"response": self.facts})])
+            return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"facts": self.facts})])
         return ModelResponse(parts=[TextPart(json.dumps(self.facts, ensure_ascii=False))])
 
 
@@ -109,7 +109,7 @@ def extract(spy: ExtractSpy, speaker_id: int, guild_id: int, said: str, replied_
     from starlib.ai_chat import memory
 
     with extract_override(spy):
-        return asyncio.run(memory.extract(speaker_id, guild_id, said, replied_bot_text))
+        return asyncio.run(memory.extract(speaker_id, guild_id, said, replied_bot_text, said_at=nowtz()))
 
 
 def add_memory(user_id: int, guild_id: int, content: str, *, minutes_ago: float = 0) -> None:

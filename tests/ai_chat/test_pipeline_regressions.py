@@ -190,7 +190,7 @@ def test_send_failure_still_counts_records_and_reacts(bot, scene, usage, exchang
 
 
 def test_memory_hint_edit_never_pings(bot, scene, monkeypatch):
-    async def remembered(*args):
+    async def remembered(*args, **kwargs):
         return True
 
     patch_seam(monkeypatch, memory, "extract", remembered)
@@ -216,7 +216,7 @@ def test_safety_block_cancels_memory_extraction(bot, scene, monkeypatch):
 
     finished = []
 
-    async def slow_extract(*args):
+    async def slow_extract(*args, **kwargs):
         await asyncio.sleep(0.5)
         finished.append(1)
         return False

@@ -23,7 +23,7 @@ def test_memory_hint_edit_keeps_proposal_on_the_same_reply(scene, persona_file, 
     from starDiscord.ai_chat import pipeline
     from starDiscord.ai_chat.agent import reply_agent
 
-    async def extracted(*args):
+    async def extracted(*args, **kwargs):
         return True
 
     monkeypatch.setattr(memory, "extract", extracted)

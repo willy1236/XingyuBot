@@ -163,22 +163,25 @@ def _isolate_memory(request, monkeypatch):
         return
     from starlib.ai_chat import memory
 
-    async def no_extract(speaker_id, guild_id, text, replied_bot_text):
+    async def no_extract(speaker_id, guild_id, text, replied_bot_text, **kwargs):
         return False
 
     patch_seam(monkeypatch, memory, "extract", no_extract)
     patch_seam(monkeypatch, memory, "context_for", lambda speaker_id, guild_id: None)
+    monkeypatch.setattr(memory, "style_for", lambda speaker_id, guild_id: None, raising=False)
 
 
 @pytest.fixture
 def real_memory():
-    """用真的 `memory.extract`／`context_for`（真的測試資料庫）；把用到的成員 ID 加進回傳的串列，測試結束刪掉他們的記憶。"""
+    """用真的 `memory.extract`／`context_for`／`style_for`（真的測試資料庫）；把用到的成員 ID 加進回傳的串列，
+    測試結束刪掉他們的記憶與相處方式。"""
     from tests.ai_chat.fakes import delete_rows_if_table
 
     users: list[int] = []
     yield users
     if users:
-        delete_rows_if_table(sqldb.engine, "ai_chat.ai_memory", "user_id = ANY(:ids)", {"ids": users})
+        for table in ("ai_chat.ai_memory", "ai_chat.ai_member_style"):
+            delete_rows_if_table(sqldb.engine, table, "user_id = ANY(:ids)", {"ids": users})
 
 
 # ── A-18、A-19：Minecraft 伺服器 ──────────────────────────
