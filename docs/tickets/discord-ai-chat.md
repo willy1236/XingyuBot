@@ -1302,8 +1302,10 @@ graph LR
   - `pipeline.py`：抽取傳 `message.created_at`。
   - `agent.py`：記憶段落之後接 `style_for`。`config_base()` 加框架句與語氣說明。
   - `topics.py`：話題成員在該伺服器的稱呼併入 `_redactor` 的名稱清單。
-  - 話題分析遮蔽整個伺服器的稱呼：所有成員現有的，加上本伺服器近 30 天對話紀錄的 `ai_message_log.member_addresses`。這一欄（jsonb，與 A-24 同一份 migration）記下該則對話用到與講到的稱呼，抽取比紀錄晚完成時事後補寫；關閉記憶的成員不寫。隨紀錄在 30 天後刪除。
-  - 抽取每次送出前（含暫時不可用的重送）重查記憶開關並重建內容。提到本次抽到稱呼的事實不存，事實記憶其他成員查得到。
+  - 話題分析遮蔽整個伺服器的稱呼：所有成員現有的，加上本話題紀錄的 `ai_message_log.member_addresses`。這一欄（jsonb，與 A-24 同一份 migration）是 `{擁有者 ID: [稱呼]}`：發話者自己的（含抽取比紀錄晚完成時事後補寫的），加上觸發訊息與回覆原文提到的其他成員的。名單在開始處理訊息時讀；「提到」與遮蔽共用 `member_style.spellings`。關閉記憶的成員不寫。隨紀錄在 30 天後刪除。
+  - 抽取每次送出前（含暫時不可用的重送）重查記憶開關並重建內容。含本次抽到的或本伺服器現有稱呼的事實不存，事實記憶其他成員查得到。
+  - `agent.py`：暫時不可用的重送前重查記憶開關與相處方式，與第一次組 instructions 時不同就放棄。
+  - `bot.py`：AI 指令的自動完成在 `on_application_command_auto_complete` 整段包進 AI 情境，含 py-cord 在 callback 回傳後送出選項；失敗在情境內記完。
 
 **依賴**：A-08、A-15
 
@@ -1314,7 +1316,7 @@ graph LR
 - 抽取每次約多數百 token，實作時量。抽取品質只能用真 Gemma 驗。
 - 模型回了三種以外的語氣時只丟掉語氣欄，不讓整次抽取失敗。
 - AI 對話的錯誤在 Sentry、本機 log 與 Discord 回報只留例外類別、程式位置與 log 訊息樣板，照白名單重建，不帶 ID、例外訊息、區域變數、log 參數與 breadcrumb。認定只有一個：目前在 AI 情境，或例外（含例外鏈與例外群組）帶 AI 標記。代價是除錯時看不到錯誤訊息，也看不出是誰、哪個伺服器。範圍只有 AI 對話。
-- `/dashboard/ops/ai/` 的存取紀錄只留路由模板、方法與狀態碼。部署端的反向代理另有自己的紀錄，這裡管不到。
+- path 以 `/dashboard/ops/ai/` 開頭的請求（`sentry_bootstrap.is_ai_route`，不看 query），存取紀錄只留路由模板、方法與狀態碼。部署端的反向代理另有自己的紀錄，這裡管不到。
 - 情境由入口以 `sentry_bootstrap` 的 `ai_entry`、`ai_context`、`ai_request` 標明。新增的入口漏標時，呼叫模型的路徑由模型工廠直接報錯；指令、按鈕與 ops API 由 `tests/ai_chat/test_ai_error_redaction.py` 列舉檢查。直接用 `run_in_executor` 要自己 `copy_context`。
 - 共用 DB 層寫入失敗只記錯誤種類與限制名稱，所有功能都一樣；例外往外丟後由呼叫端記錄。
 - `/memory clear`、單項刪除或 ops console 刪除時仍在跑的抽取，之後可能寫入事實記憶；相處方式在已有資料列的伺服器靠 `*_at` 擋住舊訊息，從未存過的伺服器仍可能寫入一筆；事實記憶沒有這道檢查。
