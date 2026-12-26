@@ -7,8 +7,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-import tweepy
-
 from .database import APIType, sqldb
 from .providers import *
 from .runtime import lazy
@@ -56,7 +54,6 @@ yt_rss = lazy("yt_rss", YoutubeRSS)
 google_api = lazy("google_api", GoogleAPI)
 yt_push = lazy("yt_push", YoutubePush)
 tw_api = lazy("tw_api", TwitchAPI)
-twitter_api = lazy("twitter_api", lambda: tweepy.Client(sqldb.get_access_token(APIType.Twitter).access_token))
 rss_hub = lazy("rss_hub", RssHub)
 cwa_api = lazy("cwa_api", CWA_API)
 apexapi = lazy("apexapi", ApexAPI)

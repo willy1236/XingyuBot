@@ -17,7 +17,6 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Never
 
 if TYPE_CHECKING:
-    import tweepy
     from sqlalchemy.engine import URL
 
     from .database import APIType
@@ -158,7 +157,6 @@ class Runtime:
         google_api: GoogleAPI
         yt_push: YoutubePush
         tw_api: TwitchAPI
-        twitter_api: tweepy.Client
         rss_hub: RssHub
         cwa_api: CWA_API
         apexapi: ApexAPI

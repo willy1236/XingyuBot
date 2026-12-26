@@ -134,7 +134,6 @@ def test_missing_optional_credentials_do_not_stop_the_discord_bot():
     optional = [
         (APIType.MCSS, 1, AccessToken),
         (APIType.MCSMANAGER, 1, AccessToken),
-        (APIType.Twitter, 1, AccessToken),
         (APIType.CWA, 1, AccessToken),
         (APIType.ApexStatue, 1, AccessToken),
         (APIType.Riot, 1, AccessToken),

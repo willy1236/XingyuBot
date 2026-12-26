@@ -28,7 +28,6 @@ _CREDENTIALS = [
     (APIType.MCSMANAGER, 1, CredentialType.Bearer_Token, "McsManagerAPI"),
     (APIType.Google, 1, CredentialType.Bearer_Token, "GoogleAPI"),
     (APIType.Twitch, 1, CredentialType.Id_Secret, "TwitchAPI"),
-    (APIType.Twitter, 1, CredentialType.Bearer_Token, "instance.twitter_api"),
     (APIType.CWA, 1, CredentialType.Bearer_Token, "CWA_API"),
     (APIType.ApexStatue, 1, CredentialType.Bearer_Token, "ApexAPI"),
     (APIType.Rettiwt, 1, CredentialType.Bearer_Token, "CLIInterface"),
