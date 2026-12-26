@@ -74,7 +74,8 @@ class Memory(Cog_Extension):
         return f"- {row.content}（來源：{_source_name(self.bot, row.source_guild_id)}）"
 
     def _style_line(self, item: Item) -> str:
-        return f"- 相處方式・{_style_text(item)}（來源：{_source_name(self.bot, item.guild_id)}）"
+        owner = "，bot 擁有者設定" if item.source == "owner" else ""
+        return f"- 相處方式・{_style_text(item)}（來源：{_source_name(self.bot, item.guild_id)}{owner}）"
 
     @memory_cmd.command(description="查看 AI 記得的關於你的事", name_localizations=ChoiceList.name("memory_view"))
     async def view(self, ctx: discord.ApplicationContext):

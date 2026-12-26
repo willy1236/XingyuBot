@@ -861,10 +861,13 @@ class AIMemberStyle(AIChatSchema, table=True):
     user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
     guild_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
     address: str | None = Field(default=None, sa_column=Column(String(12)))
+    #: 來源是 `member`（本人說的）或 `owner`（bot 擁有者在後台寫的）
+    address_source: str | None = Field(default=None, sa_column=Column(String(8)))
     address_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True)))
     tone: str | None = Field(default=None, sa_column=Column(String(16)))
+    tone_source: str | None = Field(default=None, sa_column=Column(String(8)))
     tone_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True)))
-    #: `{"text": str}`，舊的在前
+    #: `{"text": str, "source": "member" | "owner"}`，舊的在前
     jokes: list[dict[str, str]] = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
     jokes_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True)))
 

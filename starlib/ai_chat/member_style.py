@@ -1,5 +1,7 @@
 """相處方式（稱呼、語氣、梗）的檢查、套用與 prompt 段落。
 
+成員自己說的由抽取結果套用（`apply`），bot 擁有者在後台寫的走 `add`／`edit`；兩者共用同一套檢查與欄位時間。
+
 對外只經 `starlib.ai_chat.memory`：交易、成員鎖與「是否關閉記憶」由它掌管，這裡只用它傳進來的 session。
 """
 
@@ -19,6 +21,7 @@ from starlib.database import AIMemberStyle
 Tone = Literal["teasing", "gentle", "serious"]
 Kind = Literal["address", "joke"]
 ItemKind = Literal["address", "tone", "joke"]
+Source = Literal["member", "owner"]
 
 TONE_WORDS: dict[Tone, str] = {"teasing": "嗆", "gentle": "溫柔", "serious": "正經"}
 TONE_SENTENCES: dict[Tone, str] = {
@@ -87,6 +90,11 @@ class Item:
     kind: ItemKind
     #: 稱呼或梗的原文；語氣是 `TONE_WORDS` 的詞
     text: str
+    source: Source
+
+
+class Rejected(ValueError):
+    """bot 擁有者寫入的值不合規；訊息是給人看的原因。"""
 
 
 def invalid_reason(kind: Kind, text: str) -> str | None:
@@ -146,16 +154,21 @@ def apply(session: Session, user_id: int, guild_id: int, change: Change, said_at
         session.add(row)
     changed = False
     if touches_address and _newer(said_at, row.address_at):
-        changed |= row.address != address
-        row.address, row.address_at = address, said_at
+        source = None if address is None else "member"
+        changed |= (row.address, row.address_source) != (address, source)
+        row.address, row.address_source, row.address_at = address, source, said_at
     if touches_tone and _newer(said_at, row.tone_at):
-        changed |= row.tone != change.tone
-        row.tone, row.tone_at = change.tone, said_at
+        source = None if change.tone is None else "member"
+        changed |= (row.tone, row.tone_source) != (change.tone, source)
+        row.tone, row.tone_source, row.tone_at = change.tone, source, said_at
     if touches_jokes and _newer(said_at, row.jokes_at):
         kept = [j for j in row.jokes if j["text"] not in change.forget_jokes]
         for text in jokes:
-            if all(j["text"] != text for j in kept):
-                kept.append({"text": text})
+            same = next((i for i, j in enumerate(kept) if j["text"] == text), None)
+            if same is None:
+                kept.append({"text": text, "source": "member"})
+            else:
+                kept[same] = {"text": text, "source": "member"}
         kept = kept[-MAX_JOKES:]
         changed |= kept != row.jokes
         # 指派新串列：JSONB 欄位就地修改不會被 ORM 偵測到
@@ -168,6 +181,10 @@ def _joke_ref(guild_id: int, text: str) -> str:
     return f"s:{guild_id}:joke:{hashlib.sha256(text.encode()).hexdigest()[:12]}"
 
 
+def _joke_item(guild_id: int, joke: dict[str, str]) -> Item:
+    return Item(_joke_ref(guild_id, joke["text"]), guild_id, "joke", joke["text"], joke["source"])  # type: ignore[arg-type]
+
+
 def _rows(session: Session, user_id: int) -> list[AIMemberStyle]:
     stmt = select(AIMemberStyle).where(AIMemberStyle.user_id == user_id).order_by(col(AIMemberStyle.guild_id))
     return list(session.exec(stmt.execution_options(populate_existing=True)).all())
@@ -177,10 +194,10 @@ def _row_items(row: AIMemberStyle) -> list[Item]:
     guild_id = row.guild_id
     found: list[Item] = []
     if row.address is not None:
-        found.append(Item(f"s:{guild_id}:address", guild_id, "address", row.address))
+        found.append(Item(f"s:{guild_id}:address", guild_id, "address", row.address, row.address_source))  # type: ignore[arg-type]
     if row.tone is not None:
-        found.append(Item(f"s:{guild_id}:tone", guild_id, "tone", TONE_WORDS[row.tone]))  # type: ignore[index]
-    found += [Item(_joke_ref(guild_id, j["text"]), guild_id, "joke", j["text"]) for j in row.jokes]
+        found.append(Item(f"s:{guild_id}:tone", guild_id, "tone", TONE_WORDS[row.tone], row.tone_source))  # type: ignore[arg-type,index]
+    found += [_joke_item(guild_id, j) for j in row.jokes]
     return found
 
 
@@ -189,27 +206,97 @@ def items(session: Session, user_id: int) -> list[Item]:
     return [item for row in _rows(session, user_id) for item in _row_items(row)]
 
 
-def _cleared_at(at: datetime | None, now: datetime) -> datetime:
-    # 已存的訊息時間可能略晚於本機時鐘；刪除一律要贏過它
+def _written_at(at: datetime | None, now: datetime) -> datetime:
+    # 已存的訊息時間可能略晚於本機時鐘；成員刪除與後台寫入一律要贏過它
     return now if at is None else max(at, now)
+
+
+def _locate(session: Session, user_id: int, ref: str) -> tuple[AIMemberStyle, Item] | None:
+    """`ref` 指的那一項與它所在的列；格式不符、查無或不屬於該成員回 None。"""
+    matched = _REF.fullmatch(ref)
+    if matched is None or (guild_id := int(matched[1])) >= 2**63:
+        return None
+    row = session.get(AIMemberStyle, (user_id, guild_id), populate_existing=True)
+    if row is None:
+        return None
+    return next(((row, item) for item in _row_items(row) if item.ref == ref), None)
 
 
 def forget(session: Session, user_id: int, ref: str, now: datetime) -> bool:
     """清掉 `ref` 指的那一項；格式不符、查無或不屬於該成員回 False。"""
-    matched = _REF.fullmatch(ref)
-    if matched is None or (guild_id := int(matched[1])) >= 2**63:
+    located = _locate(session, user_id, ref)
+    if located is None:
         return False
-    row = session.get(AIMemberStyle, (user_id, guild_id), populate_existing=True)
-    if row is None or all(item.ref != ref for item in _row_items(row)):
-        return False
-    if matched[2] == "address":
-        row.address, row.address_at = None, _cleared_at(row.address_at, now)
-    elif matched[2] == "tone":
-        row.tone, row.tone_at = None, _cleared_at(row.tone_at, now)
+    row, item = located
+    if item.kind == "address":
+        row.address, row.address_source, row.address_at = None, None, _written_at(row.address_at, now)
+    elif item.kind == "tone":
+        row.tone, row.tone_source, row.tone_at = None, None, _written_at(row.tone_at, now)
     else:
-        row.jokes = [j for j in row.jokes if _joke_ref(guild_id, j["text"]) != ref]
-        row.jokes_at = _cleared_at(row.jokes_at, now)
+        row.jokes = [j for j in row.jokes if j["text"] != item.text]
+        row.jokes_at = _written_at(row.jokes_at, now)
     return True
+
+
+def _checked_tone(text: str) -> Tone:
+    for tone, word in TONE_WORDS.items():
+        if word == text:
+            return tone
+    raise Rejected(f"語氣只能是{'、'.join(TONE_WORDS.values())}")
+
+
+def _checked(kind: Kind, text: str) -> str:
+    if reason := invalid_reason(kind, text):
+        raise Rejected(reason)
+    return text
+
+
+def _owner_set_single(row: AIMemberStyle, kind: ItemKind, text: str, now: datetime) -> Item:
+    """稱呼或語氣：各只有一格，直接覆寫。"""
+    if kind == "address":
+        row.address, row.address_source = _checked("address", text), "owner"
+        row.address_at = _written_at(row.address_at, now)
+    else:
+        row.tone, row.tone_source = _checked_tone(text), "owner"
+        row.tone_at = _written_at(row.tone_at, now)
+    return next(item for item in _row_items(row) if item.kind == kind)
+
+
+def add(session: Session, user_id: int, guild_id: int, kind: ItemKind, text: str, now: datetime) -> Item:
+    """bot 擁有者新增一項：稱呼與語氣是覆寫，梗是新增。不合規丟 `Rejected`，不截斷也不擠掉舊的梗。"""
+    text = text.strip()
+    row = session.get(AIMemberStyle, (user_id, guild_id), populate_existing=True)
+    if row is None:
+        row = AIMemberStyle(user_id=user_id, guild_id=guild_id, jokes=[])
+        session.add(row)
+    if kind != "joke":
+        return _owner_set_single(row, kind, text, now)
+    _checked("joke", text)
+    if any(j["text"] == text for j in row.jokes):
+        raise Rejected("與現有的梗相同")
+    if len(row.jokes) >= MAX_JOKES:
+        raise Rejected(f"梗最多 {MAX_JOKES} 條")
+    joke = {"text": text, "source": "owner"}
+    row.jokes, row.jokes_at = [*row.jokes, joke], _written_at(row.jokes_at, now)
+    return _joke_item(guild_id, joke)
+
+
+def edit(session: Session, user_id: int, ref: str, text: str, now: datetime) -> Item | None:
+    """bot 擁有者修改 `ref` 指的那一項；查無或不屬於該成員回 None，不合規丟 `Rejected`。"""
+    located = _locate(session, user_id, ref)
+    if located is None:
+        return None
+    row, item = located
+    text = text.strip()
+    if item.kind != "joke":
+        return _owner_set_single(row, item.kind, text, now)
+    _checked("joke", text)
+    if text != item.text and any(j["text"] == text for j in row.jokes):
+        raise Rejected("與現有的梗相同")
+    joke = {"text": text, "source": "owner"}
+    row.jokes = [joke if j["text"] == item.text else j for j in row.jokes]
+    row.jokes_at = _written_at(row.jokes_at, now)
+    return _joke_item(row.guild_id, joke)
 
 
 def forget_all(session: Session, user_id: int, now: datetime) -> int:
@@ -217,9 +304,9 @@ def forget_all(session: Session, user_id: int, now: datetime) -> int:
     count = 0
     for row in _rows(session, user_id):
         count += len(_row_items(row))
-        row.address, row.address_at = None, _cleared_at(row.address_at, now)
-        row.tone, row.tone_at = None, _cleared_at(row.tone_at, now)
-        row.jokes, row.jokes_at = [], _cleared_at(row.jokes_at, now)
+        row.address, row.address_source, row.address_at = None, None, _written_at(row.address_at, now)
+        row.tone, row.tone_source, row.tone_at = None, None, _written_at(row.tone_at, now)
+        row.jokes, row.jokes_at = [], _written_at(row.jokes_at, now)
     return count
 
 
