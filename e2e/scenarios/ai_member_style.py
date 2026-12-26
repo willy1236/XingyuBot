@@ -211,8 +211,9 @@ def ai_member_style(ctx: Ctx) -> None:
         ctx.step("下一次對話照著用")
         chat.say(MEMBER, "早安")
         _applied(ctx, chat, has=(*VALUES, FACT, "嗆"))
+        # SDK 原樣送出 snake_case 的欄位名，Google 的 JSON 解析兩種都收
         thinking = chat.requests[-1]["generationConfig"].get("thinkingConfig", {})
-        ctx.expect(thinking.get("thinkingLevel"), "MEDIUM", "主回覆的思考等級")
+        ctx.expect(thinking.get("thinking_level"), "MEDIUM", "主回覆的思考等級")
 
         ctx.step("另一位成員問起，拿不到")
         chat.tool_calls = [{"name": "recall_my_memories", "args": {}}]
@@ -221,11 +222,11 @@ def ai_member_style(ctx: Ctx) -> None:
         ctx.expect(len(chat.requests) - since, 2, "主模型呼叫 tool 後再回覆的請求數")
         ctx.expect(_leaks(chat, since), [], "另一位成員的請求含有本人的相處方式或事實")
 
-        ctx.step("本人在另一個伺服器，不套用也查不到")
+        ctx.step("本人在另一個伺服器，問起拿得到事實，相處方式不套用")
         since = len(chat.requests)
         chat.say(MEMBER, "你都怎麼叫我？", guild=OTHER_GUILD_ID, channel=OTHER_CHANNEL)
         ctx.expect(len(chat.requests) - since, 2, "主模型呼叫 tool 後再回覆的請求數")
-        ctx.expect(_leaks(chat, since), [], "另一個伺服器的請求含有相處方式")
+        ctx.expect(_leaks(chat, since), [FACT], "另一個伺服器的請求只該有本人的事實")
         chat.tool_calls = []
 
         ctx.step("/memory view 只有本人看得到，別人刪不掉")
