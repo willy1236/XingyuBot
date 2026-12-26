@@ -27,7 +27,7 @@ from sentry_bootstrap import ai_entry, capture_exception_safe
 from starlib.ai_chat import config_version, log, memory
 from starlib.ai_chat.model import MEMORY_MODEL_NAME, Call, classify_failure, memory_model, model_settings, run_agent
 from starlib.ai_chat.style import spellings
-from starlib.database import AIConfigVersion, AIMessageLog, AIMessagePerson, AITopic, sqldb
+from starlib.database import AIConfigVersion, AIMessageLog, AIMessagePerson, AITopic, AITopicMember, sqldb
 from starlib.threads import off_loop
 from starlib.utils import nowtz
 
@@ -224,9 +224,11 @@ def _create_topic(session: Session, group: list[AIMessageLog]) -> None:
     )
     session.add(topic)
     session.flush()
-    session.execute(
-        update(AIMessageLog).where(col(AIMessageLog.id).in_([r.id for r in group])).values(topic_id=topic.id)
-    )
+    ids = [r.id for r in group]
+    session.execute(update(AIMessageLog).where(col(AIMessageLog.id).in_(ids)).values(topic_id=topic.id))
+    pointed = session.exec(select(AIMessagePerson.user_id).where(col(AIMessagePerson.log_id).in_(ids)))
+    for user_id in {r.trigger_author_id for r in group} | set(pointed):
+        session.add(AITopicMember(topic_id=topic.id, user_id=user_id))
 
 
 # ── 分析 ──────────────────────────────────────────────────

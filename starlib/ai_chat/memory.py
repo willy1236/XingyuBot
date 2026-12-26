@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum, auto
+from typing import NamedTuple
 
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func
@@ -22,7 +23,7 @@ from sqlmodel import Session, col, select
 
 from starlib.ai_chat import member_style, quota
 from starlib.ai_chat.style import Change, Style
-from starlib.database import AIMemory, AIMemoryPref, sqldb
+from starlib.database import AIMemory, AIMemoryPref, AIMessageLog, AIMessagePerson, AITopicMember, sqldb
 from starlib.utils import nowtz
 
 #: 每位成員最多保留的記憶條數，超過時刪最舊的
@@ -179,6 +180,54 @@ def read(user_id: int, guild_id: int, use: Use) -> Profile | None:
 def names(guild_id: int) -> dict[int, str]:
     """成員在本伺服器約好的稱呼，給指向與遮蔽用；關閉記憶的成員也列出（別人的訊息可能提到）。查 DB。"""
     return member_style.addresses(sqldb.session, guild_id)
+
+
+class Mention(NamedTuple):
+    log_id: int
+    part: str
+    start: int
+    length: int
+
+
+@dataclass(frozen=True)
+class PersonData:
+    # 這個人的資料
+    memories: list[AIMemory]
+    styles: list[member_style.Item]
+    #: 他說的對話
+    said: list[AIMessageLog]
+    # 提到他：別人的紀錄裡指到他的位置，只有 ID 與位置，沒有文字
+    mentions: list[Mention]
+    # 含他的話題：他發話或被提到
+    topic_ids: list[int]
+
+
+def all_about(user_id: int) -> PersonData:
+    """資料庫裡跟這位成員有關的資料。查 DB。"""
+    session = sqldb.session
+    pointed = session.exec(
+        select(AIMessagePerson)
+        .join(AIMessageLog, col(AIMessageLog.id) == col(AIMessagePerson.log_id))
+        .where(AIMessagePerson.user_id == user_id, AIMessageLog.trigger_author_id != user_id)
+        .order_by(col(AIMessagePerson.log_id), col(AIMessagePerson.part), col(AIMessagePerson.start))
+    )
+    return PersonData(
+        memories=list_for(user_id),
+        styles=styles_of(user_id),
+        said=list(
+            session.exec(
+                select(AIMessageLog).where(AIMessageLog.trigger_author_id == user_id).order_by(col(AIMessageLog.id))
+            )
+        ),
+        mentions=[Mention(p.log_id, p.part, p.start, p.length) for p in pointed],
+        topic_ids=list(
+            session.exec(
+                select(AITopicMember.topic_id)
+                .where(AITopicMember.user_id == user_id)
+                .order_by(col(AITopicMember.topic_id))
+            )
+        ),
+    )
 
 
 # ── 成員自己管理與營運查看 ─────────────────────────────────

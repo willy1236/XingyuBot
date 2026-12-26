@@ -720,6 +720,18 @@ class AITopic(AIChatSchema, table=True):
     analyzed_at: datetime | None = Field(default=None, sa_column=Column(TIMESTAMP(True, 0)))
 
 
+class AITopicMember(AIChatSchema, table=True):
+    """話題裡有哪些成員：發話的與被提到的。"""
+
+    __tablename__ = "ai_topic_member"
+    __table_args__ = (Index("ix_ai_topic_member_user_id", "user_id"), {**AIChatSchema.__table_args__})
+
+    topic_id: int = Field(
+        sa_column=Column(BigInteger, ForeignKey("ai_chat.ai_topic.id", ondelete="CASCADE"), primary_key=True)
+    )
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True))
+
+
 class AIConfigVersion(AIChatSchema, table=True):
     """回覆用過的設定版本與內容快照；不清除。"""
 

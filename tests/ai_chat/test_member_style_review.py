@@ -14,7 +14,7 @@ from sqlalchemy import text
 
 from starlib import sqldb
 from starlib.ai_chat import extraction as extractor
-from starlib.ai_chat import log, member_style, memory
+from starlib.ai_chat import log, member_style, memory, topics
 from starlib.utils import nowtz
 from tests.ai_chat.analytics import Clock
 from tests.ai_chat.fakes import next_guild_id, next_id, patch_seam, remember
@@ -219,6 +219,66 @@ def test_given_an_address_extracted_from_the_message_when_cleared_before_analysi
     prompt, summary = analyze()
     assert "以後叫我" in prompt
     assert OLD not in prompt and OLD not in summary, (prompt, summary)
+
+
+def test_given_two_members_talked_when_one_is_looked_up_and_cleared_then_the_other_is_untouched(
+    bot,
+    scene,
+    real_memory,
+    real_log,
+    analyze,  # noqa: F811
+):
+    """對話 → 指向列 → 話題 → 撈 A → A 清除 → B 的話不變 → 到期刪除。"""
+    a, b, guild, star = next_id(), next_id(), scene.guild.id, bot.user.id
+    real_memory.extend([a, b])
+    release(memory.add_style, a, guild, "address", "阿甲乙")
+
+    def say(author: int, content: str) -> None:
+        release(
+            log.record_exchange,
+            log.Exchange(
+                guild_id=guild,
+                channel_id=scene.channel.id,
+                kind="reply",
+                trigger_message_id=next_id(),
+                trigger_author_id=author,
+                trigger_content=content,
+                trigger_at=nowtz(),
+                reply_message_id=next_id(),
+                reply_content="好",
+                outcome="replied",
+                guild_addresses=memory.names(guild),
+                bot_id=star,
+            ),
+        )
+
+    say(a, f"<@{star}> 早安")
+    say(b, f"<@{star}> <@{a}> 跟阿甲乙去哪")
+    analyze()
+
+    mine, theirs = release(memory.all_about, a), release(memory.all_about, b)
+    assert [row.trigger_author_id for row in mine.said] == [a]
+    assert [i.text for i in mine.styles] == ["阿甲乙"]
+    [theirs_row] = theirs.said
+    mentioned = [theirs_row.trigger_content[m.start : m.start + m.length] for m in mine.mentions]
+    assert mentioned == [f"<@{a}>", "阿甲乙"]
+    assert {m.log_id for m in mine.mentions} == {theirs_row.id}
+    assert len(mine.topic_ids) == 1 and mine.topic_ids == theirs.topic_ids
+    # 星羽自己不算話題成員，也沒有指向列
+    assert release(memory.all_about, star).topic_ids == release(memory.all_about, star).mentions == []
+
+    release(memory.delete_all, a)
+    cleared = release(memory.all_about, a)
+    assert (cleared.styles, cleared.mentions, cleared.topic_ids) == ([], mine.mentions, mine.topic_ids)
+    assert [row.trigger_content for row in release(memory.all_about, b).said] == [theirs_row.trigger_content]
+
+    with sqldb.engine.begin() as conn:
+        conn.execute(text("UPDATE ai_chat.ai_message_log SET at = now() - interval '60 days'"))
+        conn.execute(text("UPDATE ai_chat.ai_topic SET ended_at = now() - interval '200 days'"))
+    release(log.purge_expired)
+    release(topics.purge_expired)
+    gone = release(memory.all_about, a)
+    assert (gone.said, gone.mentions, gone.topic_ids) == ([], [], [])
 
 
 @pytest.fixture

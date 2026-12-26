@@ -95,6 +95,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
             kind="reply",
             trigger_message_id=message.id,
             trigger_author_id=author.id,
+            bot_id=bot.user.id,
             trigger_content=message.content,
             trigger_at=message.created_at,
             reply_message_id=reply.id if reply is not None else None,

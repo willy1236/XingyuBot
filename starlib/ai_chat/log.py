@@ -53,6 +53,8 @@ class Exchange:
     own_addresses: frozenset[str] = frozenset()
     #: 開始處理時本伺服器每位成員的稱呼；原文提到的記下位置
     guild_addresses: Mapping[int, str] = field(default_factory=dict)
+    #: 星羽自己；提到她不記位置
+    bot_id: int | None = None
 
 
 def _cutoff() -> datetime:
@@ -90,14 +92,14 @@ def record_exchange(ex: Exchange) -> None:
         names = dict.fromkeys(ex.own_addresses, ex.trigger_author_id)
         for user_id, address in ex.guild_addresses.items():
             names.setdefault(address, user_id)
-        _point(session, row, names)
+        _point(session, row, names, skip=ex.bot_id)
         session.commit()
     except BaseException:
         session.rollback()
         raise
 
 
-def _point(session: Session, row: AIMessageLog, names: Mapping[str, int]) -> None:
+def _point(session: Session, row: AIMessageLog, names: Mapping[str, int], *, skip: int | None = None) -> None:
     """記下 `row` 的原文在哪裡指到哪位成員：mention 看 ID，`names` 的名稱看文字。只存 ID 與位置。"""
     values = []
     for part, content in (("trigger", row.trigger_content), ("reply", row.reply_content)):
@@ -109,7 +111,7 @@ def _point(session: Session, row: AIMessageLog, names: Mapping[str, int]) -> Non
             {"log_id": row.id, "part": part, "start": start, "length": length, "user_id": user_id}
             for start, length, user_id in spans
             # 手打的假 mention 可能超出 bigint，寫不進去會讓整筆紀錄消失
-            if user_id <= _BIGINT_MAX
+            if user_id <= _BIGINT_MAX and user_id != skip
         ]
     if values:
         session.execute(pg_insert(AIMessagePerson).values(values).on_conflict_do_nothing())
