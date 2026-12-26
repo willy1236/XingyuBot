@@ -239,7 +239,7 @@ def test_mentions_and_member_names_are_replaced(env):
     assert "王大明" not in summary and "阿華" not in summary and "<@" not in summary
 
 
-def test_agreed_address_of_a_topic_member_is_replaced(env):
+def test_agreed_address_of_a_topic_member_is_replaced(env, real_memory):
     remember(env.user, env.guild, address="阿哲大王")
     env.log(60, content="阿哲大王明天去", reply="好的阿哲大王")
     env.analyzer.result = {**RESULT, "summary": "阿哲大王問行程"}
