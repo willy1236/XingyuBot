@@ -26,7 +26,7 @@ from typing import Any
 from aiohttp import WSMsgType, web
 from discord import Permissions, SlashCommand, UserCommand
 from discord.http import HTTPClient, Route
-from discord.utils import MISSING
+from discord.utils import MISSING, time_snowflake, utcnow
 
 from e2e.fakes import BOT_ID, GuildSpec, MemberSpec
 
@@ -382,7 +382,8 @@ class FakeDiscord:
 
     # ---- 假 REST ----
     def _snowflake(self) -> str:
-        self._next_id += 1
+        # py-cord 由 ID 推得 `created_at`，產品拿它比先後；所以 ID 帶現在時間，同一毫秒內遞增
+        self._next_id = max(self._next_id + 1, time_snowflake(utcnow()))
         return str(self._next_id)
 
     def _message(self, channel_id: str, body: dict | None, guild_id: str | None = None) -> dict:
@@ -628,6 +629,16 @@ class FakeDiscord:
     def _run(self, coro, timeout: float = REPLY_TIMEOUT + 5):
         assert self._loop is not None
         return asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout)
+
+    def run(self, coro) -> Any:
+        """在 bot 的 event loop 上跑 coroutine 並等結果；用來等 bot 開出的背景工作。"""
+        return self._run(coro)
+
+    def autocomplete(
+        self, guild_id: int, user_id: int, name: str, option: str, typed: str = ""
+    ) -> list[tuple[str, str]]:
+        """使用者在指令 `name` 的 `option` 欄打字時看到的選項，(顯示名稱, 值)。"""
+        return self._run(self._autocomplete(guild_id, user_id, name, option, typed))
 
     def sent_messages(self, channel_id: int | None = None) -> list[RestCall]:
         """bot 發出的訊息（POST /channels/{id}/messages），可只看某個頻道。"""
@@ -934,6 +945,19 @@ class FakeDiscord:
         if user_ids := [value.id for value in options.values() if isinstance(value, UserOption)]:
             data["resolved"] = self._resolved_users(guild_id, user_ids)
         return await self._await_reply(self._interaction(guild_id, channel_id, user_id, 2, data))
+
+    async def _autocomplete(
+        self, guild_id: int, user_id: int, name: str, option: str, typed: str
+    ) -> list[tuple[str, str]]:
+        words = name.split()
+        channel_id = self._guild(guild_id).channels[0].id
+        data = self._command_data(words[0], guild_id, SlashCommand.type)
+        leaf: list[dict] = [{**_option(option, typed), "focused": True}]
+        for depth in range(len(words) - 1, 0, -1):
+            leaf = [{"name": words[depth], "type": 1 if depth == len(words) - 1 else 2, "options": leaf}]
+        data["options"] = leaf
+        reply = await self._await_reply(self._interaction(guild_id, channel_id, user_id, 4, data))
+        return [(choice["name"], choice["value"]) for choice in reply.raw["data"]["choices"]]
 
     async def _user_command(self, name: str, guild_id: int, channel_id: int, invoker_id: int, target_id: int) -> Reply:
         data = self._command_data(name, guild_id, UserCommand.type)
