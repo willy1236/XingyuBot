@@ -2,6 +2,7 @@ import discord
 from discord.commands import SlashCommandGroup
 from discord.ext import commands
 
+from sentry_bootstrap import ai_entry
 from starlib import ChoiceList
 from starlib.ai_chat import access
 from starlib.ai_chat import persona as ai_persona
@@ -44,6 +45,7 @@ class AIChat(Cog_Extension):
     @persona_cmd.command(
         description="查看本伺服器的人格補充說明", name_localizations=ChoiceList.name("ai_persona_view")
     )
+    @ai_entry
     async def view(self, ctx: discord.ApplicationContext):
         if reason := await _deny_reason(ctx):
             await ctx.respond(reason, ephemeral=True)
@@ -57,6 +59,7 @@ class AIChat(Cog_Extension):
     @persona_cmd.command(
         description="設定本伺服器的人格補充說明（覆寫原本的內容）", name_localizations=ChoiceList.name("ai_persona_set")
     )
+    @ai_entry
     async def set(
         self,
         ctx: discord.ApplicationContext,
@@ -75,6 +78,7 @@ class AIChat(Cog_Extension):
     @persona_cmd.command(
         description="清除本伺服器的人格補充說明", name_localizations=ChoiceList.name("ai_persona_clear")
     )
+    @ai_entry
     async def clear(self, ctx: discord.ApplicationContext):
         if reason := await _deny_reason(ctx):
             await ctx.respond(reason, ephemeral=True)

@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
 
+from sentry_bootstrap import ai_entry
 from starlib.ai_chat import member_style, quota
 from starlib.ai_chat.model import memory_model, model_settings
 from starlib.database import AIMemory, AIMemoryPref, sqldb
@@ -111,6 +112,7 @@ async def _off_loop[R](fn: Callable[..., R], *args) -> R:
 # ── 抽取 ──────────────────────────────────────────────────
 
 
+@ai_entry
 async def extract(
     speaker_id: int,
     guild_id: int,
@@ -309,11 +311,26 @@ def as_data(memories: list[str]) -> str:
     return "\n".join([DATA_NOTICE, *(f"- {json.dumps(m, ensure_ascii=False)}" for m in memories)])
 
 
-def style_for(speaker_id: int, guild_id: int) -> str | None:
+class StyleSection(str):
+    """prompt 的相處方式段落，附上組出它的那份資料裡的稱呼。
+
+    稱呼要和段落出自同一次讀取：分兩次查的話，中間改名會讓實際用到的稱呼沒被記下。
+    """
+
+    address: str | None
+
+
+def style_for(speaker_id: int, guild_id: int) -> StyleSection | None:
     """要放進 system prompt 的相處方式段落：只有發話者本人、本伺服器的；沒有或已關閉記憶時回 None。查 DB。"""
     if is_disabled(speaker_id):
         return None
-    return member_style.render(member_style.read(sqldb.session, speaker_id, guild_id))
+    style = member_style.read(sqldb.session, speaker_id, guild_id)
+    rendered = member_style.render(style)
+    if rendered is None:
+        return None
+    section = StyleSection(rendered)
+    section.address = style.address
+    return section
 
 
 def addresses_in_guild(user_ids: list[int], guild_id: int) -> dict[int, str]:

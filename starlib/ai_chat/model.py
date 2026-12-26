@@ -28,6 +28,7 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.models.google import GoogleModel, GoogleModelSettings
 from pydantic_ai.providers.google import GoogleProvider
 
+from sentry_bootstrap import require_ai_context
 from starlib.database import APIType, sqldb
 
 # 免費方案每日額度：3.5 Flash Lite 500 次，其他 Flash 只有 20 次
@@ -50,11 +51,13 @@ _models: dict[str, GoogleModel] = {}
 
 def chat_model() -> GoogleModel:
     """第一次呼叫才讀 key 建立，之後回同一個物件；import 時不查 DB。會讀 DB，第一次要在 thread 或 bot 啟動前呼叫。"""
+    require_ai_context()
     return _cached(MODEL_NAME, GoogleModelSettings(timeout=CHAT_TIMEOUT_SECONDS))
 
 
 def memory_model() -> GoogleModel:
     """記憶抽取用的模型，與主回覆同一把 key；建立規則同 `chat_model()`。"""
+    require_ai_context()
     return _cached(MEMORY_MODEL_NAME)
 
 

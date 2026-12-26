@@ -12,26 +12,48 @@ import warnings
 
 import structlog
 
-from sentry_bootstrap import format_private_exception, init_sentry
+from sentry_bootstrap import format_private_exception, init_sentry, is_ai_private
+
+
+def _exception_in(exc_info) -> BaseException | None:
+    if not exc_info:
+        return None
+    if isinstance(exc_info, BaseException):
+        return exc_info
+    return (exc_info if isinstance(exc_info, tuple) else sys.exc_info())[1]
 
 
 def format_exc_info(logger, method_name: str, event_dict):
-    """同 structlog 的 `format_exc_info`，但 AI 對話路徑的例外只留呼叫位置與類別。"""
-    exc_info = event_dict.get("exc_info")
-    if exc_info:
-        if isinstance(exc_info, BaseException):
-            exc = exc_info
-        else:
-            exc = (exc_info if isinstance(exc_info, tuple) else sys.exc_info())[1]
-        redacted = None if exc is None else format_private_exception(exc)
-        if redacted is not None:
-            del event_dict["exc_info"]
-            event_dict["exception"] = redacted
-            return event_dict
-    return structlog.processors.format_exc_info(logger, method_name, event_dict)
+    """同 structlog 的 `format_exc_info`；AI 對話情境的紀錄只留訊息首行、數字欄位、呼叫位置與例外類別。"""
+    exc = _exception_in(event_dict.get("exc_info"))
+    if not is_ai_private(exc):
+        return structlog.processors.format_exc_info(logger, method_name, event_dict)
+    record = event_dict.get("_record")
+    kept = {
+        key: value
+        for key, value in event_dict.items()
+        if key in {"level", "logger", "timestamp", "_record", "_from_structlog"}
+        or isinstance(value, int | float | None)
+    }
+    kept.pop("exc_info", None)
+    # 用樣板而不是組好的訊息：參數可能帶原文
+    kept["event"] = str(record.msg if record is not None else event_dict.get("event")).split("\n", 1)[0]
+    if exc is not None:
+        kept["exception"] = format_private_exception(exc)
+    return kept
 
 
-def _setup_logging() -> None:
+class _RedactTraceback(logging.Filter):
+    """給自帶 handler、不經 structlog 的 logger：`Formatter` 會沿用先填好的 `exc_text`。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = _exception_in(record.exc_info)
+        if exc is not None and is_ai_private(exc):
+            record.exc_text = format_private_exception(exc)
+        return True
+
+
+def log_formatter() -> structlog.stdlib.ProcessorFormatter:
     shared_processors = [
         structlog.contextvars.merge_contextvars,  # 合併上下文變數
         structlog.processors.add_log_level,  # 加入日誌等級 (info, warn 等)
@@ -40,13 +62,18 @@ def _setup_logging() -> None:
         structlog.processors.TimeStamper(fmt="%Y-%m-%dT%H:%M:%S.%f%z", utc=False),  # 加入 ISO 時間戳記
         format_exc_info,  # 格式化異常資訊
     ]
-    formatter = structlog.stdlib.ProcessorFormatter(
+    return structlog.stdlib.ProcessorFormatter(
         foreign_pre_chain=shared_processors,
         processor=structlog.dev.ConsoleRenderer(colors=True),
     )
+
+
+def _setup_logging() -> None:
     handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(formatter)
+    handler.setFormatter(log_formatter())
     logging.basicConfig(handlers=[handler], level=logging.ERROR)
+    # uvicorn 的錯誤 logger 有自己的 handler、不往上傳
+    logging.getLogger("uvicorn.error").addFilter(_RedactTraceback())
 
 
 def setup_runtime(service: str) -> None:

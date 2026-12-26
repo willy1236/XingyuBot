@@ -7,6 +7,7 @@
 import discord
 from discord.commands import SlashCommandGroup
 
+from sentry_bootstrap import ai_entry
 from starlib import ChoiceList
 from starlib.ai_chat import memory as ai_memory
 from starlib.ai_chat import notices
@@ -37,6 +38,7 @@ def _style_text(item: Item) -> str:
     return f"{_STYLE_LABELS[item.kind]}：{item.text}"
 
 
+@ai_entry
 async def _memory_autocomplete(ctx: discord.AutocompleteContext) -> list[discord.OptionChoice]:
     typed = (ctx.value or "").lower()
     user_id = ctx.interaction.user.id
@@ -78,6 +80,7 @@ class Memory(Cog_Extension):
         return f"- 相處方式・{_style_text(item)}（來源：{_source_name(self.bot, item.guild_id)}{owner}）"
 
     @memory_cmd.command(description="查看 AI 記得的關於你的事", name_localizations=ChoiceList.name("memory_view"))
+    @ai_entry
     async def view(self, ctx: discord.ApplicationContext):
         styles = await off_loop(ai_memory.styles_of, ctx.author.id)
         rows = await off_loop(ai_memory.list_for, ctx.author.id)
@@ -95,6 +98,7 @@ class Memory(Cog_Extension):
             await ctx.followup.send(embed=embed, ephemeral=True)
 
     @memory_cmd.command(description="刪除一條記憶", name_localizations=ChoiceList.name("memory_delete"))
+    @ai_entry
     async def delete(
         self,
         ctx: discord.ApplicationContext,
@@ -108,6 +112,7 @@ class Memory(Cog_Extension):
         await ctx.respond("已刪除這條記憶" if deleted else NOT_FOUND, ephemeral=True)
 
     @memory_cmd.command(description="刪除全部記憶", name_localizations=ChoiceList.name("memory_clear"))
+    @ai_entry
     async def clear(self, ctx: discord.ApplicationContext):
         user_id = ctx.author.id
         if not (await off_loop(ai_memory.list_for, user_id) or await off_loop(ai_memory.styles_of, user_id)):
@@ -125,6 +130,7 @@ class Memory(Cog_Extension):
     @memory_cmd.command(
         description="不再記新的事、不使用已記得的事，對話也不納入分析", name_localizations=ChoiceList.name("memory_off")
     )
+    @ai_entry
     async def off(self, ctx: discord.ApplicationContext):
         await off_loop(ai_memory.set_disabled, ctx.author.id, True)
         await ctx.respond(
@@ -132,6 +138,7 @@ class Memory(Cog_Extension):
         )
 
     @memory_cmd.command(description="恢復記憶功能", name_localizations=ChoiceList.name("memory_on"))
+    @ai_entry
     async def on(self, ctx: discord.ApplicationContext):
         await off_loop(ai_memory.set_disabled, ctx.author.id, False)
         await ctx.respond("已開啟記憶", ephemeral=True)

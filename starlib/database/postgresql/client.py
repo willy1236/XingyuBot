@@ -36,6 +36,13 @@ from .rpg import *
 log = logging.getLogger(__name__)
 
 
+def _log_db_error(action: str, exc: BaseException) -> None:
+    """只記錯誤種類與限制名稱：例外訊息附 SQL 參數與資料庫回的原文。完整例外照原樣往外丟，由呼叫端記錄。"""
+    orig = getattr(exc, "orig", None)
+    constraint = getattr(getattr(orig, "diag", None), "constraint_name", None)
+    log.error("%s: %s constraint=%s", action, type(orig or exc).__name__, constraint)
+
+
 T = TypeVar("T")
 P = ParamSpec("P")
 
@@ -146,8 +153,8 @@ class BaseRepository:
         session.expire_on_commit = False
         try:
             session.commit()
-        except SQLAlchemyError:
-            log.exception("SQL: failed to end read transaction")
+        except SQLAlchemyError as e:
+            _log_db_error("SQL: failed to end read transaction", e)
             session.rollback()
         finally:
             session.expire_on_commit = expire_on_commit
@@ -175,8 +182,8 @@ class BaseRepository:
     def commit(self):
         try:
             self.session.commit()
-        except SQLAlchemyError:
-            log.exception("SQLAlchemy Commit Error")
+        except SQLAlchemyError as e:
+            _log_db_error("SQLAlchemy Commit Error", e)
             self.session.rollback()
             raise
 
@@ -210,7 +217,7 @@ class BaseRepository:
             self.session.add(db_obj)
             self.session.commit()
         except SQLAlchemyError as e:
-            log.exception("SQLAlchemy Add Error", extra={"error": str(e)})
+            _log_db_error("SQLAlchemy Add Error", e)
             self.session.rollback()
             raise
 
@@ -221,7 +228,7 @@ class BaseRepository:
                     self.session.add(db_obj)
                 self.session.commit()
             except SQLAlchemyError as e:
-                log.exception("SQLAlchemy Batch Add Error", extra={"error": str(e)})
+                _log_db_error("SQLAlchemy Batch Add Error", e)
                 self.session.rollback()
                 raise
 
@@ -231,7 +238,7 @@ class BaseRepository:
             self.session.commit()
             return obj
         except SQLAlchemyError as e:
-            log.exception("SQLAlchemy Merge Error", extra={"error": str(e)})
+            _log_db_error("SQLAlchemy Merge Error", e)
             self.session.rollback()
             raise
 
@@ -244,7 +251,7 @@ class BaseRepository:
                 self.session.commit()
                 return lst
             except SQLAlchemyError as e:
-                log.exception("SQLAlchemy Batch Merge Error", extra={"error": str(e)})
+                _log_db_error("SQLAlchemy Batch Merge Error", e)
                 self.session.rollback()
                 raise
 
@@ -253,7 +260,7 @@ class BaseRepository:
             self.session.delete(db_obj)
             self.session.commit()
         except SQLAlchemyError as e:
-            log.exception("SQLAlchemy Delete Error", extra={"error": str(e)})
+            _log_db_error("SQLAlchemy Delete Error", e)
             self.session.rollback()
             raise
 

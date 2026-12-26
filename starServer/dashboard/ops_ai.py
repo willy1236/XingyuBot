@@ -24,6 +24,7 @@ import discord
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
+from sentry_bootstrap import ai_request
 from starlib import sclient, sqldb
 from starlib.ai_chat import access
 from starlib.database import AIBlockedUser
@@ -34,7 +35,7 @@ from .errors import DashboardError
 from .ops import require_bot_owner
 from .ops_discord import _parse_id
 
-router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(require_bot_owner)])
+router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(ai_request), Depends(require_bot_owner)])
 
 NOTE_MAX = 200
 # `_parse_id` 放行到 2^64-1，但 `ai_blocked_user.user_id` 是 signed bigint

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import threading
 import time
@@ -135,7 +136,7 @@ def _add_limited_later(day: date, guild_id: int, user_id: int) -> None:
     except RuntimeError:
         _add_limited(day, guild_id, user_id)
         return
-    loop.run_in_executor(None, _add_limited, day, guild_id, user_id)
+    loop.run_in_executor(None, contextvars.copy_context().run, _add_limited, day, guild_id, user_id)
 
 
 def _add_limited(day: date, guild_id: int, user_id: int) -> None:

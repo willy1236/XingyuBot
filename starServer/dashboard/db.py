@@ -6,6 +6,7 @@ sqldb 是 thread-local 的 scoped_session，讀完不 commit 會一直佔住連�
 """
 
 import asyncio
+import contextvars
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -53,7 +54,8 @@ def _run[T](fn: Callable[[], T]) -> T:
 
 async def run_db[T](fn: Callable[[], T]) -> T:
     """在後台專屬 executor 跑同步的 DB 函式，結束後釋放該 thread 的 session。"""
-    return await asyncio.get_running_loop().run_in_executor(_executor, _run, fn)
+    # run_in_executor 不帶 contextvars
+    return await asyncio.get_running_loop().run_in_executor(_executor, contextvars.copy_context().run, _run, fn)
 
 
 def executor_stats() -> ExecutorStats:

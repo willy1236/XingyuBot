@@ -3,20 +3,31 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
+import io
 import json
+import logging
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 import sentry_sdk
 from pydantic_ai.exceptions import ModelHTTPError, ModelUnavailableError
 from pydantic_ai.models.function import FunctionModel
 from sentry_sdk.integrations.logging import LoggingIntegration
-from sentry_sdk.utils import event_from_exception
+from sqlalchemy.exc import SQLAlchemyError
 
 import bootstrap
 import sentry_bootstrap
+import starServer.dashboard
 from starDiscord.ai_chat import pipeline
-from starlib.ai_chat import memory
+from starDiscord.ai_chat.proposal import ProposalView
+from starDiscord.cmds.ai_chat import AIChat
+from starDiscord.cmds.memory import Memory, _memory_autocomplete
+from starlib import sqldb
+from starlib.ai_chat import memory, safety_events
+from starlib.ai_chat.safety_events import BlockedEvent
+from starServer.dashboard.db import run_db
 from tests.ai_chat.fakes import next_guild_id, next_id, remember
 from tests.ai_chat.test_memory import handle, persona_file, scene, trigger, user  # noqa: F401  (fixtures)
 
@@ -108,31 +119,67 @@ def test_given_the_reply_model_fails_when_reported_then_the_event_has_no_prompt_
     assert_clean(events)
 
 
-def chained_failure() -> BaseException:
-    """在 AI 模組的堆疊裡丟出、訊息與例外鏈都帶原文的例外。"""
-    code = "def boom():\n    try:\n        raise KeyError(secret)\n    except KeyError:\n        raise RuntimeError(secret)\n"
-    scope = {"__name__": "starlib.ai_chat.fake", "secret": ECHO}
-    exec(code, scope)  # noqa: S102
+def test_given_a_db_write_fails_when_reported_then_neither_events_nor_local_output_have_the_text(events):
+    """第一筆事件來自共用 DB 層，早於呼叫端；之後呼叫端在情境外記同一個例外鏈。"""
+    output = io.StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(bootstrap.log_formatter())
+    logging.getLogger().addHandler(handler)
+    # bigint 溢位讓寫入在 DB 失敗，SQLAlchemy 的例外訊息附上整組參數
+    blocked = BlockedEvent(
+        guild_id=2**64, channel_id=1, user_id=1, kind="reply", trigger_message_id=1, context=SAID, detail=ECHO
+    )
     try:
-        scope["boom"]()
-    except RuntimeError as exc:
-        return exc
-    raise AssertionError("沒有丟出例外")
+        with pytest.raises(SQLAlchemyError):
+            safety_events.record(blocked)
+        assert_clean(events)
+
+        try:
+            with sentry_bootstrap.ai_context():
+                try:
+                    safety_events.record(blocked)
+                except SQLAlchemyError as exc:
+                    raise RuntimeError(ECHO) from exc
+        except RuntimeError:
+            logging.getLogger("uvicorn_like_caller").exception("寫入失敗")
+    finally:
+        logging.getLogger().removeHandler(handler)
+        sqldb.release_session()
+
+    assert_clean(events)
+    assert "DataError" in output.getvalue() and "RuntimeError" in output.getvalue()
+    assert not [secret for secret in SECRETS if secret in output.getvalue()]
 
 
-def test_given_a_chained_ai_exception_when_reported_then_no_value_in_the_chain_is_sent():
-    event, hint = event_from_exception(chained_failure())
+def commands_of(cog: type) -> list:
+    pending, leaves = list(cog.__cog_commands__), []
+    while pending:
+        command = pending.pop()
+        children = getattr(command, "subcommands", None)
+        if children is None:
+            leaves.append(command)
+        else:
+            pending.extend(children)
+    return leaves
 
-    sent = sentry_bootstrap.before_send(event, hint)
 
-    assert len(sent["exception"]["values"]) == 2
-    assert_clean([sent])
+def test_given_the_ai_entries_without_a_model_call_then_each_marks_the_context():
+    """會呼叫模型的入口漏標時模型工廠直接報錯；指令、按鈕與後台 API 不呼叫模型，靠這裡檢查。"""
+    commands = [*commands_of(Memory), *commands_of(AIChat)]
+    callbacks = [c.callback for c in commands]
+    callbacks += [_memory_autocomplete, ProposalView.confirm, ProposalView.cancel]
+    assert len(commands) >= 8
+    assert not [f.__qualname__ for f in callbacks if not getattr(f, "__ai_entry__", False)]
 
+    routers = [
+        importlib.import_module(f"starServer.dashboard.{path.stem}").router
+        for path in Path(starServer.dashboard.__path__[0]).glob("ops_ai*.py")
+    ]
+    assert routers
+    assert all(sentry_bootstrap.ai_request in [d.dependency for d in r.dependencies] for r in routers)
 
-def test_given_an_ai_exception_when_logged_locally_then_only_locations_and_types_remain():
-    exc = chained_failure()
+    async def in_dashboard_executor() -> None:
+        with sentry_bootstrap.ai_context():
+            await run_db(sentry_bootstrap.require_ai_context)
 
-    rendered = bootstrap.format_exc_info(None, "warning", {"event": "x", "exc_info": exc})["exception"]
-
-    assert "KeyError" in rendered and "RuntimeError" in rendered and "boom" in rendered
-    assert ECHO not in rendered
+    asyncio.run(in_dashboard_executor())

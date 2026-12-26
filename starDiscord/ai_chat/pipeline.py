@@ -19,7 +19,7 @@ from pydantic_ai.exceptions import ModelUnavailableError, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, RetryPromptPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 
-from sentry_bootstrap import capture_exception_safe
+from sentry_bootstrap import ai_entry, capture_exception_safe
 from starDiscord.bot import DiscordBot
 from starlib.ai_chat import access, log, memory, notices, quota, scheduled, tool_trace
 from starlib.ai_chat.model import FailureKind, chat_model, classify_failure, model_settings
@@ -53,6 +53,7 @@ class Handling(Enum):
     RESPONDED = auto()
 
 
+@ai_entry
 async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
     started = time.monotonic()
     guild = message.guild

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, assert_never
 
 import discord
 
+from sentry_bootstrap import ai_entry
 from starDiscord.checks import is_mcserver_operator
 from starDiscord.setting_changes.errors import SettingConflict, SettingError, SettingExists
 from starDiscord.uiElement.base_view import BaseView
@@ -269,6 +270,7 @@ class ProposalView(BaseView):
         return False
 
     @discord.ui.button(label="確認", style=discord.ButtonStyle.success)
+    @ai_entry
     async def confirm(self, button: discord.ui.Button, interaction: discord.Interaction) -> None:
         if await self._already_decided(interaction):
             return
@@ -332,6 +334,7 @@ class ProposalView(BaseView):
             return False, APPLY_FAILED
 
     @discord.ui.button(label="取消", style=discord.ButtonStyle.secondary)
+    @ai_entry
     async def cancel(self, button: discord.ui.Button, interaction: discord.Interaction) -> None:
         if await self._already_decided(interaction):
             return

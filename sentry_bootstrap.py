@@ -1,9 +1,12 @@
 import asyncio
+import functools
 import logging
 import os
 import re
 import traceback
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -61,60 +64,112 @@ _SENTRY_INITIALIZED = False
 config_error: str | None = None
 
 
-# 這些模組的堆疊裡有對話原文、成員記憶、相處方式與 prompt：區域變數、例外訊息（SQL 參數、供應商錯誤本文）都不能帶出
-_PRIVATE_MODULES = (
-    "starlib.ai_chat",
-    "starDiscord.ai_chat",
-    "starDiscord.cmds.ai_chat",
-    "starDiscord.cmds.memory",
-    "starServer.dashboard.ops_ai",
-    "pydantic_ai",
-    "google.genai",
-)
+# ── AI 對話情境 ───────────────────────────────────────────
+# AI 對話路徑上的例外訊息、區域變數與 log 參數含對話原文、成員記憶、相處方式與 prompt。用途由入口標明，
+# 不從堆疊、logger 或 SDK 名稱推斷：同一個 DB 層與 SDK 也服務其他功能。contextvar 會跟著 task、
+# `asyncio.to_thread`、`off_loop`、`run_coroutine_threadsafe` 走；直接用 `run_in_executor` 要自己 `copy_context`。
+
+_ai_context: ContextVar[bool] = ContextVar("xingyu_ai_context", default=False)
+#: 離開情境後才被記錄的例外（指令錯誤處理、HTTP 框架）靠這個屬性認出來
+_PRIVATE_ATTR = "_xingyu_ai_private"
 _REDACTED = "[Filtered]"
 
 
-def _is_private_module(name: str | None) -> bool:
-    return name is not None and name.startswith(_PRIVATE_MODULES)
+@contextmanager
+def ai_context() -> Iterator[None]:
+    token = _ai_context.set(True)
+    try:
+        yield
+    except BaseException as exc:
+        _set_flag(exc, _PRIVATE_ATTR)
+        raise
+    finally:
+        _ai_context.reset(token)
 
 
-def format_private_exception(exc: BaseException) -> str | None:
-    """經過上述模組的例外改成只有呼叫位置與類別的文字（含例外鏈）；與它們無關時回 None。給本機 log 用。"""
+def ai_entry[**P, R](fn: Callable[P, Coroutine[Any, Any, R]]) -> Callable[P, Coroutine[Any, Any, R]]:
+    """AI 對話的 async 入口：整個呼叫在 `ai_context` 內。"""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        with ai_context():
+            return await fn(*args, **kwargs)
+
+    wrapper.__ai_entry__ = True  # type: ignore[attr-defined]
+    return wrapper
+
+
+async def ai_request() -> AsyncIterator[None]:
+    """AI 後台路由的 FastAPI 依賴。"""
+    with ai_context():
+        yield
+
+
+def require_ai_context() -> None:
+    """模型工廠呼叫：入口漏標時直接失敗，不讓對話原文走到沒有遮蔽的錯誤回報。"""
+    if not _ai_context.get():
+        raise RuntimeError("AI 入口沒有標情境：用 sentry_bootstrap 的 ai_entry、ai_context 或 ai_request")
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
     chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and current not in chain:
+    pending: list[BaseException | None] = [exc]
+    while pending:
+        current = pending.pop(0)
+        if current is None or current in chain:
+            continue
         chain.append(current)
-        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
-    if not any(
-        _is_private_module(f.f_globals.get("__name__")) for e in chain for f, _ in traceback.walk_tb(e.__traceback__)
-    ):
-        return None
+        pending.append(current.__cause__ or (None if current.__suppress_context__ else current.__context__))
+        pending.extend(getattr(current, "exceptions", ()))
+    return chain
+
+
+def is_ai_private(exc: BaseException | None) -> bool:
+    """目前在 AI 情境，或例外（含例外鏈）是從 AI 情境丟出來的。"""
+    return _ai_context.get() or (
+        exc is not None and any(getattr(e, _PRIVATE_ATTR, False) for e in _exception_chain(exc))
+    )
+
+
+def format_private_exception(exc: BaseException) -> str:
+    """只有呼叫位置與類別的 traceback 文字（含例外鏈）。"""
     parts = [
         "".join(["Traceback (most recent call last):\n", *traceback.extract_tb(e.__traceback__).format()])
         + f"{type(e).__module__}.{type(e).__qualname__}: {_REDACTED}"
-        for e in reversed(chain)
+        for e in reversed(_exception_chain(exc))
     ]
     return "\n\n".join(parts)
 
 
-def _redact_private(event: dict[str, Any]) -> None:
-    """事件經過上述模組時，拿掉所有堆疊的區域變數與例外訊息。就地修改。"""
+def _first_line(message: object) -> str:
+    return str(message).split("\n", 1)[0]
+
+
+def _redact_ai_event(event: dict[str, Any]) -> None:
+    """拿掉區域變數、例外訊息、log 參數、附加的字串與請求本文。就地修改。"""
     exceptions = (event.get("exception") or {}).get("values") or []
     threads = (event.get("threads") or {}).get("values") or []
     stacks = [item.get("stacktrace") or {} for item in (*exceptions, *threads)]
     stacks.append(event.get("stacktrace") or {})
-    frames = [frame for stack in stacks for frame in stack.get("frames") or []]
-    private = (
-        _is_private_module(event.get("logger"))
-        or any(_is_private_module(frame.get("module")) for frame in frames)
-        or any((e.get("mechanism") or {}).get("type") in _AI_SDK_MECHANISMS for e in exceptions)
-    )
-    if not private:
-        return
-    for frame in frames:
-        frame.pop("vars", None)
+    for stack in stacks:
+        for frame in stack.get("frames") or []:
+            frame.pop("vars", None)
     for item in exceptions:
         item["value"] = _REDACTED
+    if logentry := event.get("logentry"):
+        event["logentry"] = {"message": _first_line(logentry.get("message") or ""), "params": []}
+    if message := event.get("message"):
+        event["message"] = _first_line(message)
+    if extra := event.get("extra"):
+        event["extra"] = {k: v for k, v in extra.items() if isinstance(v, int | float | None)}
+    if request := event.get("request"):
+        request.pop("data", None)
+
+
+def before_breadcrumb(crumb: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
+    # 麵包屑會附在之後任何事件上，AI 情境裡的整筆不留
+    del hint
+    return None if _ai_context.get() else crumb
 
 
 def _project_root() -> Path:
@@ -245,7 +300,8 @@ def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] |
     # twitchAPI 聊天室重連失敗後會停止接收，由 TwitchBotThread 的 watchdog 重啟，不需另外回報
     if _is_twitch_chat_reconnect_failure(event):
         return None
-    _redact_private(event)
+    if is_ai_private(_exception_of(hint)):
+        _redact_ai_event(event)
     return _sanitize_data(event)
 
 
@@ -311,6 +367,7 @@ def init_sentry(service: str = "xingyubot") -> bool:
             send_default_pii=_read_bool("SENTRY_SEND_DEFAULT_PII", False),
             traces_sample_rate=_read_float("SENTRY_TRACES_SAMPLE_RATE", 0.0),
             before_send=before_send,
+            before_breadcrumb=before_breadcrumb,
             integrations=[
                 LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
                 AsyncioIntegration(),
@@ -380,7 +437,11 @@ def flush_safe(timeout: float = 2) -> None:
 
 
 def _mark_captured(exc: BaseException) -> None:
+    _set_flag(exc, _CAPTURED_ATTR)
+
+
+def _set_flag(exc: BaseException, name: str) -> None:
     try:
-        setattr(exc, _CAPTURED_ATTR, True)
+        setattr(exc, name, True)
     except AttributeError, TypeError:
         pass

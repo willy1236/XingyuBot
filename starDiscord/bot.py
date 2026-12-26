@@ -9,6 +9,7 @@ from pathlib import Path
 import discord
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from sentry_bootstrap import is_ai_private
 from starlib import BotEmbed, runtime, sqldb
 from starlib.database import APIType, NotifyChannelType, NotifyCommunityType
 from starlib.exceptions import FeatureNotConfiguredError
@@ -87,6 +88,10 @@ class DiscordBot(discord.Bot):
         # 事件監聽取用到未設定的外部服務：靜默略過，不回報
         if isinstance(sys.exc_info()[1], FeatureNotConfiguredError):
             log.debug("事件 %s 略過：功能未設定", event_method)
+            return
+        # py-cord 預設直接把 traceback 印到 stderr，含例外訊息
+        if is_ai_private(exc := sys.exc_info()[1]):
+            log.error("事件 %s 發生錯誤", event_method, exc_info=exc)
             return
         await super().on_error(event_method, *args, **kwargs)
 

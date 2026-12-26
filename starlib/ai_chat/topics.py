@@ -24,7 +24,7 @@ from pydantic_ai.models.google import GoogleModelSettings
 from sqlalchemy import ColumnElement, delete, func, update
 from sqlmodel import Session, col, select
 
-from sentry_bootstrap import capture_exception_safe
+from sentry_bootstrap import ai_entry, capture_exception_safe
 from starlib.ai_chat import config_version, log, memory
 from starlib.ai_chat.model import MEMORY_MODEL_NAME, classify_failure, memory_model, model_settings
 from starlib.database import AIConfigVersion, AIMessageLog, AITopic, sqldb
@@ -129,6 +129,7 @@ def analyzer_version() -> str:
     )
 
 
+@ai_entry
 async def run_once(names_of: NamesOf) -> None:
     """收攏到期的紀錄成話題，再分析最舊的一個到期話題。
 

@@ -24,6 +24,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
+from sentry_bootstrap import ai_request
 from starlib import sclient
 from starlib.ai_chat import memory
 from starlib.ai_chat.member_style import Item, ItemKind, Rejected
@@ -34,7 +35,7 @@ from .errors import DashboardError
 from .ops import require_bot_owner
 from .ops_discord import _parse_id
 
-router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(require_bot_owner)])
+router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(ai_request), Depends(require_bot_owner)])
 
 
 async def _guild_names(guild_ids: set[int]) -> dict[int, str]:

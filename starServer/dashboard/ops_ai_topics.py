@@ -19,6 +19,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 
+from sentry_bootstrap import ai_request
 from starlib import sclient, sqldb
 from starlib.ai_chat import config_version, topics
 from starlib.database import AITopic
@@ -29,7 +30,7 @@ from .ops import require_bot_owner
 from .ops_ai_logs import entries_json
 from .ops_discord import _parse_id
 
-router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(require_bot_owner)])
+router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(ai_request), Depends(require_bot_owner)])
 
 BIGINT_MAX = 2**63 - 1
 

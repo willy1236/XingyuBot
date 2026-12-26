@@ -20,6 +20,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from sentry_bootstrap import ai_request
 from starlib import sclient
 from starlib.ai_chat import quota
 
@@ -28,7 +29,7 @@ from .errors import DashboardError
 from .ops import require_bot_owner
 from .ops_discord import _parse_id
 
-router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(require_bot_owner)])
+router = APIRouter(prefix="/dashboard/ops/ai", dependencies=[Depends(ai_request), Depends(require_bot_owner)])
 
 BIGINT_MAX = 2**63 - 1
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
