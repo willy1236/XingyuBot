@@ -113,6 +113,15 @@ async def poll_is_gone(interaction: discord.Interaction, view: PollView) -> bool
     return True
 
 
+def held_role_ids(interaction: discord.Interaction) -> set[int]:
+    """按下按鈕的人持有的身分組 ID，含人人持有的 @everyone（ID 等於伺服器 ID）；不受伺服器快取影響。"""
+    member = interaction.user
+    if not isinstance(member, discord.Member):
+        return set()
+    # py-cord 沒有公開互動帶來的身分組 ID：Member.roles 與 get_role 都會略過伺服器快取裡沒有的身分組
+    return {member.guild.id, *member._roles}
+
+
 class PollOptionButton(discord.ui.Button):
     def __init__(self, option: PollOption, custom_id: str, row: int = None):
         super().__init__(label=option.option_name, custom_id=custom_id, row=row)
@@ -122,7 +131,7 @@ class PollOptionButton(discord.ui.Button):
         view: PollView = self.view
         if await poll_is_gone(interaction, view):
             return
-        weight = vote_weight(view.role_dict, {role.id for role in interaction.user.roles})
+        weight = vote_weight(view.role_dict, held_role_ids(interaction))
         if weight is None:
             await interaction.response.send_message(f"{interaction.user.mention}：你沒有投票資格", ephemeral=True)
             return
