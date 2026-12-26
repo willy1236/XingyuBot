@@ -113,7 +113,7 @@ def _change_timeout(monkeypatch, path):
 def _change_tool_description(monkeypatch, path):
     from starDiscord.ai_chat.agent import reply_agent
 
-    tool = reply_agent._function_toolset.tools["lookup_member_memory"]
+    tool = reply_agent._function_toolset.tools["recall_my_memories"]
     monkeypatch.setattr(tool, "description", "改過的說明")
 
 

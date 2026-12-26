@@ -37,7 +37,7 @@ def unavailable():
 
 
 def lookup():
-    return call_tools(("lookup_member_memory", {"user_id": "1"}))
+    return call_tools(("recall_my_memories", {}))
 
 
 def blocked():

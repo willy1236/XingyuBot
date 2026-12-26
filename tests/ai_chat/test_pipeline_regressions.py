@@ -98,7 +98,7 @@ def safety_block(_messages, _info):
 def lookup_forever(calls):
     def fn(_messages, _info):
         calls.append(1)
-        return ModelResponse(parts=[ToolCallPart("lookup_member_memory", {"user_id": "1"})])
+        return ModelResponse(parts=[ToolCallPart("recall_my_memories", {})])
 
     return fn
 
@@ -117,7 +117,7 @@ def test_every_model_request_of_a_run_counts_against_the_key(bot, scene, usage):
     def two_tools_then_text(messages, info):
         calls.append(1)
         if len(calls) < 3:
-            return ModelResponse(parts=[ToolCallPart("lookup_member_memory", {"user_id": "1"})])
+            return ModelResponse(parts=[ToolCallPart("recall_my_memories", {})])
         return say(messages, info)
 
     run(bot, mention(bot, channel, member), two_tools_then_text)
@@ -317,7 +317,7 @@ def scripted(*steps):
         if step == "503":
             raise ModelHTTPError.for_category(ModelUnavailableError, status_code=503, model_name="gemini")
         if step == "tool":
-            return ModelResponse(parts=[ToolCallPart("lookup_member_memory", {"user_id": "1"})])
+            return ModelResponse(parts=[ToolCallPart("recall_my_memories", {})])
         return say(messages, info)
 
     return fn, calls
@@ -337,7 +337,9 @@ def test_unavailable_request_is_retried_once_and_not_counted(bot, scene, usage, 
     assert usage() == counted
 
 
-@pytest.mark.parametrize(("steps", "counted"), [(("503", "503"), 0)], ids=["twice"])
+@pytest.mark.parametrize(
+    ("steps", "counted"), [(("503", "503"), 0), (("tool", "503"), 1)], ids=["twice", "after-a-tool"]
+)
 def test_only_one_retry_per_reply(bot, scene, usage, exchanges, no_retry_delay, steps, counted):
     _, channel, member = scene
     msg = mention(bot, channel, member)

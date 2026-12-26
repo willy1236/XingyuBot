@@ -1,5 +1,4 @@
-"""A-08：成員記憶——`starlib.ai_chat.memory` 的抽取、上限、記憶 context，`tools/member_memory.py` 的
-`lookup_member_memory`，以及管線上的背景抽取（回覆不等抽取）、記憶提示補在回覆上、抽取失敗與逾時、
+"""A-08：成員記憶——`starlib.ai_chat.memory` 的抽取、上限、記憶 context，管線上的背景抽取（回覆不等抽取）、記憶提示補在回覆上、抽取失敗與逾時、
 抽取輸入不含頻道其他訊息、跨伺服器記憶經 tool 取回。
 
 記憶走真的測試資料庫（conftest 的 `real_memory` 收集用到的成員 ID，結束時刪掉）；抽取 agent 以
@@ -15,7 +14,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import logging
 from datetime import timedelta
@@ -33,7 +31,6 @@ from starlib import sqldb as real_sqldb
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
     call_text,
-    make_bot,
     make_channel,
     make_guild,
     make_member,
@@ -191,45 +188,6 @@ class TestContextFor:
         add_memory(b, guild, "B 的祕密")
 
         assert context_for(a, guild) is None
-
-
-# ── lookup_member_memory ──────────────────────────────────
-
-
-def lookup_tool():
-    from starDiscord.ai_chat.tools import member_memory
-
-    tools = [t for t in member_memory.TOOLS if t.name == "lookup_member_memory"]
-    assert len(tools) == 1, [t.name for t in member_memory.TOOLS]
-    return tools[0]
-
-
-def lookup(guild, asker, user_id: str) -> str:
-    from starDiscord.ai_chat.agent import ChatDeps
-
-    bot = make_bot()
-    channel = make_channel(guild)
-    trigger = make_message(channel, asker, "他喜歡玩什麼？")
-    ctx = SimpleNamespace(deps=ChatDeps(bot=bot, guild=guild, channel=channel, speaker=asker, trigger=trigger))
-
-    async def go():
-        result = lookup_tool().function(ctx, user_id=user_id)
-        return await result if inspect.isawaitable(result) else result
-
-    return asyncio.run(go())
-
-
-class TestLookupMemberMemory:
-    def test_other_guild_memory_is_not_returned(self, real_memory):
-        a = next_id()
-        real_memory.append(a)
-        guild_x, guild_y = make_guild(make_bot()), make_guild(make_bot())
-        add_memory(a, guild_x.id, "我最喜歡玩 LOL")
-
-        result = lookup(guild_y, make_member(guild_y), str(a))
-
-        assert "我最喜歡玩 LOL" not in result
-        assert result == NO_DATA
 
 
 # ── 管線 ──────────────────────────────────────────────────

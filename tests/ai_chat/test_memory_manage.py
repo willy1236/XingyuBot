@@ -1,5 +1,5 @@
 """A-15：`starlib.ai_chat.memory` 的 `list_for`／`delete`／`delete_all`／`set_disabled`／`is_disabled`，
-以及關閉記憶後 `extract`、`context_for`、`memories_in_guild`、`lookup_member_memory` 與管線的行為。
+以及關閉記憶後 `extract`、`context_for`、`memories_in_guild` 與管線的行為。
 
 約定：`list_for(user_id)` 回傳 `AIMemory` 列（`id`、`content`、`source_guild_id`、`created_at`），
 session 釋放後屬性仍可讀。記憶與偏好走真的測試資料庫。
@@ -8,7 +8,6 @@ session 釋放後屬性仍可讀。記憶與偏好走真的測試資料庫。
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from pydantic_ai.messages import ModelResponse, ToolCallPart
@@ -26,7 +25,6 @@ from tests.ai_chat.fakes import (
     make_guild,
     make_member,
     make_message,
-    next_guild_id,
     next_id,
 )
 
@@ -94,20 +92,6 @@ def extract(facts: list[str], user_id: int, guild_id: int) -> bool:
     memory = memory_module()
     with memory.extract_agent.override(model=FunctionModel(respond)):
         return asyncio.run(memory.extract(user_id, guild_id, "我喜歡貓", None, said_at=nowtz()))
-
-
-class TestDisabled:
-    def test_others_asking_get_no_data(self, user):
-        from starDiscord.ai_chat.tools import member_memory
-
-        guild = next_guild_id()
-        add_memory(user, guild, "我喜歡貓")
-        call("set_disabled", user, True)
-        ctx = SimpleNamespace(deps=SimpleNamespace(guild=SimpleNamespace(id=guild)))
-
-        reply = asyncio.run(member_memory.lookup_member_memory(ctx, str(user)))
-
-        assert reply == member_memory.NO_DATA
 
 
 def test_disabled_member_can_still_chat(user, enable_ai, model):

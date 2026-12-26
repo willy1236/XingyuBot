@@ -20,6 +20,7 @@ from ..uiElement.view import ConfirmView
 
 NO_MEMORY = "目前沒有記憶"
 NOT_FOUND = "找不到這條記憶"
+SELF_ONLY = "記得的事只用在和你本人的對話"
 #: embed description 的字數上限
 _PAGE_LIMIT = 4096
 #: autocomplete 選項的數量與名稱字數上限
@@ -84,14 +85,14 @@ class Memory(Cog_Extension):
     async def view(self, ctx: discord.ApplicationContext):
         styles = await off_loop(ai_memory.styles_of, ctx.author.id)
         rows = await off_loop(ai_memory.list_for, ctx.author.id)
-        retention = [notices.TEXTS["log_retention"], notices.TEXTS["analysis_retention"]]
+        footer = [SELF_ONLY, notices.TEXTS["log_retention"], notices.TEXTS["analysis_retention"]]
         lines = [*(self._style_line(s) for s in styles), *(self._line(r) for r in rows)]
         if not lines:
-            await ctx.respond("".join([NO_MEMORY, *(f"\n-# {r}" for r in retention)]), ephemeral=True)
+            await ctx.respond("".join([NO_MEMORY, *(f"\n-# {r}" for r in footer)]), ephemeral=True)
             return
         embeds = [discord.Embed(description=page) for page in _pages(lines)]
         embeds[0].title = "我記得的事"
-        embeds[-1].set_footer(text="\n".join(retention))
+        embeds[-1].set_footer(text="\n".join(footer))
         # 一則訊息的所有 embed 合計上限 6000 字，所以一則只放一個
         await ctx.respond(embed=embeds[0], ephemeral=True)
         for embed in embeds[1:]:

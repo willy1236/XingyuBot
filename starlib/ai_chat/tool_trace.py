@@ -17,7 +17,6 @@ ELLIPSIS = "…"
 
 #: 每個 tool 的結果怎麼記：`summary` 記遮蔽截斷後的全文，`count` 只記條數。新增 tool 要在這裡登記，測試會比對
 RESULT_MODES: dict[str, Literal["summary", "count"]] = {
-    "lookup_member_memory": "count",
     "recall_my_memories": "count",
     "query_mcserver_status": "summary",
     "propose_mcserver_action": "summary",

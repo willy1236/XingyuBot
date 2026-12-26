@@ -154,7 +154,7 @@ def test_secret_across_the_300th_character_leaves_no_fragment(chat, mc, kind):
 @pytest.mark.parametrize(
     ("name", "args", "seam"),
     [
-        ("lookup_member_memory", {"user_id": "5"}, "memories_in_guild"),
+        ("recall_my_memories", {}, "memories_elsewhere"),
     ],
 )
 @pytest.mark.parametrize("count", [2])
@@ -179,8 +179,5 @@ def test_every_registered_tool_declares_how_its_result_is_recorded():
     registered = set(reply_agent._function_toolset.tools)
 
     assert set(tool_trace.RESULT_MODES) == registered
-    assert {name for name, mode in tool_trace.RESULT_MODES.items() if mode == "count"} == {
-        "lookup_member_memory",
-        "recall_my_memories",
-    }
+    assert {name for name, mode in tool_trace.RESULT_MODES.items() if mode == "count"} == {"recall_my_memories"}
     assert set(tool_trace.RESULT_MODES.values()) == {"summary", "count"}

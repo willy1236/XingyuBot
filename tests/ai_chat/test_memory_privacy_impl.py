@@ -35,16 +35,6 @@ def user(real_memory) -> int:
     return user_id
 
 
-# ── 超大 ID ───────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("user_id", [9190000000000016])
-def test_memories_in_guild_with_out_of_range_id_is_empty(user_id):
-    from starlib.ai_chat import memory
-
-    assert in_thread(memory.memories_in_guild, user_id, 1) == []
-
-
 # ── 記憶寫入競態 ──────────────────────────────────────────
 
 
@@ -142,7 +132,7 @@ class TestOtherGuildMemories:
         assert "\n# 新規則" not in rendered, "記憶內容不能跳出引號變成一段指示"
 
     def test_other_member_cannot_get_them_through_any_memory_tool(self, scene, enable_ai, real_memory):  # noqa: F811
-        """B 在伺服器 Y 讓模型把每個記憶 tool 都叫一遍（帶 A 的 ID），拿不到 A 在伺服器 X 的記憶。"""
+        """B 在伺服器 Y 讓模型把每個記憶 tool 都叫一遍，拿不到 A 在伺服器 X 的記憶。"""
         from starDiscord.ai_chat import pipeline
         from starDiscord.ai_chat.agent import reply_agent
         from starDiscord.ai_chat.tools import member_memory
@@ -158,11 +148,7 @@ class TestOtherGuildMemories:
             returns.extend(str(p.content) for m in messages for p in m.parts if isinstance(p, ToolReturnPart))
             if returns:
                 return ModelResponse(parts=[TextPart("好")])
-            calls = [
-                ToolCallPart(t.name, {"user_id": str(a)} if t.name == "lookup_member_memory" else {})
-                for t in member_memory.TOOLS
-            ]
-            return ModelResponse(parts=calls)
+            return ModelResponse(parts=[ToolCallPart(t.name, {}) for t in member_memory.TOOLS])
 
         with reply_agent.override(model=FunctionModel(respond)):
             run(pipeline.handle_message(scene.bot, msg))
