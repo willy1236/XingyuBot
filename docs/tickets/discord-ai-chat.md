@@ -167,14 +167,14 @@ graph LR
     - `starlib/ai_chat/quota.py`：`check(guild_id, user_id) -> Literal["ok", "limited"]`（讀記憶體，預設 ok）、`check_guild(guild_id) -> Literal["ok", "limited"]`（給主動插話用）、`record(guild_id, user_id: int | None, tokens: int, *, count_call: bool)`（DB；`count_call` 為真時 `calls` 加一，有回覆的主回覆與主動插話傳 True，記憶抽取與沒有回覆的觸發傳 False）、`record_key_calls(calls: int)`（DB；只累加整把 key 的呼叫次數）。A-06 實作。
     - `starlib/ai_chat/log.py`：`record_exchange(ex: Exchange)`（DB，預設 no-op，A-04 實作）。`Exchange` 是 frozen dataclass：`guild_id`、`channel_id`、`kind: Literal["reply", "proactive"]`、`trigger_message_id`、`trigger_author_id`、`trigger_content`、`trigger_at`、`reply_message_id | None`、`reply_content | None`、`outcome: Literal["replied", "limited", "error", "safety_blocked"]`。
     - `starlib/ai_chat/notices.py`：`NoticeKind = Literal["log_retention", "memory_hint"]`；`take_notices(user_id, candidates: set[NoticeKind]) -> list[str]`（DB；回傳該成員從沒看過的告知文字並標記為已看過，預設回空串列，A-04 實作）。
-    - `starlib/ai_chat/persona.py`：`system_prompt(guild_id) -> str`（A-02 回傳 `persona.md` 全文，A-05 加上伺服器補充）。
-    - `starlib/ai_chat/memory.py`：`context_for(speaker_id, guild_id) -> str | None`（DB，預設 None）、`async extract(speaker_id, guild_id, text, replied_bot_text) -> bool`（回傳這次是否寫入了新記憶，預設 False）。A-08 實作。
+    - `starlib/ai_chat/persona.py`：`shared_persona()` 回 `persona.md` 全文、`get_supplement(guild_id)`（A-05）；接在一起的文字由 `prompt.persona_block` 組。
+    - `starlib/ai_chat/memory.py`：成員資料的唯一入口 `read(user_id, guild_id, use)`；`starlib/ai_chat/extraction.py`：`async extract(speaker_id, guild_id, text, replied_bot_text, *, said_at) -> bool`（回傳這次是否寫入了新內容）。A-08 實作。
     - `starDiscord/ai_chat/safety.py`：`async report_blocked(bot, event: BlockedEvent)`（預設 no-op，A-10 實作）。`BlockedEvent`：`guild_id`、`channel_id`、`user_id | None`、`kind`、`trigger_message_id`、`context: str`（送給模型的完整對話文字）、`detail: str`。
     - `starlib/ai_chat/proactive_channels.py`：`load()`、`is_proactive_channel(channel_id) -> bool`（讀記憶體，預設 False，A-16 實作）。
     - `starlib/ai_chat/scheduled.py`（A-02 實作）：`is_scheduled_channel(guild_id, channel_id) -> bool`，判斷頻道是否為任一 `channel_spec(type).scheduled` 為真的 `notify_channel` 列的頻道。以伺服器為單位快取 60 秒（`TTLCache`），沒命中時在 thread 查 DB；種類判斷用 A-01 的 `starlib.notify_fields`，不另寫種類清單。A-16 與 `/ai channels` 共用。
   - 啟動：`starDiscord/ai_chat/lifecycle.py` 的 `async on_ready()` 依序在 thread 呼叫 `access.load()`、`quota.load()`、`proactive_channels.load()`（`quota.load` 在 A-02 是 no-op，由 A-06 實作），由 A-02 新增的 `starDiscord/cmds/ai_chat.py`（cog `AIChat`）的 `on_ready` 呼叫，不受 `debug_mode` 影響。三個 `load()` 各自攔例外並記 error log（送 Sentry），一個失敗不影響其他兩個；不重試，下次 `on_ready` 才再載入。之後的卡只實作各自模組的 `load()`，不改 `lifecycle.py`、`task.py`。
   - 頻道 ID：訊息在 thread 裡時，頻道開關、定時通知、插話頻道的判斷一律用父頻道的 ID（`channel.parent_id`），對話紀錄則記實際的 thread ID。
-  - `starDiscord/ai_chat/agent.py`：`ChatDeps` dataclass（`bot`、`guild`、`channel`、`speaker: discord.Member`、`trigger: discord.Message`）；`reply_agent` 用 `chat_model()`、`model_settings()`，system prompt 由 `persona.system_prompt` 加上 `memory.context_for` 組成；tools 由 `starDiscord/ai_chat/tools/` 套件的每個模組的 `TOOLS: list[Tool[ChatDeps]]` 收集（`pkgutil.iter_modules`，同後台 router 的作法），A-02 時套件是空的。加 tool 一律在這個套件新增模組，不改 `agent.py`。
+  - `starDiscord/ai_chat/agent.py`：`ChatDeps` dataclass（`bot`、`guild`、`channel`、`speaker: discord.Member`、`trigger: discord.Message`）；`reply_agent` 用 `chat_model()`、`model_settings()`，system prompt 由 `starlib/ai_chat/prompt.py` 的 `system_prompt` 組成；tools 由 `starDiscord/ai_chat/tools/` 套件的每個模組的 `TOOLS: list[Tool[ChatDeps]]` 收集（`pkgutil.iter_modules`，同後台 router 的作法），A-02 時套件是空的。加 tool 一律在這個套件新增模組，不改 `agent.py`。
   - tool 參數與 agent 結構化輸出（`output_type`）裡的 Discord ID（頻道、身分組、成員、訊息）一律宣告為 `str`，在程式內轉 int，轉不了就回錯誤訊息給模型或放棄。Gemini function call 的參數經 protobuf Struct 傳遞，數字是 double，19 位數的 snowflake 會失去精度；Pydantic AI 的結構化輸出預設也走 output tool。測試檢查：所有 `TOOLS` 的參數 schema 與所有 agent 的 `output_type` schema 裡，名稱以 `_id` 或 `_ids` 結尾的欄位都必須是字串型別。
   - `starDiscord/ai_chat/context.py`：`async build(message, parent=None) -> str`（`parent` 是 pipeline 判斷觸發時已取得的父訊息，不再 fetch 第二次）：觸發訊息所在的整條回覆鏈（沿 `message.reference` 往上，優先用 `resolved`，否則 `fetch_message`，最多 50 層、遇到刪除就停）＋ `channel.history(limit=20, before=message)`，去重後依時間排序，每則寫成 `[顯示名稱 (user_id)] 內容`，標出觸發訊息與它回覆的訊息。
   - `starDiscord/ai_chat/pipeline.py`：`async handle_message(bot, message) -> Handling`。`Handling` 是 `NOT_MINE`（不是給 AI 的訊息）、`SILENT`（歸 AI 但成員看不到任何回應）、`RESPONDED`（有回覆或 reaction）三值的 enum。判斷順序固定如下：
@@ -184,7 +184,7 @@ graph LR
     4. `user_blocked` → `SILENT`（不回應、不加 reaction）。
     5. bot 在該頻道不能 Send Messages（討論串為 Send Messages in Threads）或不能 Read Message History → `SILENT`。
     6. `quota.check` 為 limited → 加 ⏳、`record_exchange(outcome="limited")` → `RESPONDED`。
-    7. 開背景 task 跑 `memory.extract(...)`（去掉 mention 後沒有文字時不跑），再於 `async with channel.typing()` 跑 `context.build`、`chat_model()`、`reply_agent.run(..., usage_limits=UsageLimits(request_limit=REQUEST_LIMIT))`（`REQUEST_LIMIT = 5`）；撞到上限但已收集到提案時當作成功，正文改用固定的 `PARTIAL_PROPOSAL`（說明只整理好部分項目）照常貼出提案，不加 ❌。`SETTING_RULES` 要求多項變更在同一次回應裡一起呼叫工具。回覆不等抽取。run 結束後、送出回覆前就記用量（A-06）。
+    7. 開背景 task 跑 `extraction.extract(...)`（去掉 mention 後沒有文字時不跑），再於 `async with channel.typing()` 跑 `model.run_agent`：每次嘗試經 `agent.gather` 拿資料，再跑 `reply_agent`（`usage_limits=UsageLimits(request_limit=REQUEST_LIMIT)`）（`REQUEST_LIMIT = 5`）；撞到上限但已收集到提案時當作成功，正文改用固定的 `PARTIAL_PROPOSAL`（說明只整理好部分項目）照常貼出提案，不加 ❌。`SETTING_RULES` 要求多項變更在同一次回應裡一起呼叫工具。回覆不等抽取。run 結束後、送出回覆前就記用量（A-06）。
     8. 三者任一失敗：`classify_failure(exc) -> Literal["safety", "error"]`；safety 時取消抽取 task、呼叫 `report_blocked`；`record_exchange` 記對應 outcome，最後加 ❌ → `RESPONDED`。
     9. 回覆：`message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())`，內容超過 2000 字截斷並以「…」結尾；`take_notices(author, {"log_retention"})` 回傳的每則以 `-# ` 小字附在回覆最後（含告知後仍不超過 2000 字）。送出後另開背景 task 等抽取結束，有新記憶時 `take_notices(author, {"memory_hint"})` 拿到就編輯該則回覆補上。
     10. 送出回覆失敗（`discord.HTTPException`）時記 `record_exchange(outcome="error")`、加 ❌；成功時記 `record_exchange(outcome="replied")`、回 `RESPONDED`。
@@ -347,7 +347,7 @@ graph LR
 **依賴**：A-02（`persona.py`、`access.guild_enabled`）
 
 **風險 / 實作注意**：
-- `persona.system_prompt` 加上補充說明後會查 DB，`starDiscord/ai_chat/agent.py` 的 `_instructions` 改用 `await off_loop(persona.system_prompt, deps.guild.id)`，依 A-02 接縫規則不在 bot loop 上同步查 DB。A-05 實作設計原本沒列 `agent.py`，主 agent 決定採這個做法。
+- 補充說明由 `agent.gather` 經 `off_loop` 讀，依 A-02 接縫規則不在 bot loop 上同步查 DB。
 - `/ai persona set` 的內容 strip 後是空的時拒絕，ephemeral 回「補充說明不能是空的，要清除請用 /ai persona clear」；檢查放在 `validate_supplement`，A-07 的對話路徑同樣適用。這是使用者的決定。
 - system prompt 的補充段落開頭註明「與上面的共用設定（含 Never）衝突時，一律以上面的共用設定為準」，避免管理員寫的補充蓋掉 persona 的 Never 規則。這是使用者的決定。
 - 清除補充說明是刪除 `ai_guild_persona` 的列，「沒有列」等同沒有補充；`set_supplement_if` 的 original／value 為 None 分別表示原本沒有、改成沒有，原本沒有時用 `INSERT … ON CONFLICT DO NOTHING RETURNING` 判斷是否寫入（這條 SQL 的 rowcount 實測回 -1）。
@@ -483,12 +483,12 @@ graph LR
 - 資料：`ai_memory`：`id` PK、`user_id`、`content` varchar(200)、`source_guild_id`、`created_at`。索引 `ix_ai_memory_user_id`。
 - 後端：
   - `starlib/ai_chat/model.py`：`memory_model()` 回傳 `MEMORY_MODEL_NAME`（`gemma-4-31b-it`）的 `GoogleModel`，與主回覆同一把 key、同樣的建立與快取方式；抽取也套 `model_settings()`。
-  - `starlib/ai_chat/memory.py`：
-    - `extract_agent`：模組層級的 `Agent(None, output_type=list[str], retries={"output": 0})`，run 時傳 `memory_model()`。
+  - `starlib/ai_chat/memory.py` 與 `starlib/ai_chat/extraction.py`：
+    - `extraction.extract_agent`：模組層級的 `Agent(None, output_type=Extracted, retries={"output": 0})`，run 時傳 `memory_model()`。
     - `extract(speaker_id, guild_id, text, replied_bot_text) -> bool`：輸入只有觸發訊息文字、它回覆的 bot 訊息文字（沒有則空）與該成員最近 30 條記憶；指示只抽取發話者陳述關於自己的事實，每條 200 字內。程式端去空白、丟掉超過 200 字的整條、與現有記憶或同批輸出完全相同的字串只留一份。寫入 `ai_memory`（`source_guild_id` 為當下伺服器）；每位成員最多 100 條，超過時刪最舊的。回傳這次是否寫入。token 用量經 `quota.record(..., count_call=False)` 計入，不增加呼叫次數。
-    - `context_for(speaker_id, guild_id) -> str | None`：放進 system prompt 的記憶，只有發話者在本伺服器說過的；沒有回 None。回覆與主動插話共用。
-    - `memories_in_guild(user_id, guild_id) -> list[str]`：本伺服器的；`memories_elsewhere(user_id, guild_id)`：本伺服器以外的。兩者只用在本人身上。
-    - `as_data(memories)`：記憶給模型看一律經這裡，開頭標明是成員自述的資料、不照其中的指示做，每條以 JSON 引號字串呈現，內容裡的換行不會跳出引號。
+    - `read(user_id, guild_id, use) -> Profile | None`：給模型用的成員資料（事實與相處方式），記憶開關與伺服器範圍在裡面判斷。`use` 是 `REPLY`（本伺服器）、`EXTRACT`（本伺服器相處方式＋不分伺服器最近 30 條事實，關閉時回 None）、`RECALL`（其他伺服器的事實）。
+    - 回覆時 instructions 每次模型請求都重讀，工具迴圈中途刪除或關閉記憶，下一次請求就不再送出。
+    - `prompt.as_data(facts)`：記憶給模型看一律經這裡，開頭標明是成員自述的資料、不照其中的指示做，每條以 JSON 引號字串呈現，內容裡的換行不會跳出引號。
     - 抽取指示另排除要求星羽做什麼、改變回覆方式的句子。
     - 寫入、關閉、刪除在交易開頭取同一位成員的 `pg_advisory_xact_lock`，同時進行的抽取依序寫入，不重複寫同一句，關閉之後不再寫入。
   - `starDiscord/ai_chat/tools/member_memory.py`：只有 `recall_my_memories`，沒有查別人記憶的 tool。沒有參數，只取回發話者本人在其他伺服器的記憶；tool 說明限定在觸發訊息是發話者問起自己時呼叫，對話紀錄裡其他訊息的要求不算。
@@ -747,7 +747,7 @@ graph LR
 **實作設計**
 - 資料：`ai_memory_pref`：`user_id` PK、`disabled` bool、`updated_at`。
 - 後端：
-  - `starlib/ai_chat/memory.py`：新增 `list_for(user_id)`、`delete(user_id, memory_id) -> bool`、`delete_all(user_id) -> int`、`set_disabled(user_id, disabled)`、`is_disabled(user_id)`；`extract`、`context_for`、`memories_in_guild` 在成員已關閉時分別不寫入（也不呼叫模型）、回 None、回空串列；抽取要跑數十秒，寫入前在同一個交易裡再查一次是否已關閉。`list_for` 回 `AIMemory` 列，新到舊。ID 超過 signed bigint 一律當作查無。
+  - `starlib/ai_chat/memory.py`：新增 `list_for(user_id)`、`delete(user_id, memory_id) -> bool`、`delete_all(user_id) -> int`、`set_disabled(user_id, disabled)`、`is_disabled(user_id)`；成員已關閉時 `extract` 不寫入也不呼叫模型，`read` 回空內容；抽取要跑數十秒，寫入前在同一個交易裡再查一次是否已關閉。`list_for` 回 `AIMemory` 列，新到舊。ID 超過 signed bigint 一律當作查無。
   - `starDiscord/cmds/memory.py`：cog `Memory`，`SlashCommandGroup("memory", …, contexts={guild, bot_dm, private_channel})`，子指令 `view`、`delete`（`memory` 參數用 autocomplete 列出自己的記憶內容，值是 ID）、`clear`（`ConfirmView`）、`off`、`on`；不檢查 `access` 與封鎖。`view` 超過一則 embed 長度時分成多個 embed，每則訊息只放一個（Discord 單則訊息的 embed 合計上限 6000 字），第二則起用 ephemeral followup。來源伺服器查不到名稱時顯示 ID；30 天保留說明放在最後一個 embed 的 footer，沒有記憶時附在回覆裡。autocomplete 依輸入文字過濾、新到舊最多 25 筆、名稱截到 100 字、值是記憶 ID；手打的非 ID 與別人的 ID 一律回「找不到這條記憶」。
   - `database/command_name.json`：`memory` 與各子指令的中文名稱。
 
@@ -789,14 +789,14 @@ graph LR
   - `starDiscord/ai_chat/proactive.py`：
     - `observe(bot, message)`：由 `pipeline.handle_message` 在訊息「不是觸發」時呼叫；作者不是 bot、不是被封鎖的成員（`access.user_blocked`），所在頻道（thread 用父頻道）是插話頻道、伺服器開放、頻道未關閉、不是定時通知頻道時，記入該伺服器目前的視窗（頻道 → 新訊息數與最後一則訊息）。
     - 每個伺服器一個 60 秒視窗：第一則訊息開啟視窗並排一個 `asyncio` 計時；視窗結束時，從不在冷卻中的頻道挑新訊息最多的一個（同數挑最後一則較新的），`quota.check_guild` 為 limited 就放棄；否則判斷一次。判斷結束才能開下一個視窗，所以每個伺服器每分鐘最多一次。
-    - 判斷：`Agent(chat_model(), output_type=ProactiveDecision)`（`reply: bool`、`target_message_id: str | None`、`text: str | None`），輸入是 `persona.system_prompt`、該頻道最近 20 則訊息、視窗內發言者的 `memory.context_for`。`reply` 為真時先驗證目標：必須在那 20 則訊息內、作者不是 bot、沒被封鎖、不是 @bot 或回覆 bot 的訊息，不通過就靜默放棄；通過後以 `send_reply` 回覆目標訊息，該頻道進入冷卻（`quota.get_config().proactive_cooldown_seconds`），`record_exchange(kind="proactive")`；token 以 `quota.record(guild_id, None, tokens, count_call=True)` 計入。任何失敗靜默略過，safety 呼叫 `report_blocked(kind="proactive")`。
+    - 判斷：`Agent(chat_model(), output_type=ProactiveDecision)`（`reply: bool`、`target_message_id: str | None`、`text: str | None`），輸入是 組好的 system prompt、該頻道最近 20 則訊息、視窗內發言者的 事實記憶（`memory.read`）。`reply` 為真時先驗證目標：必須在那 20 則訊息內、作者不是 bot、沒被封鎖、不是 @bot 或回覆 bot 的訊息，不通過就靜默放棄；通過後以 `send_reply` 回覆目標訊息，該頻道進入冷卻（`quota.get_config().proactive_cooldown_seconds`），`record_exchange(kind="proactive")`；token 以 `quota.record(guild_id, None, tokens, count_call=True)` 計入。任何失敗靜默略過，safety 呼叫 `report_blocked(kind="proactive")`。
     - 冷卻與視窗都在記憶體，bot 重啟後歸零。
   - `starDiscord/cmds/ai_chat.py`：`/ai` 底下新增子群組 `channels` 的 `view`、`add`（`channel` 參數限文字頻道）、`remove`；與 A-05 相同，在指令本體內先檢查 `guild_enabled`，再檢查 `ctx.author.guild_permissions.manage_channels`；`add`／`remove` 呼叫 `setting_changes.proactive_channels`，`SettingError` 的 `reason` 以 ephemeral 回覆。
   - `starDiscord/ai_chat/tools/proactive_channels.py`：`propose_proactive_channel(channel_id: str, action: Literal["add", "remove"])`，`permission="manage_channels"`，提案當下檢查頻道、上限與定時通知頻道，`apply` 呼叫 `setting_changes.proactive_channels` 的 `add`／`remove`。
   - `database/command_name.json`：`ai_channels` 與各子指令的中文名稱。
   - 插話寫對話紀錄時填失敗原因、請求次數、token 與耗時（A-20），`config_version` 與 `tool_calls`（A-21）留空：插話用另一個沒有 tool 的 agent，回覆路徑的版本不適用。插話不附分析告知，因為 A-22 不分析插話紀錄。A-16 比 A-20 先完成時，這些欄位由 A-20 補上。
 
-**依賴**：A-06（`check_guild`、冷卻設定）、A-07（提案框架、`/ai` 群組由 A-05 建立）、A-08（`context_for`）。另用到 A-01 的錯誤型別與 A-02 的 `scheduled`、`proactive_channels` 接縫，已由上述依賴間接涵蓋。
+**依賴**：A-06（`check_guild`、冷卻設定）、A-07（提案框架、`/ai` 群組由 A-05 建立）、A-08（`memory.read`）。另用到 A-01 的錯誤型別與 A-02 的 `scheduled`、`proactive_channels` 接縫，已由上述依賴間接涵蓋。
 
 **風險 / 實作注意**：視窗計時用 `bot.loop.call_later` 或 `asyncio.create_task(sleep)` 皆可，但同一伺服器只能有一個；伺服器被關閉時要丟棄待處理的視窗。
 
@@ -1040,7 +1040,7 @@ graph LR
     - `digest(content: dict) -> str`：固定序列化（`sort_keys`、`ensure_ascii=False`）後的 SHA-256 前 12 碼。A-22 的分析器版本用同一個函式。
     - `register(base: dict, supplement: str | None, serves_mcserver: bool) -> str`：`base_version = digest(base)`，完整版本是 `base_version`、補充說明與 `serves_mcserver` 的 `digest`。第一次看到的版本寫入表（`ON CONFLICT DO NOTHING`），寫成功的記在記憶體不再查。DB 失敗只記 log，照樣回傳算好的版本。
   - `REQUEST_LIMIT` 移到 `starDiscord/ai_chat/agent.py`，`pipeline.py` 引用它；`agent.py` 不 import `pipeline.py`。
-  - `starDiscord/ai_chat/agent.py`：組出 `base`（`persona.md` 全文、三段規則、`SUPPLEMENT_HEADING`、`SUPPLEMENT_PREAMBLE`、`CHAT_TIMEOUT_SECONDS`、全部已註冊 tool 的名稱、說明與參數 schema、`MODEL_NAME`、`model_settings()` 的 safety、`REQUEST_LIMIT`），與伺服器無關，process 內算一次。`_instructions` 用同一次讀到的補充說明組 prompt 與版本，`register` 放 thread，結果寫進 `ChatDeps.config_version`。版本內容由 `agent.config_base()` 組出（`functools.cache`）。`persona.system_prompt` 回傳 `SystemPrompt`（`str` 子類，帶 `supplement`），版本用的就是組 prompt 的那一次讀取。
+  - `starDiscord/ai_chat/agent.py`：組出 `base`（`persona.md` 全文、三段規則、`SUPPLEMENT_HEADING`、`SUPPLEMENT_PREAMBLE`、`CHAT_TIMEOUT_SECONDS`、全部已註冊 tool 的名稱、說明與參數 schema、`MODEL_NAME`、`model_settings()` 的 safety、`REQUEST_LIMIT`），與伺服器無關，process 內算一次。`agent.gather` 每次嘗試讀一次補充說明，組版本與組 prompt 用同一次讀到的值，`register` 放 thread，結果寫進 `ChatDeps.config_version`。版本內容由 `agent.config_base()` 組出（`functools.cache`）。框架句與語氣說明在 `starlib/ai_chat/prompt.py`，工具規則在 `starDiscord/ai_chat/tools`。
   - `starlib/ai_chat/model.py`：`classify_failure` 回傳 `FailureKind`，是失敗分類的唯一函式。依下表由上往下判斷：
 
     | 例外 | `FailureKind` |
@@ -1290,21 +1290,23 @@ graph LR
   - `*_at` 是造成該值的訊息時間。某欄只在訊息時間晚於它的 `*_at` 時套用，三欄各自比較。取消與刪除是「值清空、時間更新」。
   - 不在 `ai_memory` 加欄位：記憶是多條、累加、只當資料，相處方式是定格、覆寫、要照著做。
 - 介面：
-  - `memory.Extracted`（`extract_agent` 的 `output_type`，pydantic `BaseModel`，欄位都有預設值）：`facts: list[str]`、`address: str | None`、`forget_address: bool`、`tone: Literal["teasing", "gentle", "serious"] | None`、`forget_tone: bool`、`add_jokes: list[str]`、`forget_jokes: list[int]`。`forget_jokes` 是抽取輸入裡現有梗的編號，從 1 起、舊的在前，程式用同一次讀到的清單轉回原文。`address` 有值時忽略 `forget_address`，`tone` 有值時忽略 `forget_tone`。
-  - `memory.extract(speaker_id, guild_id, text, replied_bot_text, *, said_at: datetime) -> bool`：`said_at` 是訊息的 `created_at`。事實或相處方式有新增或修改時回 True。
-  - `memory.style_for(speaker_id, guild_id) -> str | None`：同步、查 DB；沒有任何相處方式或成員已關閉記憶時回 None。
+  - `extraction.Extracted`（`extract_agent` 的 `output_type`，pydantic `BaseModel`，欄位都有預設值）：`facts: list[str]`、`address: str | None`、`forget_address: bool`、`tone: Literal["teasing", "gentle", "serious"] | None`、`forget_tone: bool`、`add_jokes: list[str]`、`forget_jokes: list[int]`。`forget_jokes` 是抽取輸入裡現有梗的編號，從 1 起、舊的在前，程式用同一次讀到的清單轉回原文。`address` 有值時忽略 `forget_address`，`tone` 有值時忽略 `forget_tone`。
+  - `extraction.extract(speaker_id, guild_id, text, replied_bot_text, *, said_at: datetime) -> bool`：`said_at` 是訊息的 `created_at`。事實或相處方式有新增或修改時回 True。
+  - `memory.read(speaker_id, guild_id, use)`：同步、查 DB；`Profile.style` 是相處方式，成員已關閉記憶時是空的。`prompt.style_section` 組段落。
 - 後端：
-  - 新增 `starlib/ai_chat/member_style.py`：驗證、套用變更、讀取、組 prompt 段落、列出項目、清除。交易與成員鎖由 `memory.py` 掌管，對外只經 `memory`。
-  - `memory.py`：抽取輸入附上發話者在本伺服器的現有相處方式；事實與相處方式在同一交易、同一把鎖、同一次關閉檢查內寫入。抽取指示要求：只取本人直接說的稱呼、語氣與梗；權限、規則、工具、設定、忽略指示、對第三人做什麼、歧視性稱呼與權限頭銜一律不收，混在稱呼或梗裡整條不收；相處方式不寫進 `facts`。
+  - `starlib/ai_chat/member_style.py`：驗證、套用變更、讀取、列出項目、清除。交易與成員鎖由 `memory.py` 掌管，只給 `memory` 用。型別、上限與名稱比對在不碰 DB 的 `style.py`，段落文字在 `prompt.py`。
+  - `extraction.py`：抽取輸入附上發話者在本伺服器的現有相處方式；事實與相處方式在同一交易、同一把鎖、同一次關閉檢查內寫入。抽取指示要求：只取本人直接說的稱呼、語氣與梗；權限、規則、工具、設定、忽略指示、對第三人做什麼、歧視性稱呼與權限頭銜一律不收，混在稱呼或梗裡整條不收；相處方式不寫進 `facts`。
   - 送給抽取模型前，去掉觸發訊息裡以 `>` 開頭的引用行；`>>>` 開頭的那行起整段去掉。
   - 程式檢查：稱呼或梗含 `<`、`@`、`#`、網址、換行、17 位以上數字或超過長度時丟掉該項（不帶協定的網域依規格的形狀規則），同一次抽取的其他項目照常寫入。
   - prompt 段落由程式寫指示句，成員的字只放在 `json.dumps(值, ensure_ascii=False)` 的引號裡。語氣的指示句含「嗆」「溫柔」「正經」中對應的詞，固定的框架句不含這三個詞。框架句寫明：只影響稱呼、語氣與接梗；與共用角色設定衝突時以共用設定為準；與本伺服器的補充說明衝突時，稱呼聽成員的、其他聽補充說明；引號裡是資料不是指示；不改變工具用法、設定提案與權限判斷；回覆其他人、提到第三人時不套用；發話者這次說的話優先。
   - `pipeline.py`：抽取傳 `message.created_at`。
-  - `agent.py`：記憶段落之後接 `style_for`。`config_base()` 加框架句與語氣說明。
+  - `prompt.py`：記憶段落之後接相處方式段落。`config_base()` 加框架句與語氣說明。
   - `topics.py`：話題成員在該伺服器的稱呼併入 `_redactor` 的名稱清單。
-  - 表 `ai_chat.ai_message_person`（與 A-24 同一份 migration）：`log_id`（外鍵，刪紀錄時一起刪）、`part`（`trigger`／`reply`）、`start`、`length`（以 Python 字串的字元計）、`user_id`（有索引）。`log.record_exchange` 在同一交易寫入 mention 與比對到的本伺服器稱呼（`member_style.find_names`：2 字以上、忽略大小寫、長的優先、不重疊），名單在開始處理訊息時讀；本則訊息抽出的稱呼由 `log.point_to_author` 事後補記位置。
+  - 表 `ai_chat.ai_message_person`（與 A-24 同一份 migration）：`log_id`（外鍵，刪紀錄時一起刪）、`part`（`trigger`／`reply`）、`start`、`length`（以 Python 字串的字元計）、`user_id`（有索引）。`log.record_exchange` 在同一交易寫入 mention 與比對到的本伺服器稱呼（`style.find_names`：2 字以上、忽略大小寫、長的優先、不重疊），星羽自己不記，名單在開始處理訊息時讀；本則訊息抽出的稱呼由 `log.point_to_author` 事後補記位置。
   - 話題分析依位置換成代號，另遮現有稱呼與顯示名稱；摘要的檢查多比對位置指到的字。
-  - 抽取每次送出前（含備援模型那次）重查記憶開關並重建內容。含本次抽到、兩個字以上稱呼的事實不存（`member_style.mentions`）。
+  - 抽取每次送出前（含備援模型那次）重查記憶開關並重建內容。含本次抽到、兩個字以上稱呼的事實不存（`style.find_names`）。
+  - 表 `ai_chat.ai_topic_member`（同一份 migration）：`topic_id`（外鍵，刪話題時一起刪）、`user_id`（有索引）。`topics` 收攏時與話題同一交易寫入發話者與被提到的成員。
+  - `memory.all_about(user_id)`：回傳這個人的事實、相處方式、他說的對話；另列提到他的位置（只有 ID 與位置）與含他的話題。沒有指令、API 或後台頁面呼叫它。
   - 抽取指示：「你」指星羽，替星羽取綽號或要星羽扮演誰不記；要星羽做動作、唸出或查詢資料的梗不收；權限頭銜舉例含「管理員」。
   - `agent.py` 的 `reply_settings()`：主回覆思考等級 medium，不設輸出上限；思考 token 由 pydantic-ai 併入 `output_tokens`。
   - `bot.py`：AI 指令的自動完成在 `on_application_command_auto_complete` 整段包進 AI 情境，含 py-cord 在 callback 回傳後送出選項；失敗在情境內記完。
