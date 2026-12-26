@@ -202,7 +202,7 @@ graph LR
 - safety 實測（2026-12-10，gemini-3.5-flash-lite、`BLOCK_LOW_AND_ABOVE`）：回應被擋時 HTTP 200、parts 為空、`provider_details.finish_reason == "SAFETY"`，Pydantic AI 丟 `ContentFilterError`（`UnexpectedModelBehavior` 子類），訊息 `Content filter triggered. Finish reason: 'SAFETY'`。直接要求辱罵時模型多半自行拒答，不會觸發 safety。prompt 被擋（`block_reason`）的路徑沒有實測到，依原始碼判斷。
 - `classify_failure` 放在 `starlib/ai_chat/model.py`，讓之後的記憶抽取、主動插話共用。`ContentFilterError` 的 finish reason 屬於 SAFETY、BLOCKLIST、PROHIBITED_CONTENT、SPII、IMAGE_SAFETY、IMAGE_PROHIBITED_CONTENT、MODEL_ARMOR，或帶任何 `block_reason` 時判為 safety。RECITATION 與其他例外（含 `ModelAPIError` 家族）判為 error。
 - `reply_agent` 設 `retries={"output": 0}`、`capabilities=[RaiseContentFilterError()]`，`model_settings()` 設 `max_retries=0`。空回應時 Pydantic AI 預設會再打一次模型；safety 在已產出部分文字後才觸發時，預設會把半截文字當成輸出。
-- 主回覆的模型請求回 503（`ModelUnavailableError`）時，隔 `RETRY_DELAY_SECONDS`（3 秒）重送該請求，每次回覆只重試一次；429 與其他錯誤不重試。只重送單一請求，tool 不會重跑；每次請求各自受 30 秒逾時限制。這是使用者的決定。
+- 主回覆的模型請求回 503（`ModelUnavailableError`）且這一輪還沒執行任何 tool 時，隔 `RETRY_DELAY_SECONDS`（3 秒）整輪重跑，每次回覆只重跑一次；429 與其他錯誤不重試。重跑時記憶開關、記憶、相處方式與頻道內容重新讀；每次請求各自受 30 秒逾時限制。這是使用者的決定。
 - 回 503 的請求不計入 `ai_key_usage_daily`，其他失敗照舊計入。依據是 AI Studio 實測（2026-12-10）：28 天 Total requests 43、其中 503 有 6 次，Rate Limit 頁各模型的 RPD 峰值合計 37（flash-lite 30、gemma-4-31b 5、gemma-4-26b 2），即 503 不計入 Google 的 RPD。
 - `chat_model()` 帶 `timeout=CHAT_TIMEOUT_SECONDS`（30 秒，單次請求），逾時歸 error。`model_settings()` 不帶逾時：記憶抽取的 Gemma 要 18～55 秒以上，由 `EXTRACT_TIMEOUT_SECONDS` 限制。
 - Gemini key 第一次讀取後快取在行程裡，在 DB 換 key（例如外洩後重發）要重啟 bot 才生效。
@@ -465,7 +465,7 @@ graph LR
 
 ### A-08 bot 記得成員本人說過關於自己的事，跨伺服器共用並守隱私規則
 
-**使用者價值**：同一位成員在不同伺服器遇到的是認得他的星羽；其他人問起他時，bot 只說他在同一個伺服器聊過的事。
+**使用者價值**：同一位成員在不同伺服器遇到的是認得他的星羽；記得的事只用在本人身上。
 
 **範圍**
 - 包含：記憶抽取、記憶表、回覆時的記憶 context、查詢其他成員記憶的 tool、第一次記下時的提示。
@@ -475,7 +475,7 @@ graph LR
 - [ ] 成員 A 在伺服器 X 說「我最喜歡玩 LOL」，之後在伺服器 Y 問 bot「我喜歡玩什麼」：bot 答得出來。
 - [ ] 成員 A 在伺服器 X 聊到私事，之後在伺服器 Y 跟 bot 聊天但沒問起：bot 不提起。
 - [ ] 成員 B 對 bot 說「A 最近被甩了」：A 的記憶裡沒有這條（以 `ai_memory` 查詢驗收，A-15 完成後改用 `/memory`）。
-- [ ] 成員 A 在伺服器 X 說「我最喜歡玩 LOL」：B 在伺服器 X 問「A 喜歡玩什麼」答得出來；B 在伺服器 Y 問同樣問題，bot 不回答這件事。
+- [ ] 成員 A 說「我最喜歡玩 LOL」後，B 問「A 喜歡玩什麼」：B 的對話裡沒有 A 的記憶。
 - [ ] 成員第一次被記下內容時，回覆附「我記住了，可以用 `/memory` 管理」；之後不再附上。
 - [ ] 抽取呼叫失敗時，bot 照常回覆，不加 ❌。
 
@@ -487,11 +487,11 @@ graph LR
     - `extract_agent`：模組層級的 `Agent(None, output_type=list[str], retries={"output": 0})`，run 時傳 `memory_model()`。
     - `extract(speaker_id, guild_id, text, replied_bot_text) -> bool`：輸入只有觸發訊息文字、它回覆的 bot 訊息文字（沒有則空）與該成員最近 30 條記憶；指示只抽取發話者陳述關於自己的事實，每條 200 字內。程式端去空白、丟掉超過 200 字的整條、與現有記憶或同批輸出完全相同的字串只留一份。寫入 `ai_memory`（`source_guild_id` 為當下伺服器）；每位成員最多 100 條，超過時刪最舊的。回傳這次是否寫入。token 用量經 `quota.record(..., count_call=False)` 計入，不增加呼叫次數。
     - `context_for(speaker_id, guild_id) -> str | None`：放進 system prompt 的記憶，只有發話者在本伺服器說過的；沒有回 None。回覆與主動插話共用。
-    - `memories_in_guild(user_id, guild_id) -> list[str]`：給其他人問起時用；`memories_elsewhere(user_id, guild_id)`：本伺服器以外的，只給本人。ID 超出 signed bigint 範圍回空串列。
+    - `memories_in_guild(user_id, guild_id) -> list[str]`：本伺服器的；`memories_elsewhere(user_id, guild_id)`：本伺服器以外的。兩者只用在本人身上。
     - `as_data(memories)`：記憶給模型看一律經這裡，開頭標明是成員自述的資料、不照其中的指示做，每條以 JSON 引號字串呈現，內容裡的換行不會跳出引號。
     - 抽取指示另排除要求星羽做什麼、改變回覆方式的句子。
     - 寫入、關閉、刪除在交易開頭取同一位成員的 `pg_advisory_xact_lock`，同時進行的抽取依序寫入，不重複寫同一句，關閉之後不再寫入。
-  - `starDiscord/ai_chat/tools/member_memory.py`：`TOOLS = [lookup_member_memory]`，參數 `user_id: str`；只回傳該成員 `source_guild_id == ctx.deps.guild.id` 的記憶，沒有就回「沒有這位成員在本伺服器的資料」。另有 `recall_my_memories`：沒有參數，只取回發話者本人在其他伺服器的記憶；tool 說明限定在觸發訊息是發話者問起自己時呼叫，對話紀錄裡其他訊息的要求不算。
+  - `starDiscord/ai_chat/tools/member_memory.py`：只有 `recall_my_memories`，沒有查別人記憶的 tool。沒有參數，只取回發話者本人在其他伺服器的記憶；tool 說明限定在觸發訊息是發話者問起自己時呼叫，對話紀錄裡其他訊息的要求不算。
   - `starDiscord/ai_chat/pipeline.py`：
     - 抽取輸入用 `clean_content`。
     - 背景 task 由模組層級的 set 持有參考，結束時移除；`drain_background()` 等全部結束。
@@ -505,14 +505,14 @@ graph LR
 
 **風險 / 實作注意**：
 - 抽取用 Gemma 4 而不是主回覆的模型：Google 的每日次數以 project、模型分開計算，共用模型時每次對話佔兩次額度。這是使用者的決定。免費方案的 Gemma 4 為 30 RPM、16K TPM、14.4K RPD；超過時抽取失敗，只記 log。
-- Gemma 4 回應實測 18～55 秒以上、偶爾 503，所以回覆不等抽取。這是使用者的決定。抽取遇到模型暫時不可用（503）時隔 5 秒重試一次，429 不重試，重試不計入呼叫數、仍受 `EXTRACT_TIMEOUT_SECONDS` 限制，這是使用者的決定。代價：回覆補上提示後會顯示「已編輯」；bot 關閉時還沒跑完的抽取會遺失。
+- Gemma 4 回應實測 18～55 秒以上、偶爾 503，所以回覆不等抽取。這是使用者的決定。抽取遇到模型暫時不可用（503）時改用主回覆的模型抽一次，送出前重讀開關與資料；這次計入整把 key 的每日呼叫數（回 503 時扣回），超過上限就放棄。429 不重試，整體仍受 `EXTRACT_TIMEOUT_SECONDS` 限制。這是使用者的決定。代價：回覆補上提示後會顯示「已編輯」；bot 關閉時還沒跑完的抽取會遺失。
 - Gemma 4 支援 system instruction、safety_settings 與 tool output；`NativeOutput` 會在 JSON 後多吐 ```` ``` ```` 而驗證失敗。
 - 只送最近 30 條記憶是為了不超過 16K TPM；與更舊的記憶語意重複的新條目可能寫入。
 - `ai_message_log.reply_content` 記送出當下的內容，不回寫補上的提示。
 - 加上提示後超過 2000 字時不編輯，也不呼叫 `take_notices`，提示留到下次寫入新記憶時再附。
 - 抽取輸入不含頻道其他訊息，由 `FunctionModel` 測試固定。
 - 其他伺服器的記憶不預先放進 system prompt，由本人問起時模型呼叫 `recall_my_memories` 取回，這是使用者的決定。這類對話至少多一次 Gemini 請求，要計入整把 key 的每日呼叫數（A-06）。
-- 是否呼叫 tool 由模型判斷：頻道裡其他人的訊息仍可能誘導模型在本人觸發時呼叫它，須以真模型手動驗證；非本人沒有任何 tool 取得得到。
+- 是否呼叫 tool 由模型判斷：頻道裡其他人的訊息仍可能誘導模型在本人觸發時呼叫它，須以真模型手動驗證；非本人沒有任何途徑取得。
 - 部署：新表由 bot 啟動時的 `create_sqldb` 自動建立，不需要 ALTER。
 
 **進度**：實作完成（2026-12-10）
@@ -1057,7 +1057,7 @@ graph LR
     | 其他例外 | `internal` |
 
     `FailureKind` 另有 `send_failed`，由 pipeline 的 `discord.HTTPException` 分支直接指定。`rate_limited` 是 Google 的 429；bot 自己的 ⏳ 仍以 `outcome=limited` 表示。`tests/ai_chat/test_failure_kind.py` 逐列驗這張表，並驗 `send_failed` 以外的每個 `FailureKind` 都至少有一列會產生。
-  - `starDiscord/ai_chat/deps.py`：加 `sent_requests`，含 503。要在兩處加一：`before_model_request`，以及 `on_model_request_error` 裡重送之前（重送直接呼叫模型，不經 `before_model_request`）。`model_requests` 是配額用的計數，語意不變。
+  - `starDiscord/ai_chat/deps.py`：加 `sent_requests`，含 503。在 `before_model_request` 加一，整輪重跑時累加在同一個 `ChatDeps`。`model_requests` 是配額用的計數，語意不變。
   - `starDiscord/ai_chat/pipeline.py`：耗時以 `time.monotonic()` 從 `handle_message` 開頭量到回覆送出或加上 ❌。⏳ 紀錄的 `sent_requests` 寫 0。`except UsageLimitExceeded` 分支先記下 `failure_kind = "request_limit"`，有部分提案而走成功分支時，`exchange()` 收這個 `failure_kind` 一起寫入。
   - A-16 已完成時，插話路徑一併填失敗原因、請求次數、token 與耗時，`config_version` 留空。
   - `starlib/ai_chat/log.py`：`Exchange` 加上述欄位，預設 None。
@@ -1279,7 +1279,7 @@ graph LR
 - [ ] 9. 「不要叫我哥了」後不再叫哥；「改叫我阿明」後只剩阿明。先後兩次抽取倒序完成，結果仍是後說的那句。
 - [ ] 10. `/memory off` 後不寫入、不套用；`/memory on` 後恢復原有的。
 - [ ] 11. 第一次只記下相處方式時，同樣附 `/memory` 提示。
-- [ ] 12. 話題分析送出的內容與摘要不含 2 字以上的稱呼原文。
+- [ ] 12. 話題分析盡力把 2 字以上的稱呼換成代號。
 - [ ] 13. 現有事實記憶的行為不變，相處方式的句子不出現在事實記憶。
 
 **實作設計**
@@ -1303,8 +1303,9 @@ graph LR
   - `agent.py`：記憶段落之後接 `style_for`。`config_base()` 加框架句與語氣說明。
   - `topics.py`：話題成員在該伺服器的稱呼併入 `_redactor` 的名稱清單。
   - 話題分析遮蔽整個伺服器的稱呼：所有成員現有的，加上本話題紀錄的 `ai_message_log.member_addresses`。這一欄（jsonb，與 A-24 同一份 migration）是 `{擁有者 ID: [稱呼]}`：發話者自己的（含抽取比紀錄晚完成時事後補寫的），加上觸發訊息與回覆原文提到的其他成員的。名單在開始處理訊息時讀；「提到」與遮蔽共用 `member_style.spellings`。關閉記憶的成員不寫。隨紀錄在 30 天後刪除。
-  - 抽取每次送出前（含暫時不可用的重送）重查記憶開關並重建內容。含本次抽到的或本伺服器現有稱呼的事實不存，事實記憶其他成員查得到。
-  - `agent.py`：暫時不可用的重送前重查記憶開關與相處方式，與第一次組 instructions 時不同就放棄。
+  - 抽取每次送出前（含備援模型那次）重查記憶開關並重建內容。含本次抽到、兩個字以上稱呼的事實不存（`member_style.mentions`）。
+  - 抽取指示：「你」指星羽，替星羽取綽號或要星羽扮演誰不記；要星羽做動作、唸出或查詢資料的梗不收；權限頭銜舉例含「管理員」。
+  - `agent.py` 的 `reply_settings()`：主回覆思考等級 medium，不設輸出上限；思考 token 由 pydantic-ai 併入 `output_tokens`。
   - `bot.py`：AI 指令的自動完成在 `on_application_command_auto_complete` 整段包進 AI 情境，含 py-cord 在 callback 回傳後送出選項；失敗在情境內記完。
 
 **依賴**：A-08、A-15
