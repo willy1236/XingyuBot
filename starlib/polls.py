@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal
@@ -90,6 +91,18 @@ def visibility(poll: Poll, role: ViewerRole) -> tuple[bool, bool]:
 def can_manage(role: ViewerRole) -> bool:
     """能否結算、刪除。"""
     return role == "creator"
+
+
+def vote_weight(role_settings: Mapping[int, tuple[bool, int]], held_role_ids: Collection[int]) -> int | None:
+    """成員按下選項時這一票的權重；None 代表沒有投票資格。
+
+    role_settings 為 {身分組 ID: (是否為限定身分組, 權重)}。
+    """
+    limits = {role_id for role_id, (is_only_role, _) in role_settings.items() if is_only_role}
+    if limits and limits.isdisjoint(held_role_ids):
+        return None
+    held_weights = (weight for role_id, (_, weight) in role_settings.items() if role_id in held_role_ids)
+    return max([WEIGHT_MIN, *held_weights])
 
 
 def _field(path: str, reason: str) -> dict:

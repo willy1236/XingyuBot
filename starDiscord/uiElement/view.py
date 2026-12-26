@@ -31,7 +31,7 @@ from starlib.database import (
 )
 from starlib.exceptions import FeatureNotConfiguredError
 from starlib.instance import mcsm_api, vip_admin_channel
-from starlib.polls import PollResults
+from starlib.polls import PollResults, vote_weight
 from starlib.tickets import DEFAULT_BUTTON_LABEL
 from starlib.utils import find_netbird_network, find_radmin_vpn_network, nowtz
 
@@ -122,43 +122,30 @@ class PollOptionButton(discord.ui.Button):
         view: PollView = self.view
         if await poll_is_gone(interaction, view):
             return
-        can_vote = False
-        have_only_role = False
-        vote_magnification = 1
-        if view.role_dict:
-            for roleid in view.role_dict:
-                if view.role_dict[roleid][0]:
-                    have_only_role = True
-                    role = interaction.user.get_role(roleid)
-                    if role:
-                        can_vote = True
-
-                if view.role_dict[roleid][1] > vote_magnification:
-                    vote_magnification = view.role_dict[roleid][1]
-
-        if not view.role_dict or (have_only_role and can_vote):
-            r = view.sqldb.set_user_poll(
-                self.option.poll_id,
-                interaction.user.id,
-                self.option.option_id,
-                nowtz(),
-                vote_magnification,
-                view.poll.number_of_user_votes,
-            )
-            if r == 2:
-                await interaction.response.send_message(
-                    f"{interaction.user.mention} 已投了 {view.poll.number_of_user_votes} 票而無法投票", ephemeral=True
-                )
-            elif r == 1:
-                await interaction.response.send_message(
-                    f"{interaction.user.mention} 已投票給 {self.label} {vote_magnification} 票", ephemeral=True
-                )
-            else:
-                await interaction.response.send_message(
-                    f"{interaction.user.mention} 已取消投票給 {self.label}", ephemeral=True
-                )
-        else:
+        weight = vote_weight(view.role_dict, {role.id for role in interaction.user.roles})
+        if weight is None:
             await interaction.response.send_message(f"{interaction.user.mention}：你沒有投票資格", ephemeral=True)
+            return
+        r = view.sqldb.set_user_poll(
+            self.option.poll_id,
+            interaction.user.id,
+            self.option.option_id,
+            nowtz(),
+            weight,
+            view.poll.number_of_user_votes,
+        )
+        if r == 2:
+            await interaction.response.send_message(
+                f"{interaction.user.mention} 已投了 {view.poll.number_of_user_votes} 票而無法投票", ephemeral=True
+            )
+        elif r == 1:
+            await interaction.response.send_message(
+                f"{interaction.user.mention} 已投票給 {self.label} {weight} 票", ephemeral=True
+            )
+        else:
+            await interaction.response.send_message(
+                f"{interaction.user.mention} 已取消投票給 {self.label}", ephemeral=True
+            )
 
 
 class PollEndButton(discord.ui.Button):
