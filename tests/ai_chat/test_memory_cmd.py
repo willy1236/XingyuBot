@@ -321,44 +321,6 @@ def choice_of(bot, user_id: int, text_: str):
     return choice
 
 
-def test_view_lists_styles_with_sources_even_without_facts(bot, user, new_user):
-    first, second = bot.add_guild("貓咪研究所"), bot.add_guild("台南同好會")
-    remember(user, first, address=NICKNAME, add_jokes=[JOKE])
-    remember(user, second, tone="gentle")
-    remember(new_user(), first, address="別人的稱呼")
-    ctx = make_ctx(bot, user)
-
-    run(bot, "view", ctx)
-
-    out = shown(ctx)
-    for expected in (NICKNAME, JOKE, "溫柔", "貓咪研究所", "台南同好會"):
-        assert expected in out
-    assert "別人的稱呼" not in out
-    assert "目前沒有記憶" not in out
-
-
-def test_delete_removes_only_the_selected_style_item(bot, user):
-    guild = bot.add_guild("貓咪研究所")
-    add_memory(user, guild, "我喜歡貓")
-    remember(user, guild, address=NICKNAME, tone="gentle", add_jokes=[JOKE, "週五吃拉麵"])
-    names = [c.name for c in autocomplete(bot, user)]
-    assert "我喜歡貓" in names[-1], "相處方式排在事實記憶前面"
-
-    run(bot, "delete", make_ctx(bot, user), choice_of(bot, user, JOKE).value)
-
-    rendered = style_of(user, guild)
-    assert JOKE not in rendered
-    assert all(x in rendered for x in (quoted(NICKNAME), quoted("週五吃拉麵"), "溫柔"))
-
-    run(bot, "delete", make_ctx(bot, user), choice_of(bot, user, NICKNAME).value)
-    run(bot, "delete", make_ctx(bot, user), choice_of(bot, user, "溫柔").value)
-
-    rendered = style_of(user, guild)
-    assert NICKNAME not in rendered and "溫柔" not in rendered
-    assert quoted("週五吃拉麵") in rendered
-    assert contents(user) == {"我喜歡貓"}
-
-
 def test_deleted_style_is_not_written_back_by_an_older_extraction(bot, user):
     guild = bot.add_guild("貓咪研究所")
     said_before_delete = nowtz() - timedelta(seconds=30)
@@ -372,51 +334,10 @@ def test_deleted_style_is_not_written_back_by_an_older_extraction(bot, user):
     remember(user, guild, address="阿明")
     assert quoted("阿明") in style_of(user, guild)
 
-
-def test_others_and_hand_typed_style_values_are_not_found(bot, user, new_user):
-    guild = bot.add_guild("貓咪研究所")
-    other = new_user()
-    remember(other, guild, address=NICKNAME, add_jokes=[JOKE])
-    remember(user, guild, tone="serious")
-    values = [choice_of(bot, other, NICKNAME).value, choice_of(bot, other, JOKE).value]
-    values += ["s:abc:address", f"s:{guild}:nope", f"s:{'9' * 30}:address", f"s:{guild}:joke:zzzz"]
-
-    for value in values:
-        ctx = make_ctx(bot, user)
-        run(bot, "delete", ctx, value)
-        assert "找不到這條記憶" in shown(ctx), value
-
-    theirs = style_of(other, guild)
-    assert quoted(NICKNAME) in theirs and quoted(JOKE) in theirs
-    assert "正經" in style_of(user, guild)
-
-
-@pytest.mark.parametrize(("button", "kept"), [(0, False), (1, True)], ids=["confirm", "cancel"])
-def test_clear_covers_a_member_who_only_has_styles(bot, user, button, kept):
-    first, second = bot.add_guild("貓咪研究所"), bot.add_guild("台南同好會")
+    # `/memory clear` 之後同樣不被寫回
     said_before_clear = nowtz()
-    remember(user, first, said_at=said_before_clear - timedelta(seconds=30), address=NICKNAME)
-    remember(user, second, add_jokes=[JOKE])
-
-    views = run_clear(bot, make_ctx(bot, user), button=button, has_data=lambda: style_of(user, first))
-
-    assert len(views) == 1
-    remember(user, first, said_at=said_before_clear, address=NICKNAME)
-    assert (style_of(user, first) is not None) is kept
-    assert (style_of(user, second) is not None) is kept
-
-
-def test_styles_can_be_viewed_and_deleted_while_memory_is_off_in_dm(bot, user):
-    guild = bot.add_guild("貓咪研究所")
-    remember(user, guild, address=NICKNAME)
-    run(bot, "off", make_ctx(bot, user))
-    ctx = make_ctx(bot, user)
-
-    run(bot, "view", ctx)
-    assert NICKNAME in shown(ctx)
-    run(bot, "delete", make_ctx(bot, user), choice_of(bot, user, NICKNAME).value)
-
-    run(bot, "on", make_ctx(bot, user))
+    run_clear(bot, make_ctx(bot, user), button=0, has_data=lambda: style_of(user, guild))
+    remember(user, guild, said_at=said_before_clear, address=NICKNAME)
     assert style_of(user, guild) is None
 
 

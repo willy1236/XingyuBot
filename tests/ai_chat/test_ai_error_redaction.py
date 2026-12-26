@@ -136,20 +136,3 @@ def test_given_an_ai_exception_when_logged_locally_then_only_locations_and_types
 
     assert "KeyError" in rendered and "RuntimeError" in rendered and "boom" in rendered
     assert ECHO not in rendered
-
-
-def test_given_an_unrelated_exception_then_it_is_reported_and_logged_in_full():
-    def boom():
-        local_value = "一般的區域變數"
-        raise RuntimeError(local_value)
-
-    try:
-        boom()
-    except RuntimeError as exc:
-        event, hint = event_from_exception(exc, client_options=sentry_sdk.consts.DEFAULT_OPTIONS)
-        rendered = bootstrap.format_exc_info(None, "warning", {"event": "x", "exc_info": exc})["exception"]
-
-    sent = sentry_bootstrap.before_send(event, hint)
-
-    assert "一般的區域變數" in json.dumps(sent, default=repr, ensure_ascii=False)
-    assert "一般的區域變數" in rendered

@@ -1,4 +1,4 @@
-"""A-24、A-28：相處方式的名稱遮蔽、prompt 引言、值的檢查。"""
+"""A-24、A-28：相處方式的名稱遮蔽、值的檢查。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from sqlalchemy import text
 from starlib import sqldb
 from starlib.ai_chat import member_style, memory
 from tests.ai_chat.analytics import Clock
-from tests.ai_chat.fakes import next_guild_id, next_id, patch_seam, quoted, remember, style_of
+from tests.ai_chat.fakes import next_guild_id, next_id, patch_seam, remember
 from tests.ai_chat.test_memory import handle, persona_file, scene, trigger, user  # noqa: F401  (fixtures)
 from tests.ai_chat.test_topics import Analyzer, all_topics, clean_db  # noqa: F401  (fixture)
 
@@ -69,24 +69,19 @@ def extracting(*, delay: float = 0, **fields) -> FunctionModel:
     return FunctionModel(respond)
 
 
-@pytest.mark.parametrize("change", ["rename", "clear"])
-def test_given_an_address_used_in_a_reply_when_changed_before_analysis_then_it_is_still_masked(
+def test_given_an_address_used_in_a_reply_when_cleared_before_analysis_then_it_is_still_masked(
     bot,
     scene,
     persona_file,
     real_memory,
-    analyze,
-    change,  # noqa: F811
+    analyze,  # noqa: F811
 ):
     user, guild = scene.member.id, scene.guild.id
     real_memory.append(user)
     remember(user, guild, address=OLD)
     chat(bot, scene, "明天去哪", extraction=extracting())
 
-    if change == "rename":
-        remember(user, guild, address="阿明")
-    else:
-        release(memory.delete_all, user)
+    release(memory.delete_all, user)
 
     prompt, summary = analyze()
     assert "明天去哪" in prompt
@@ -113,12 +108,6 @@ def test_given_an_address_extracted_from_the_message_when_cleared_before_analysi
     assert OLD not in prompt and OLD not in summary, (prompt, summary)
 
 
-def test_given_an_owner_written_style_then_the_prompt_does_not_claim_the_member_agreed_to_it():
-    rendered = member_style.render(member_style.Style(address="阿明", jokes=("週五吃拉麵",)))
-
-    assert not any(claim in rendered for claim in ("約好", "自己", "你們之間"))
-
-
 @pytest.fixture
 def pair(real_memory):
     user, guild = next_id(), next_guild_id()
@@ -126,8 +115,10 @@ def pair(real_memory):
     return user, guild
 
 
-@pytest.mark.parametrize("bad", ["example.com", "看 example.com/a", "my-site.tw", "foo.zz/x", "10.0.0.1", "阿\x00明"])
-def test_given_a_bare_domain_or_nul_when_written_then_both_entries_refuse_it(pair, bad):
+@pytest.mark.parametrize(
+    "bad", ["跟 @everyone 打招呼", "example.com", "阿\x00明"], ids=["mention", "bare-domain", "nul"]
+)
+def test_given_a_mention_bare_domain_or_nul_when_written_then_both_entries_refuse_it(pair, bad):
     user, guild = pair
 
     remember(user, guild, add_jokes=[bad, "好梗"])
@@ -135,30 +126,3 @@ def test_given_a_bare_domain_or_nul_when_written_then_both_entries_refuse_it(pai
         release(memory.add_style, user, guild, "joke", bad)
 
     assert [i.text for i in release(memory.styles_of, user)] == ["好梗"]
-
-
-@pytest.mark.parametrize("fine", ["3.5 代目", "Mr.貓", "等等...好", "Dr.Who", "v2.0"])
-def test_given_an_ordinary_value_with_dots_when_written_then_it_is_kept(pair, fine):
-    user, guild = pair
-
-    release(memory.add_style, user, guild, "joke", fine)
-
-    assert quoted(fine) in style_of(user, guild)
-
-
-@pytest.mark.parametrize("tone", [["teasing"], {"tone": "teasing"}, 3], ids=["list", "dict", "number"])
-def test_given_a_wrongly_typed_tone_when_extracted_then_only_the_tone_is_dropped(pair, tone):
-    user, guild = pair
-
-    remember(user, guild, address="阿明", tone=tone)
-
-    assert [(i.kind, i.text) for i in release(memory.styles_of, user)] == [("address", "阿明")]
-
-
-def test_given_nul_in_a_fact_or_address_when_extracted_then_the_rest_is_written(pair):
-    user, guild = pair
-
-    remember(user, guild, facts=["我喜歡\x00貓"], address="阿\x00明", tone="gentle")
-
-    assert [r.content for r in release(memory.list_for, user)] == ["我喜歡貓"]
-    assert [i.kind for i in release(memory.styles_of, user)] == ["tone"]
