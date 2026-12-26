@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi.routing import APIRoute, iter_route_contexts
 
+import sentry_bootstrap
 from tests.helpers.dashboard_setup import (
     BAN,
     KICK,
@@ -260,6 +261,12 @@ def _guard_of(call: Any) -> Guard | None:
     return None
 
 
+def _not_a_guard(call: Any) -> bool:
+    """不擋任何人的 dependency。略過它們不影響分類：只掛這些的路由等同什麼都沒掛。"""
+    # 只標記「這是 AI 對話」，讓錯誤回報遮蔽原文
+    return call is sentry_bootstrap.ai_request
+
+
 def _closure(call: Any) -> dict[str, Any]:
     return {n: c.cell_contents for n, c in zip(call.__code__.co_freevars, call.__closure__ or (), strict=False)}
 
@@ -291,6 +298,8 @@ def dashboard_routes(app: Any) -> list[Route]:
             raise UnknownGuard(f"{path} 不是一般的 API 路由（{type(rc.original_route).__name__}），矩陣不知道怎麼打")
         guards, unknown = [], []
         for call in _dependencies(rc.dependant):
+            if _not_a_guard(call):
+                continue
             guard = _guard_of(call)
             if guard is None:
                 unknown.append(getattr(call, "__qualname__", repr(call)))
