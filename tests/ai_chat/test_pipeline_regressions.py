@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 from starDiscord.ai_chat.pipeline import Handling
 from starlib import sqldb as real_sqldb
-from starlib.ai_chat import log, memory, notices, quota
+from starlib.ai_chat import extraction, log, notices, quota
 from starlib.notify_fields import CHANNEL_SPECS
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
@@ -193,7 +193,7 @@ def test_memory_hint_edit_never_pings(bot, scene, monkeypatch):
     async def remembered(*args, **kwargs):
         return True
 
-    patch_seam(monkeypatch, memory, "extract", remembered)
+    patch_seam(monkeypatch, extraction, "extract", remembered)
     patch_seam(monkeypatch, notices, "take_notices", lambda uid, kinds: ["記住了"] if "memory_hint" in kinds else [])
     _, channel, member = scene
     msg = mention(bot, channel, member, "我喜歡拉麵")
@@ -221,7 +221,7 @@ def test_safety_block_cancels_memory_extraction(bot, scene, monkeypatch):
         finished.append(1)
         return False
 
-    patch_seam(monkeypatch, memory, "extract", slow_extract)
+    patch_seam(monkeypatch, extraction, "extract", slow_extract)
     patch_seam(monkeypatch, safety, "report_blocked", AsyncMock())
     _, channel, member = scene
 

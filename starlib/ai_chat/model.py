@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-from typing import Literal
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from google.genai.types import HarmBlockThreshold, HarmCategory
+from pydantic_ai import Agent, capture_run_messages
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
@@ -25,8 +29,11 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models import Model
 from pydantic_ai.models.google import GoogleModel, GoogleModelSettings
 from pydantic_ai.providers.google import GoogleProvider
+from pydantic_ai.run import AgentRunResult
 
 from sentry_bootstrap import require_ai_context
 from starlib.database import APIType, sqldb
@@ -80,6 +87,59 @@ def model_settings() -> GoogleModelSettings:
         ],
         max_retries=0,
     )
+
+
+@dataclass(frozen=True)
+class Call:
+    """一次嘗試要送什麼。"""
+
+    prompt: str
+    model: Model
+    #: 疊在 `model_settings()` 上
+    settings: GoogleModelSettings = field(default_factory=GoogleModelSettings)
+    #: 其餘交給 `Agent.run` 的參數
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+async def run_agent[D, O](
+    agent: Agent[D, O],
+    attempt: Callable[[int], Awaitable[Call | None]],
+    *,
+    attempts: int = 1,
+    retry_if: Callable[[list[ModelMessage]], bool] = lambda _: True,
+    delay: float = 0,
+    timeout: float | None = None,
+    trace: list[ModelMessage] | None = None,
+) -> AgentRunResult[O] | None:
+    """模型呼叫的唯一入口。模型暫時不可用（503）且 `retry_if` 同意時，隔 `delay` 秒再嘗試。
+
+    `attempt(n)` 組出第 n 次嘗試，回 None 表示放棄，整個回 None。`trace` 收最後一次嘗試的訊息，失敗時也拿得到。
+    `timeout` 是單次嘗試整段的期限。
+    """
+    for n in range(attempts):
+        call = await attempt(n)
+        if call is None:
+            break
+        # 失敗的 run 沒有 result，經 capture 才拿得到失敗前的訊息
+        with capture_run_messages() as messages:
+            try:
+                return await asyncio.wait_for(
+                    agent.run(
+                        call.prompt,
+                        model=call.model,
+                        model_settings={**model_settings(), **call.settings},
+                        **call.options,
+                    ),
+                    timeout,
+                )
+            except ModelUnavailableError:
+                if n + 1 == attempts or not retry_if(messages):
+                    raise
+            finally:
+                if trace is not None:
+                    trace[:] = messages
+        await asyncio.sleep(delay)
+    return None
 
 
 # Pydantic AI 把這些 Gemini finish reason 都轉成 content_filter；RECITATION（引用受版權內容）不算 safety

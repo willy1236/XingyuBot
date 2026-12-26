@@ -31,7 +31,7 @@ from starDiscord.cmds.ai_chat import AIChat
 from starDiscord.cmds.error import error as ErrorCog
 from starDiscord.cmds.memory import Memory, _memory_autocomplete
 from starlib import sqldb
-from starlib.ai_chat import access, memory, safety_events
+from starlib.ai_chat import access, extraction, memory, safety_events
 from starlib.ai_chat import persona as ai_persona
 from starlib.ai_chat.safety_events import BlockedEvent
 from starServer.dashboard.db import run_db
@@ -107,7 +107,7 @@ def test_given_extraction_keeps_failing_when_reported_then_no_member_text_or_id_
     store(user, guild)
     events.clear()
 
-    with memory.extract_agent.override(model=FunctionModel(unavailable)):
+    with extraction.extract_agent.override(model=FunctionModel(unavailable)):
         asyncio.run(pipeline._extract(user, guild, SAID, None, datetime.now(UTC), set()))
 
     assert_clean(events, output.getvalue(), ids=(user, guild))
@@ -132,7 +132,7 @@ def test_given_the_reply_model_fails_when_reported_then_the_event_has_no_prompt_
 
     with (
         agent.reply_agent.override(model=FunctionModel(unavailable)),
-        memory.extract_agent.override(model=FunctionModel(unavailable)),
+        extraction.extract_agent.override(model=FunctionModel(unavailable)),
     ):
         handle(bot, msg)
 

@@ -13,6 +13,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import text
 
 from starlib import sqldb
+from starlib.ai_chat import extraction as extractor
 from starlib.ai_chat import log, member_style, memory
 from starlib.utils import nowtz
 from tests.ai_chat.analytics import Clock
@@ -60,7 +61,7 @@ def chat(bot, scene, said: str, *, extraction: FunctionModel):
 
     msg, _ = trigger(bot, scene, said)
     reply = FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart(f"好的{OLD}")]))
-    with reply_agent.override(model=reply), memory.extract_agent.override(model=extraction):
+    with reply_agent.override(model=reply), extractor.extract_agent.override(model=extraction):
         handle(bot, msg)
 
 
@@ -90,12 +91,12 @@ def test_given_an_address_renamed_around_the_reply_when_analyzed_then_the_one_in
     release(memory.add_style, silent, guild, "address", "琥珀貓頭鷹")
     release(memory.add_style, former, guild, "address", "灰色野狼")
 
-    def then(fn, *actions):
+    def then(fn, *actions, when=lambda *args: True):
         pending = list(actions)
 
         def wrapped(*args):
             result = fn(*args)
-            while pending:
+            while pending and when(*args):
                 pending.pop(0)()
             return result
 
@@ -105,9 +106,10 @@ def test_given_an_address_renamed_around_the_reply_when_analyzed_then_the_one_in
         return partial(release, memory.add_style, user, guild, "address", new)
 
     with monkeypatch.context() as patch:
-        roster = then(memory.addresses_in_guild, rename(OLD), partial(release, memory.delete_all, former))
-        patch.setattr(memory, "addresses_in_guild", roster)
-        patch.setattr(memory, "style_for", then(memory.style_for, rename("船長丙")))
+        roster = then(memory.names, rename(OLD), partial(release, memory.delete_all, former))
+        patch.setattr(memory, "names", roster)
+        replied = then(memory.read, rename("船長丙"), when=lambda *args: args[-1] is memory.Use.REPLY)
+        patch.setattr(memory, "read", replied)
         chat(bot, scene, "明天約琥珀貓頭鷹跟灰色野狼去哪", extraction=extracting())
 
     def stored() -> list[tuple]:
@@ -154,8 +156,8 @@ def test_given_memory_turned_off_midway_then_nothing_old_is_resent(
         release(memory.set_disabled, user, True)
         raise ModelHTTPError.for_category(ModelUnavailableError, status_code=503, model_name="m", body={})
 
-    with memory.extract_agent.override(model=FunctionModel(turn_off_then_fail)):
-        asyncio.run(memory.extract(user, scene.guild.id, "明天去哪", None, said_at=nowtz()))
+    with extractor.extract_agent.override(model=FunctionModel(turn_off_then_fail)):
+        asyncio.run(extractor.extract(user, scene.guild.id, "明天去哪", None, said_at=nowtz()))
     assert len(sent) == 1
 
     # 主回覆整輪重跑一次，重新組出的內容不含已關閉的相處方式
@@ -166,7 +168,7 @@ def test_given_memory_turned_off_midway_then_nothing_old_is_resent(
     sent.clear()
     msg, _ = trigger(bot, scene, "今天呢")
     with agent.reply_agent.override(model=FunctionModel(turn_off_then_fail)):
-        with memory.extract_agent.override(model=extracting()):
+        with extractor.extract_agent.override(model=extracting()):
             handle(bot, msg)
     assert [OLD in messages[-1].instructions for messages in sent] == [True, False]
 
@@ -175,6 +177,24 @@ def test_given_memory_turned_off_midway_then_nothing_old_is_resent(
     chat(bot, scene, "後天呢", extraction=extracting())
     with sqldb.engine.connect() as conn:
         assert conn.execute(text("SELECT analysis_excluded FROM ai_chat.ai_message_log")).scalars().all() == [True]
+
+    # 同一輪的下一次模型請求也重讀：tool 迴圈中途關閉，事實與相處方式就不再送出
+    release(memory.set_disabled, user, False)
+    remember(user, scene.guild.id, facts=["我喜歡貓"])
+    instructions = []
+
+    def turn_off_during_tool(messages, info):
+        instructions.append(messages[-1].instructions)
+        if len(instructions) > 1:
+            return ModelResponse(parts=[TextPart("好")])
+        release(memory.set_disabled, user, True)
+        return ModelResponse(parts=[ToolCallPart("recall_my_memories", {})])
+
+    msg, _ = trigger(bot, scene, "大後天呢")
+    with agent.reply_agent.override(model=FunctionModel(turn_off_during_tool)):
+        with extractor.extract_agent.override(model=extracting()):
+            handle(bot, msg)
+    assert [[value in shown for value in (OLD, "我喜歡貓")] for shown in instructions] == [[True, True], [False, False]]
 
 
 @pytest.mark.parametrize("delay", [0, 0.5], ids=["before-record", "after-record"])

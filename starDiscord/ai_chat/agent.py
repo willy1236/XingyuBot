@@ -16,12 +16,13 @@ from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.google import GoogleModelSettings
 
-from starlib.ai_chat import config_version, member_style, memory, persona
+from starlib.ai_chat import config_version, memory, persona, prompt
 from starlib.ai_chat.model import CHAT_TIMEOUT_SECONDS, MODEL_NAME, model_settings
 
 from . import context, off_loop, tools
 from .deps import ChatChannel, ChatDeps
-from .tools.mcserver import serves_mcserver
+from .tools import SETTING_RULES
+from .tools.mcserver import MCSERVER_RULES, NO_MCSERVER_RULE, serves_mcserver
 
 __all__ = [
     "MCSERVER_RULES",
@@ -30,8 +31,8 @@ __all__ = [
     "SETTING_RULES",
     "ChatChannel",
     "ChatDeps",
+    "gather",
     "reply_agent",
-    "situation",
 ]
 
 _log = logging.getLogger(__name__)
@@ -41,39 +42,6 @@ REQUEST_LIMIT = 5
 
 #: 模型暫時不可用（503）時，隔這麼久整輪重跑一次。執行時讀取，測試會 monkeypatch
 RETRY_DELAY_SECONDS = 3.0
-
-#: 用對話改設定時給模型的規則。跟 propose 系列 tool 同版本，不放在不進 repo 的 persona.md
-SETTING_RULES = "\n".join(
-    [
-        "# 修改伺服器設定",
-        "",
-        "- 成員要你修改這個伺服器的設定時，一律用名稱以 propose 開頭的工具提出變更；"
-        "變更要等提出的人按下提案上的「確認」才會生效，不要說已經改好了。",
-        "- 不確定要改成什麼時，先問清楚，不要猜著提出。",
-        "- 成員一次要改多項時，在同一次回應裡一起呼叫工具，每項一個呼叫，不要一次只提一項。",
-        "- 工具回覆發話者沒有某項權限時，告訴對方這項變更需要那個權限（例如 Manage Server），不要換個方式再提一次。",
-        "- 工具因為其他原因沒有加入提案時，照工具給的原因向對方說明。",
-    ]
-)
-
-#: 提供 Minecraft 伺服器查詢與操作的伺服器（`mcserver_guilds`）才附上
-MCSERVER_RULES = "\n".join(
-    [
-        "# Minecraft 伺服器",
-        "",
-        "- 被問到伺服器開了沒、有誰在線時，一律呼叫 query_mcserver_status 重新查詢，不要沿用對話紀錄裡的狀態。",
-        "- 狀態是「啟動中」時（包含程序已在執行、Minecraft 還連不上），告訴對方還在啟動，不要說已經開好。",
-        "- 只能查這裡登記的伺服器；被要求查某個 IP 或沒登記的伺服器時，說明只能查已登記的伺服器。",
-        "- 啟動、停止、更新用 propose_mcserver_action 提出，要等提出的人按「確認」才會執行，不要說已經開好或關好。",
-        "- 同一台要做多件事時（例如更新完再開），依成員要的順序逐一呼叫，每件一個呼叫。",
-        "- 自動啟動、自動重啟與自動重啟次數上限用 propose_mcserver_settings 提出；"
-        "其他實例設定（啟動指令、停止指令、工作目錄、環境變數、RCON 等）不能用對話改，被要求時直接說明，不要提出。",
-    ]
-)
-#: 其他伺服器附上這一句，模型被問到時照實說，不猜狀態
-NO_MCSERVER_RULE = (
-    "# Minecraft 伺服器\n\n- 這裡沒有提供 Minecraft 伺服器的查詢與操作；被問到時照實說，不要猜或編造任何伺服器狀態。"
-)
 
 
 def reply_settings() -> GoogleModelSettings:
@@ -136,14 +104,14 @@ def config_base() -> dict[str, Any]:
             "NO_MCSERVER_RULE": NO_MCSERVER_RULE,
         },
         "supplement_framing": {
-            "SUPPLEMENT_HEADING": persona.SUPPLEMENT_HEADING,
-            "SUPPLEMENT_PREAMBLE": persona.SUPPLEMENT_PREAMBLE,
+            "SUPPLEMENT_HEADING": prompt.SUPPLEMENT_HEADING,
+            "SUPPLEMENT_PREAMBLE": prompt.SUPPLEMENT_PREAMBLE,
         },
         "member_style_framing": {
-            "HEADING": member_style.HEADING,
-            "INTRO": member_style.INTRO,
-            "RULES": member_style.RULES,
-            "TONE_SENTENCES": member_style.TONE_SENTENCES,
+            "HEADING": prompt.HEADING,
+            "INTRO": prompt.INTRO,
+            "RULES": prompt.RULES,
+            "TONE_SENTENCES": prompt.TONE_SENTENCES,
         },
         "tools": [
             {"name": t.name, "description": t.description, "parameters": t.function_schema.json_schema}
@@ -166,53 +134,43 @@ def _register_version(supplement: str | None, serves: bool) -> str | None:
         return None
 
 
+async def gather(deps: ChatDeps, parent: discord.Message | None) -> str:
+    """每次嘗試拿一次的資料：伺服器補充說明、設定版本與頻道對話；回傳送給模型的對話文字。
+
+    成員資料不在這裡拿：instructions 每次模型請求重讀，中途刪除或關閉記憶，下一次請求就不再送出。
+    """
+    guild_id = deps.guild.id
+    deps.supplement = await off_loop(persona.get_supplement, guild_id) or None
+    deps.config_version = await off_loop(_register_version, deps.supplement, serves_mcserver(guild_id))
+    return await context.build(deps.trigger, parent)
+
+
 @reply_agent.instructions
 async def _instructions(ctx: RunContext[ChatDeps]) -> str:
     deps = ctx.deps
-    # 情境說明放在記憶之前：記憶講的是「這位成員」，要先說清楚成員是誰
-    # system_prompt 會查伺服器的補充說明（DB），放 thread
-    prompt = await off_loop(persona.system_prompt, deps.guild.id)
-    serves = serves_mcserver(deps.guild.id)
-    supplement = prompt.supplement if isinstance(prompt, persona.SystemPrompt) else None
-    deps.config_version = await off_loop(_register_version, supplement, serves)
-    parts = [prompt, situation(deps), SETTING_RULES, MCSERVER_RULES if serves else NO_MCSERVER_RULE]
-    remembered = await off_loop(memory.context_for, deps.speaker.id, deps.guild.id)
-    if remembered:
-        parts.append(remembered)
-    style = await off_loop(memory.style_for, deps.speaker.id, deps.guild.id)
-    if style:
-        parts.append(style)
-        if style.address:
-            deps.addresses.add(style.address)
-    return "\n\n".join(parts)
+    profile = await off_loop(memory.read, deps.speaker.id, deps.guild.id, memory.Use.REPLY)
+    assert profile is not None
+    if profile.style.address:
+        deps.addresses.add(profile.style.address)
+    return prompt.system_prompt(
+        await off_loop(persona.shared_persona),
+        deps.supplement,
+        _situation(deps),
+        tools.rules(deps.guild.id),
+        profile.facts,
+        profile.style,
+    )
 
 
-def situation(deps: ChatDeps) -> str:
-    """告訴模型它在哪裡、以哪個帳號發言、該回覆誰。
-
-    實測時只給 persona 與對話紀錄，模型認不出 bot 帳號就是自己，還會去接頻道裡別人的話。
-    ID 寫成文字，不受 Gemini 數字精度影響。
-    """
+def _situation(deps: ChatDeps) -> prompt.Situation:
     channel = deps.channel
     if isinstance(channel, discord.Thread):
         parent = channel.parent
-        where = f"頻道「#{parent.name}」裡的討論串「{channel.name}」" if parent else f"討論串「{channel.name}」"
+        channel_name, thread_name = (parent.name if parent else ""), channel.name
     else:
-        where = f"頻道「#{channel.name}」"
+        channel_name, thread_name = channel.name, None
     me = deps.guild.me
     speaker = deps.speaker
-    return "\n".join(
-        [
-            "# 目前的對話情境",
-            "",
-            f"- 你在 Discord 伺服器「{deps.guild.name}」的{where}，"
-            f"以帳號「{me.display_name}」（ID {me.id}）發言。"
-            "對話紀錄裡標成這個帳號的訊息，是你自己說過的話。",
-            f"- 你要回覆標有「【觸發訊息】」的那一則，對象是「{speaker.display_name}」（ID {speaker.id}）。",
-            f"- 「{context.CONVERSATION_HEADING.lstrip('# ')}」是你們正在進行的對話，觸發訊息是它的最新一句。"
-            "接著前文理解對方的意思：省略的主詞、「那這個呢」「剛剛那個」都指前文提過的事，"
-            "不要要求對方重講前文已經說過的內容。",
-            f"- 「{context.CHANNEL_HEADING.lstrip('# ')}」是頻道裡的其他對話，對方提到時拿來參考，但不要主動回應那些人。",
-            "- 直接輸出要送出的訊息內容，不要加「[名稱 (ID)]」這類前綴。",
-        ]
+    return prompt.Situation(
+        deps.guild.name, channel_name, thread_name, me.display_name, me.id, speaker.display_name, speaker.id
     )

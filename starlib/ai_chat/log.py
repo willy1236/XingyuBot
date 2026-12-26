@@ -12,8 +12,9 @@ from sqlalchemy import delete, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import Session, col, select
 
-from starlib.ai_chat import member_style, memory
+from starlib.ai_chat import memory
 from starlib.ai_chat.model import FailureKind
+from starlib.ai_chat.style import find_names
 from starlib.ai_chat.tool_trace import ToolCall
 from starlib.database import AIMessageLog, AIMessagePerson, sqldb
 from starlib.utils import nowtz
@@ -103,7 +104,7 @@ def _point(session: Session, row: AIMessageLog, names: Mapping[str, int]) -> Non
         if content is None:
             continue
         spans = [(m.start(), len(m[0]), int(m[1])) for m in _USER_MENTION.finditer(content)]
-        spans += member_style.find_names(content, names)
+        spans += find_names(content, names)
         values += [
             {"log_id": row.id, "part": part, "start": start, "length": length, "user_id": user_id}
             for start, length, user_id in spans

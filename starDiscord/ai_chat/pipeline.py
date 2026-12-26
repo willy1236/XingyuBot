@@ -14,15 +14,14 @@ from functools import partial
 from typing import Any
 
 import discord
-from pydantic_ai import capture_run_messages
 from pydantic_ai.exceptions import ModelUnavailableError, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, RetryPromptPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from sentry_bootstrap import ai_context, ai_entry, capture_exception_safe
 from starDiscord.bot import DiscordBot
-from starlib.ai_chat import access, log, memory, notices, quota, scheduled, tool_trace
-from starlib.ai_chat.model import FailureKind, chat_model, classify_failure
+from starlib.ai_chat import access, extraction, log, memory, notices, quota, scheduled, tool_trace
+from starlib.ai_chat.model import Call, FailureKind, chat_model, classify_failure, run_agent
 
 from . import agent, context, off_loop, safety
 from .deps import ChatChannel, ChatDeps
@@ -115,18 +114,18 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
     async def record(entry: log.Exchange) -> None:
         await off_loop(log.record_exchange, entry)
         # 抽取還沒跑完時，抽到的稱呼等它結束後在這筆紀錄補記位置
-        if extraction is not None:
-            _spawn(_point_addresses(extraction, message.id, deps.addresses))
+        if extracting is not None:
+            _spawn(_point_addresses(extracting, message.id, deps.addresses))
 
     prompt = ""
     usage = RunUsage()
     deps = ChatDeps(bot=bot, guild=guild, channel=channel, speaker=author, trigger=message)
     failure_kind: FailureKind | None = None
     messages: list[ModelMessage] = []
-    extraction: asyncio.Task[bool] | None = None
+    extracting: asyncio.Task[bool] | None = None
 
     # 一開始就讀：等回覆完才讀，中間被刪掉的稱呼就記不到了。本則訊息的抽取也可能改掉稱呼
-    guild_addresses = await off_loop(memory.addresses_in_guild, None, guild.id)
+    guild_addresses = await off_loop(memory.names, guild.id)
     if own_address := guild_addresses.get(author.id):
         deps.addresses.add(own_address)
 
@@ -136,7 +135,7 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
 
     # 抽取比主回覆慢得多，回覆不等它；第一次記下時才在抽取完成後編輯回覆補上提示
     # 只有 mention 沒有文字時不可能抽到東西，省一次呼叫
-    extraction = (
+    extracting = (
         _spawn(
             _extract(
                 author.id,
@@ -151,37 +150,38 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
         else None
     )
 
+    async def attempt(_: int) -> Call:
+        # 重跑時重新拿資料
+        nonlocal prompt
+        prompt = await agent.gather(deps, parent)
+        return Call(
+            prompt,
+            await off_loop(chat_model),
+            agent.reply_settings(),
+            {"deps": deps, "usage": usage, "usage_limits": UsageLimits(request_limit=agent.REQUEST_LIMIT)},
+        )
+
     async with channel.typing():
-        for attempt in range(2):
-            try:
-                prompt = await context.build(message, parent)
-                model = await off_loop(chat_model)
-                # 失敗的 run 沒有 result，經 capture 才拿得到失敗前的 tool 呼叫
-                with capture_run_messages() as messages:
-                    run_result = await agent.reply_agent.run(
-                        prompt,
-                        deps=deps,
-                        model=model,
-                        model_settings=agent.reply_settings(),
-                        usage=usage,
-                        usage_limits=UsageLimits(request_limit=agent.REQUEST_LIMIT),
-                    )
-                output = run_result.output
-            except ModelUnavailableError as exc:
-                # 整輪重跑，記憶、相處方式與頻道內容都重新讀；執行過 tool 就不重跑，免得提案收兩次
-                if not attempt and not _tool_calls(messages):
-                    await asyncio.sleep(agent.RETRY_DELAY_SECONDS)
-                    continue
-                output = exc
-            except UsageLimitExceeded as exc:
-                # 上限擋的是停不下來的 tool 迴圈；已經收集到的提案照樣交給發話者確認
-                _log.warning("AI reply hit the request limit", extra={"message_id": message.id}, exc_info=exc)
-                # 有部分提案時照常回覆，紀錄仍要看得出撞到上限
-                failure_kind = classify_failure(exc)
-                output = PARTIAL_PROPOSAL if deps.proposal else exc
-            except Exception as exc:
-                output = exc
-            break
+        try:
+            run_result = await run_agent(
+                agent.reply_agent,
+                attempt,
+                attempts=2,
+                # 執行過 tool 就不重跑，免得提案收兩次
+                retry_if=lambda messages: not _tool_calls(messages),
+                delay=agent.RETRY_DELAY_SECONDS,
+                trace=messages,
+            )
+            assert run_result is not None
+            output = run_result.output
+        except UsageLimitExceeded as exc:
+            # 上限擋的是停不下來的 tool 迴圈；已經收集到的提案照樣交給發話者確認
+            _log.warning("AI reply hit the request limit", extra={"message_id": message.id}, exc_info=exc)
+            # 有部分提案時照常回覆，紀錄仍要看得出撞到上限
+            failure_kind = classify_failure(exc)
+            output = PARTIAL_PROPOSAL if deps.proposal else exc
+        except Exception as exc:
+            output = exc
 
     # 用量在送出回覆之前記：請求已經送到 Google，之後哪一步失敗都要算
     replied = isinstance(output, str)
@@ -194,9 +194,9 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
         _log.warning("AI reply failed", extra={"kind": kind, "message_id": message.id}, exc_info=output)
         if kind == "safety":
             # 被擋下的內容不送去抽取記憶
-            if extraction is not None:
-                extraction.cancel()
-                extraction = None
+            if extracting is not None:
+                extracting.cancel()
+                extracting = None
             event = safety.BlockedEvent(
                 guild_id=guild.id,
                 channel_id=channel.id,
@@ -225,8 +225,8 @@ async def handle_message(bot: DiscordBot, message: discord.Message) -> Handling:
         failure_kind = "send_failed"
         await record(exchange("error"))
         return await _react_as_response(message, "❌")
-    if extraction is not None:
-        _spawn(_add_memory_hint(extraction, author.id, reply, content))
+    if extracting is not None:
+        _spawn(_add_memory_hint(extracting, author.id, reply, content))
 
     try:
         await record(exchange("replied", reply, content))
@@ -320,7 +320,7 @@ async def _extract(
     """失敗或逾時只記 log、當作沒有新記憶：抽取是附帶功能，不影響回覆。"""
     try:
         return await asyncio.wait_for(
-            memory.extract(
+            extraction.extract(
                 speaker_id, guild_id, text, replied_bot_text, said_at=said_at, addresses_seen=addresses_seen
             ),
             EXTRACT_TIMEOUT_SECONDS,

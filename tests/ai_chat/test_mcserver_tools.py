@@ -46,7 +46,7 @@ TOOL_NAMES = {"query_mcserver_status", "propose_mcserver_action"}
 def fixed_persona(monkeypatch):
     from starlib.ai_chat import persona
 
-    monkeypatch.setattr(persona, "system_prompt", lambda guild_id: "PERSONA")
+    monkeypatch.setattr(persona, "shared_persona", lambda: "PERSONA")
 
 
 @pytest.fixture

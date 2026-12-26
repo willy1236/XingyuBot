@@ -89,9 +89,10 @@ def extract(facts: list[str], user_id: int, guild_id: int) -> bool:
     def respond(messages, info: AgentInfo) -> ModelResponse:
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"facts": facts})])
 
-    memory = memory_module()
-    with memory.extract_agent.override(model=FunctionModel(respond)):
-        return asyncio.run(memory.extract(user_id, guild_id, "我喜歡貓", None, said_at=nowtz()))
+    from starlib.ai_chat import extraction
+
+    with extraction.extract_agent.override(model=FunctionModel(respond)):
+        return asyncio.run(extraction.extract(user_id, guild_id, "我喜歡貓", None, said_at=nowtz()))
 
 
 def test_disabled_member_can_still_chat(user, enable_ai, model):
@@ -106,7 +107,8 @@ def test_disabled_member_can_still_chat(user, enable_ai, model):
     call("set_disabled", user, True)
     trigger = make_message(channel, speaker, f"{bot.user.mention} 我住台南", mentions=[bot.user])
     model.reply = "你好"
-    memory = memory_module()
+    from starlib.ai_chat import extraction
+
     extracted = FunctionModel(
         lambda messages, info: ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"facts": ["我住台南"]})])
     )
@@ -115,7 +117,7 @@ def test_disabled_member_can_still_chat(user, enable_ai, model):
         assert await pipeline.handle_message(bot, trigger) is Handling.RESPONDED
         await pipeline.drain_background()
 
-    with memory.extract_agent.override(model=extracted):
+    with extraction.extract_agent.override(model=extracted):
         asyncio.run(run())
 
     assert call_text(trigger.reply.await_args) == "你好"

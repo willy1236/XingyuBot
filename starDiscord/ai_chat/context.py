@@ -6,14 +6,14 @@ import re
 
 import discord
 
+from starlib.ai_chat.prompt import CHANNEL_HEADING, CONVERSATION_HEADING
+
 #: 回覆鏈最多往上幾層；沒在快取的每層要一次 fetch_message
 MAX_CHAIN = 50
 HISTORY_LIMIT = 20
 
 TRIGGER_MARK = "【觸發訊息】"
 REPLIED_MARK = "【觸發訊息回覆的訊息】"
-CONVERSATION_HEADING = "# 你和發話者的對話"
-CHANNEL_HEADING = "# 頻道裡其他人的訊息"
 
 _CHANNEL_OR_ROLE = re.compile(r"(<(?:#|@&)\d+>)")
 

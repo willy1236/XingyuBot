@@ -370,26 +370,26 @@ def delete_rows_if_table(engine, table: str, where: str, params: dict) -> None:
 
 
 def extraction_model(**fields) -> FunctionModel:
-    """抽取 agent 的模型替身：以 `memory.Extracted` 的欄位作為輸出，沒給的欄位用預設值。"""
+    """抽取 agent 的模型替身：以 `extraction.Extracted` 的欄位作為輸出，沒給的欄位用預設值。"""
     return FunctionModel(lambda messages, info: ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, fields)]))
 
 
 def remember(user_id: int, guild_id: int, *, said_at: datetime | None = None, said: str = "跟你約好", **fields) -> bool:
-    """經 `memory.extract` 存下事實或相處方式；`said_at` 省略時是現在。回傳 `extract` 的回傳值。"""
-    from starlib.ai_chat import memory
+    """經 `extraction.extract` 存下事實或相處方式；`said_at` 省略時是現在。回傳 `extract` 的回傳值。"""
+    from starlib.ai_chat import extraction
     from starlib.utils import nowtz
 
-    with memory.extract_agent.override(model=extraction_model(**fields)):
-        return asyncio.run(memory.extract(user_id, guild_id, said, None, said_at=said_at or nowtz()))
+    with extraction.extract_agent.override(model=extraction_model(**fields)):
+        return asyncio.run(extraction.extract(user_id, guild_id, said, None, said_at=said_at or nowtz()))
 
 
 def style_of(user_id: int, guild_id: int) -> str | None:
-    """`memory.style_for` 的結果，讀完釋放 session。"""
+    """prompt 裡的相處方式段落，讀完釋放 session。"""
     from starlib import sqldb
-    from starlib.ai_chat import memory
+    from starlib.ai_chat import memory, prompt
 
     try:
-        return memory.style_for(user_id, guild_id)
+        return prompt.style_section(memory.read(user_id, guild_id, memory.Use.REPLY).style)
     finally:
         sqldb.release_session()
 

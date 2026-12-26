@@ -2,7 +2,7 @@
 抽取輸入不含頻道其他訊息、跨伺服器記憶經 tool 取回。
 
 記憶走真的測試資料庫（conftest 的 `real_memory` 收集用到的成員 ID，結束時刪掉）；抽取 agent 以
-`memory.extract_agent.override(model=FunctionModel(...))` 注入，不綁定模型名稱（實作用 `MEMORY_MODEL_NAME`，與主回覆分開）。
+`extraction.extract_agent.override(model=FunctionModel(...))` 注入，不綁定模型名稱（實作用 `MEMORY_MODEL_NAME`，與主回覆分開）。
 背景抽取的等待接縫：`await pipeline.drain_background()` 等到管線開出的背景 task 全部結束；
 逾時接縫：`pipeline.EXTRACT_TIMEOUT_SECONDS`（秒，測試 monkeypatch 成很小的值）。
 
@@ -97,16 +97,16 @@ class ExtractSpy:
 
 
 def extract_override(spy: ExtractSpy):
-    from starlib.ai_chat import memory
+    from starlib.ai_chat import extraction
 
-    return memory.extract_agent.override(model=spy.model)
+    return extraction.extract_agent.override(model=spy.model)
 
 
 def extract(spy: ExtractSpy, speaker_id: int, guild_id: int, said: str, replied_bot_text: str | None = None) -> bool:
-    from starlib.ai_chat import memory
+    from starlib.ai_chat import extraction
 
     with extract_override(spy):
-        return asyncio.run(memory.extract(speaker_id, guild_id, said, replied_bot_text, said_at=nowtz()))
+        return asyncio.run(extraction.extract(speaker_id, guild_id, said, replied_bot_text, said_at=nowtz()))
 
 
 def add_memory(user_id: int, guild_id: int, content: str, *, minutes_ago: float = 0) -> None:
@@ -129,10 +129,10 @@ def memories(user_id: int) -> list[tuple[str, int]]:
 
 
 def context_for(speaker_id: int, guild_id: int) -> str | None:
-    from starlib.ai_chat import memory
+    from starlib.ai_chat import memory, prompt
 
     try:
-        return memory.context_for(speaker_id, guild_id)
+        return prompt.facts_section(speaker_id, memory.read(speaker_id, guild_id, memory.Use.REPLY).facts)
     finally:
         real_sqldb.release_session()
 

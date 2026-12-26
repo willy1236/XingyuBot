@@ -35,5 +35,6 @@ class ChatDeps:
     model_requests: int = 0
     #: 實際送出的主模型請求次數，含 503；寫進對話紀錄。跟配額用的 `model_requests` 分開計
     sent_requests: int = 0
-    #: 這次回覆的設定版本；組出 instructions 時填入
+    #: 這次嘗試的伺服器補充說明與設定版本；`agent.gather` 填入
+    supplement: str | None = None
     config_version: str | None = None

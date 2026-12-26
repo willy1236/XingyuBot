@@ -14,6 +14,7 @@ import pytest
 from pydantic_ai.exceptions import ModelHTTPError, ModelUnavailableError
 
 from starlib.ai_chat import memory
+from starlib.ai_chat.style import Style
 from tests.ai_chat.analytics import (  # noqa: F401  pytest fixtures
     call_tools,
     chat,
@@ -154,13 +155,13 @@ def test_secret_across_the_300th_character_leaves_no_fragment(chat, mc, kind):
 @pytest.mark.parametrize(
     ("name", "args", "seam"),
     [
-        ("recall_my_memories", {}, "memories_elsewhere"),
+        ("recall_my_memories", {}, "read"),
     ],
 )
 @pytest.mark.parametrize("count", [2])
 def test_memory_tools_record_only_the_count(chat, monkeypatch, name, args, seam, count):
     secrets = ["喜歡吃香菜", "住在花蓮"][:count]
-    patch_seam(monkeypatch, memory, seam, lambda user_id, guild_id: list(secrets))
+    patch_seam(monkeypatch, memory, seam, lambda user_id, guild_id, use: memory.Profile(list(secrets), Style()))
 
     [call] = trace(chat, call_tools((name, args)), say())
 

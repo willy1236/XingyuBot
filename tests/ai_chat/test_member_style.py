@@ -13,6 +13,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from starlib import sqldb as real_sqldb
+from starlib.ai_chat import extraction as extractor
 from starlib.ai_chat import memory
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import (
@@ -58,7 +59,7 @@ def set_disabled(user_id: int, disabled: bool) -> None:
 
 def extraction(**fields):
     """抽取 agent 這段期間回傳指定的 `Extracted` 欄位。"""
-    return memory.extract_agent.override(model=extraction_model(**fields))
+    return extractor.extract_agent.override(model=extraction_model(**fields))
 
 
 # ── 順序與關閉 ────────────────────────────────────────────
@@ -84,8 +85,8 @@ def test_given_memory_turned_off_while_extracting_then_the_result_is_discarded(u
         set_disabled(user, True)
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"address": NICKNAME})])
 
-    with memory.extract_agent.override(model=FunctionModel(turn_off)):
-        written = asyncio.run(memory.extract(user, guild, "叫我大王", None, said_at=nowtz()))
+    with extractor.extract_agent.override(model=FunctionModel(turn_off)):
+        written = asyncio.run(extractor.extract(user, guild, "叫我大王", None, said_at=nowtz()))
 
     assert written is False
     set_disabled(user, False)

@@ -123,7 +123,7 @@ def _isolate_later_seams(request, monkeypatch):
         patch_seam(monkeypatch, quota, "record", lambda guild_id, user_id, tokens, *, count_call: None)
         patch_seam(monkeypatch, quota, "record_key_calls", lambda calls: None)
     if "real_persona" not in names:
-        # A-05 才新增；system_prompt 經模組全域的 get_supplement 讀補充說明
+        # A-05 才新增；agent 經模組全域的 get_supplement 讀補充說明
         monkeypatch.setattr(persona, "get_supplement", lambda guild_id: None, raising=False)
 
 
@@ -157,23 +157,23 @@ def real_persona():
 
 @pytest.fixture(autouse=True)
 def _isolate_memory(request, monkeypatch):
-    """A-08 的記憶抽取會呼叫模型、`context_for` 會查 DB；預設換回 A-02 的 no-op（不抽取、沒有記憶），
+    """A-08 的記憶抽取會呼叫模型、`memory.read` 會查 DB；預設換回 A-02 的 no-op（不抽取、沒有記憶），
     A-02～A-06 的管線測試才不會打到真的 API 或受記憶內容影響。要測真的記憶時請求 `real_memory`。"""
     if "real_memory" in request.fixturenames:
         return
-    from starlib.ai_chat import memory
+    from starlib.ai_chat import extraction, memory
+    from starlib.ai_chat.style import Style
 
     async def no_extract(speaker_id, guild_id, text, replied_bot_text, **kwargs):
         return False
 
-    patch_seam(monkeypatch, memory, "extract", no_extract)
-    patch_seam(monkeypatch, memory, "context_for", lambda speaker_id, guild_id: None)
-    monkeypatch.setattr(memory, "style_for", lambda speaker_id, guild_id: None, raising=False)
+    patch_seam(monkeypatch, extraction, "extract", no_extract)
+    patch_seam(monkeypatch, memory, "read", lambda user_id, guild_id, use: memory.Profile([], Style()))
 
 
 @pytest.fixture
 def real_memory():
-    """用真的 `memory.extract`／`context_for`／`style_for`（真的測試資料庫）；把用到的成員 ID 加進回傳的串列，
+    """用真的 `extraction.extract`／`memory.read`（真的測試資料庫）；把用到的成員 ID 加進回傳的串列，
     測試結束刪掉他們的記憶與相處方式。"""
     from tests.ai_chat.fakes import delete_rows_if_table
 

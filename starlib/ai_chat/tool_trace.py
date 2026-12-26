@@ -119,7 +119,7 @@ def _args_text(args: str | dict[str, Any] | None) -> str:
 def entry(name: str, args: str | dict[str, Any] | None, result: str, ok: bool) -> ToolCall:
     """一次呼叫的紀錄。只記條數的 tool，不管成敗都不留結果內容。"""
     if RESULT_MODES.get(name) == "count":
-        # `memory.as_data` 每條記憶一行、以 `- ` 開頭
+        # `prompt.as_data` 每條記憶一行、以 `- ` 開頭
         count = sum(line.startswith("- ") for line in result.splitlines()) if ok else 0
         result = f"回傳 {count} 條記憶"
     return ToolCall(

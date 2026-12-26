@@ -78,12 +78,13 @@ class TestStore:
 
 class TestSystemPrompt:
     def test_supplement_only_in_its_guild(self, persona_file, persona_db):
-        from starlib.ai_chat import persona
+        from starlib.ai_chat import persona, prompt
 
         guild_id = next_guild_id()
         persona.set_supplement(guild_id, "只屬於這裡")
+        other = persona.get_supplement(next_guild_id())
 
-        assert "只屬於這裡" not in persona.system_prompt(next_guild_id())
+        assert "只屬於這裡" not in prompt.persona_block(persona.shared_persona(), other)
 
 
 # ── /ai persona ───────────────────────────────────────────

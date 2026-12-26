@@ -38,7 +38,7 @@ COMMUNITY_TOOL = "propose_community_notify"
 def fixed_persona(monkeypatch):
     from starlib.ai_chat import persona
 
-    monkeypatch.setattr(persona, "system_prompt", lambda guild_id: "PERSONA")
+    monkeypatch.setattr(persona, "shared_persona", lambda: "PERSONA")
 
 
 @contextmanager

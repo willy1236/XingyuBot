@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 
 from starDiscord.ai_chat.pipeline import Handling
-from starlib.ai_chat import memory, notices
+from starlib.ai_chat import extraction, notices
 from tests.ai_chat.fakes import next_id
 from tests.ai_chat.test_persona_proposal import (  # noqa: F401  fixture
     NEW_TEXT,
@@ -26,7 +26,7 @@ def test_memory_hint_edit_keeps_proposal_on_the_same_reply(scene, persona_file, 
     async def extracted(*args, **kwargs):
         return True
 
-    monkeypatch.setattr(memory, "extract", extracted)
+    monkeypatch.setattr(extraction, "extract", extracted)
     monkeypatch.setattr(notices, "take_notices", lambda user_id, wanted: [notices.TEXTS[k] for k in sorted(wanted)])
     sent = MagicMock(spec=discord.Message, id=next_id(), channel=scene.channel, guild=scene.guild, edit=AsyncMock())
     scene.trigger.reply = AsyncMock(return_value=sent)

@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -25,8 +24,9 @@ from sqlalchemy import ColumnElement, delete, func, update
 from sqlmodel import Session, col, select
 
 from sentry_bootstrap import ai_entry, capture_exception_safe
-from starlib.ai_chat import config_version, log, member_style, memory
-from starlib.ai_chat.model import MEMORY_MODEL_NAME, classify_failure, memory_model, model_settings
+from starlib.ai_chat import config_version, log, memory
+from starlib.ai_chat.model import MEMORY_MODEL_NAME, Call, classify_failure, memory_model, model_settings, run_agent
+from starlib.ai_chat.style import spellings
 from starlib.database import AIConfigVersion, AIMessageLog, AIMessagePerson, AITopic, sqldb
 from starlib.threads import off_loop
 from starlib.utils import nowtz
@@ -155,10 +155,12 @@ async def run_once(names_of: NamesOf) -> None:
     try:
         redact = _redactor(job, names_of)
         transcript = _transcript(job, redact)
-        settings = GoogleModelSettings(**{**model_settings(), "timeout": TIMEOUT_SECONDS})  # type: ignore[typeddict-item]
-        result = await asyncio.wait_for(
-            analysis_agent.run(transcript, model=job.model, model_settings=settings), TIMEOUT_SECONDS
-        )
+
+        async def attempt(_: int) -> Call:
+            return Call(transcript, job.model, GoogleModelSettings(timeout=TIMEOUT_SECONDS))
+
+        result = await run_agent(analysis_agent, attempt, timeout=TIMEOUT_SECONDS)
+        assert result is not None
         await off_loop(_save, job, result.output, _redactor(job, names_of, _pointed(job))(result.output.summary))
     except Exception as exc:
         await off_loop(_record_failure, job.topic_id, exc)
@@ -262,7 +264,7 @@ def _next_job() -> _Job | None:
             calls = [c for r in usable for c in r.tool_calls or []]
             members = list(dict.fromkeys([*(r.trigger_author_id for r in usable), *members]))
             # 現有的整個伺服器的：沒發話的成員也可能被提到。查不到就丟例外，這次不送
-            addresses = memory.all_addresses_in_guild(session, topic.guild_id)
+            addresses = memory.names(topic.guild_id)
             # 寫紀錄時記下的位置：之後改掉或清除的稱呼靠這個
             people: dict[tuple[int, str], list[Span]] = {}
             stmt = select(AIMessagePerson).where(col(AIMessagePerson.log_id).in_([r.id for r in usable]))
@@ -333,7 +335,7 @@ def _redactor(job: _Job, names_of: NamesOf, extra: Iterable[tuple[int, str]] = (
         [*named, *job.addresses.items(), *extra],
         key=lambda n: job.members.index(n[0]) if n[0] in member_labels else len(job.members),
     ):
-        for spelling in member_style.spellings(name):
+        for spelling in spellings(name):
             labels.setdefault(spelling, member_labels.get(user_id, OTHER_MEMBER))
     # 長的名稱先比對，短名稱是它的一部分時才不會只換掉一半
     names = sorted(labels, key=len, reverse=True)

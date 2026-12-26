@@ -73,6 +73,26 @@ _SETTING_LABELS: dict[EventSetting, str] = {
 }
 
 
+#: 提供 Minecraft 伺服器查詢與操作的伺服器（`mcserver_guilds`）才附上
+MCSERVER_RULES = "\n".join(
+    [
+        "# Minecraft 伺服器",
+        "",
+        "- 被問到伺服器開了沒、有誰在線時，一律呼叫 query_mcserver_status 重新查詢，不要沿用對話紀錄裡的狀態。",
+        "- 狀態是「啟動中」時（包含程序已在執行、Minecraft 還連不上），告訴對方還在啟動，不要說已經開好。",
+        "- 只能查這裡登記的伺服器；被要求查某個 IP 或沒登記的伺服器時，說明只能查已登記的伺服器。",
+        "- 啟動、停止、更新用 propose_mcserver_action 提出，要等提出的人按「確認」才會執行，不要說已經開好或關好。",
+        "- 同一台要做多件事時（例如更新完再開），依成員要的順序逐一呼叫，每件一個呼叫。",
+        "- 自動啟動、自動重啟與自動重啟次數上限用 propose_mcserver_settings 提出；"
+        "其他實例設定（啟動指令、停止指令、工作目錄、環境變數、RCON 等）不能用對話改，被要求時直接說明，不要提出。",
+    ]
+)
+#: 其他伺服器附上這一句，模型被問到時照實說，不猜狀態
+NO_MCSERVER_RULE = (
+    "# Minecraft 伺服器\n\n- 這裡沒有提供 Minecraft 伺服器的查詢與操作；被問到時照實說，不要猜或編造任何伺服器狀態。"
+)
+
+
 def serves_mcserver(guild_id: int) -> bool:
     return guild_id in mcserver_guilds and runtime.is_configured(APIType.MCSMANAGER)
 

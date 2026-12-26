@@ -12,7 +12,7 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from starlib.ai_chat import memory, quota
+from starlib.ai_chat import extraction, quota
 from starlib.utils import nowtz
 from tests.ai_chat.fakes import next_guild_id, next_id
 from tests.ai_chat.test_memory import memories
@@ -56,8 +56,8 @@ def recorded(monkeypatch) -> list[bool]:
 
 
 def extract(flaky: FlakyModel, user_id: int) -> bool:
-    with memory.extract_agent.override(model=flaky.model):
-        return asyncio.run(memory.extract(user_id, next_guild_id(), FACT, None, said_at=nowtz()))
+    with extraction.extract_agent.override(model=flaky.model):
+        return asyncio.run(extraction.extract(user_id, next_guild_id(), FACT, None, said_at=nowtz()))
 
 
 @pytest.fixture
