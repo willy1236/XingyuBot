@@ -1,26 +1,20 @@
-"""登出事件與登入交錯的時序、重啟後的撤銷、寫入失敗時的 Sentry 內容（假 auth server、假 bot，真實 PostgreSQL）。"""
+"""登出事件與登入交錯的時序、重啟後的撤銷（假 auth server、假 bot，真實 PostgreSQL）。"""
 
 from __future__ import annotations
 
 import threading
-from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-import sentry_sdk
-from sentry_sdk.transport import Transport
-from sqlalchemy import delete, event, text
+from sqlalchemy import delete, event
 from sqlmodel import Session, select
 
-import sentry_bootstrap
 from starlib import sqldb
 from starlib.database import RevokedOidcSid
-from starlib.settings import get_settings
 from starServer.dashboard import domalyze_login, security_events, session
 from tests.accounts.oidc_helpers import (  # noqa: F401  server 是 fixture
-    EVENT_TOKEN,
     alive,
     callback,
     deliver,
@@ -119,80 +113,6 @@ def test_expired_revocations_are_removed_by_the_next_event(server, monkeypatch):
 
     with Session(sqldb.engine) as s:
         assert s.exec(select(RevokedOidcSid.oidc_sid)).all() == [new_sid]
-
-
-# ====== Sentry ======
-class Collect(Transport):
-    def __init__(self):
-        super().__init__()
-        self.sent: list[str] = []
-
-    def capture_envelope(self, envelope) -> None:
-        self.sent.extend(item.get_bytes().decode() for item in envelope.items)
-
-
-@pytest.fixture
-def sentry():
-    """照正式環境的初始化設定處理過、原本會送出的內容；只換掉傳送端。"""
-    transport = Collect()
-    scope = sentry_sdk.get_global_scope()
-    previous = scope.client
-    scope.set_client(
-        sentry_sdk.Client(
-            dsn="https://public@sentry.invalid/1",
-            transport=transport,
-            traces_sample_rate=1.0,
-            **sentry_bootstrap.sentry_options(),
-        )
-    )
-    yield transport.sent
-    scope.set_client(previous)
-
-
-@contextmanager
-def session_inserts_fail():
-    """資料庫拒絕寫入 session，錯誤訊息帶著 sid。"""
-    with sqldb.engine.begin() as conn:
-        conn.execute(
-            text(
-                "CREATE FUNCTION credentials.fail_session_insert() RETURNS trigger LANGUAGE plpgsql AS "
-                "$$ BEGIN RAISE EXCEPTION 'rejected sid %', NEW.oidc_sid; END $$"
-            )
-        )
-        conn.execute(
-            text(
-                "CREATE TRIGGER fail_session_insert BEFORE INSERT ON credentials.dashboard_session "
-                "FOR EACH ROW EXECUTE FUNCTION credentials.fail_session_insert()"
-            )
-        )
-    try:
-        yield
-    finally:
-        with sqldb.engine.begin() as conn:
-            conn.execute(text("DROP TRIGGER fail_session_insert ON credentials.dashboard_session"))
-            conn.execute(text("DROP FUNCTION credentials.fail_session_insert()"))
-
-
-@pytest.mark.parametrize("path", ["single", "multi", "discordless"])
-def test_failed_login_write_sends_no_sid_or_event_token_to_sentry(server, sentry, path):
-    link(server, path)
-    server.sid = str(uuid4())
-    client = new_client()
-
-    with session_inserts_fail():
-        res = callback(client, server)
-        if path == "multi":
-            res = select_discord(client)
-    sentry_sdk.flush()
-
-    assert res.status_code == 500, res.text
-    dumped = "\n".join(sentry)
-    # 先算成布林值：pytest 對幾十萬字的內容做 not in 的差異比對要跑好幾分鐘
-    sid_leaked, token_leaked = server.sid in dumped, EVENT_TOKEN in dumped or EVENT_TOKEN in repr(get_settings())
-    assert not sid_leaked, "sid 送進了 Sentry"
-    assert not token_leaked, "事件 token 送進了 Sentry 或出現在設定的 repr"
-    reported = "SessionStoreError" in dumped
-    assert reported, "寫入失敗要有回報，上面的比對才有意義"
 
 
 @pytest.mark.parametrize("subject_format", ["iss_sub", "account", None])

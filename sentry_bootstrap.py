@@ -41,6 +41,8 @@ _SCRUB_KEYS = {
     "authorization",
     "cookie",
     "set-cookie",
+    # send_default_pii 開啟時 SDK 會把每個 cookie 原文放進 request.cookies
+    "cookies",
     "access_token",
     "refresh_token",
     "jwt",
@@ -56,6 +58,11 @@ _SCRUB_SUBSTRINGS = ("token", "secret", "password", "passwd", "api_key", "apikey
 _SECRET_ARG_PATTERN = re.compile(r"""((?:^|\s)(?:-k|--key|--api-key)\s+)("[^"]*"|'[^']*'|\S+)""")
 # 指令列表的 repr（如 subprocess 例外訊息中的 ['rettiwt', '-k', '<key>']）
 _SECRET_ARG_LIST_PATTERN = re.compile(r"""((["'])(?:-k|--key|--api-key)\2,\s*)("[^"]*"|'[^']*')""")
+
+# 資料庫錯誤訊息帶 SQL 參數與驅動回報的資料值（session ID、sid）。例外本身整段遮蔽；
+# 寫進 log 訊息與 breadcrumb 的文字，從驅動或 SQL 段落開始截掉
+_DB_ERROR_MODULES = ("sqlalchemy", "psycopg")
+_DB_MESSAGE_PATTERN = re.compile(r"(\(psycopg[\w.]*\)\s|\[(?:SQL|parameters): ).*", re.DOTALL)
 
 # 只截斷使用者附加資料中的長文字（如 Discord 訊息內容），不動事件本身的錯誤訊息與 breadcrumbs
 _TRUNCATE_SECTIONS = {"extra"}
@@ -205,7 +212,7 @@ def before_send_transaction(event: dict[str, Any], hint: dict[str, Any]) -> dict
     # 效能追蹤帶網址與各段呼叫的內容；AI 的路由整筆不送
     del hint
     url = (event.get("request") or {}).get("url") or ""
-    return None if is_ai_private(None) or is_ai_route(url) else event
+    return None if is_ai_private(None) or is_ai_route(url) else _sanitize_data(event)
 
 
 def _project_root() -> Path:
@@ -283,6 +290,7 @@ def _sanitize_data(data: Any, *, truncate: bool = False) -> Any:
         return sanitized
 
     if isinstance(data, str):
+        data = _DB_MESSAGE_PATTERN.sub("[Filtered]", data)
         data = _SECRET_ARG_LIST_PATTERN.sub(r"\1'[Filtered]'", data)
         return _SECRET_ARG_PATTERN.sub(r"\1[Filtered]", data)
 
@@ -338,6 +346,9 @@ def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] |
         return None
     if is_ai_private(_exception_of(hint)):
         event = _rebuild_ai_event(event, hint)
+    for value in (event.get("exception") or {}).get("values") or []:
+        if str(value.get("module")).startswith(_DB_ERROR_MODULES):
+            value["value"] = _REDACTED
     return _sanitize_data(event)
 
 
@@ -381,6 +392,8 @@ def _is_unclosed_gateway_connection(event: dict[str, Any]) -> bool:
 def sentry_options() -> dict[str, Any]:
     """決定哪些內容送出去的初始化設定；測試用同一份，只換掉傳送端。"""
     return {
+        # 不收區域變數：request、scope 之類的物件 repr 帶 cookie 與 header 原文，變數名稱看不出來，逐一遮蔽會漏
+        "include_local_variables": False,
         "before_send": before_send,
         "before_breadcrumb": before_breadcrumb,
         "before_send_transaction": before_send_transaction,
