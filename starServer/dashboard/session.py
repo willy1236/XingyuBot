@@ -7,20 +7,27 @@ Discord 登入的 session 只跟著帳號升級或降級；析域登入的 sessi
 連結增減最慢 60 秒生效；Twitch 登入的 session 不附帶析域帳號，不做帳號跟隨。
 
 require_session 只放行有 Discord 身分的 session（伺服器與個人區端點），require_any_session 只要求已登入。
+
+析域登入的 session 帶登入時的 OIDC sid，auth server 送來登出事件時以 `revoke_oidc_sid` 刪除。撤銷過的 sid 在記憶體
+保留 REVOCATION_TTL 秒，登入進行中收到撤銷時 `create_session` 拒絕建立。sid 一律以 SecretStr 傳遞：Sentry 會收區域變數的 repr。
 """
 
 import asyncio
 import dataclasses
 import logging
 import secrets
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi.requests import Request
+from pydantic import SecretStr
 from sqlalchemy import and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import col
 
 from starlib import sqldb, website_stats
@@ -39,6 +46,16 @@ SESSION_COOKIE = "dashboard_session"
 SESSION_TTL = timedelta(days=30)
 #: 帳號跟隨的重新確認間隔，也是 auth server 不可用後暫停查詢的時間（秒）
 FOLLOW_INTERVAL = 60.0
+#: 撤銷過的 sid 記多久（秒）；要涵蓋登入流程與選擇畫面的有效時間
+REVOCATION_TTL = 600.0
+
+
+class SessionRevoked(Exception):
+    """要建立的 session 所屬的 sid 已經撤銷。"""
+
+
+class SessionStoreError(Exception):
+    """帶 sid 的資料庫寫入失敗；只帶原例外的類別名稱，原訊息含 SQL 參數。"""
 
 
 @dataclass(frozen=True)
@@ -164,6 +181,44 @@ def lookup_session(session_id: str | None) -> SessionInfo | None:
     return _info(row)
 
 
+# ====== sid 撤銷 ======
+# sid -> 記憶到期時間（monotonic）
+_revoked_sids: dict[str, float] = {}
+# 建立與撤銷帶 sid 的 session 互斥：否則撤銷可能落在「檢查通過」與「寫入」之間，兩邊都漏掉
+_revocation_lock = threading.Lock()
+
+
+def is_sid_revoked(oidc_sid: SecretStr) -> bool:
+    return _revoked_sids.get(oidc_sid.get_secret_value(), 0.0) > time.monotonic()
+
+
+def _write_hiding_sql_params(write: Callable[[], None]) -> None:
+    """執行帶 sid 的寫入，失敗改拋 SessionStoreError。"""
+    try:
+        write()
+        return
+    except SQLAlchemyError as exc:
+        failure = type(exc).__name__
+    # 在 except 之外拋出：原例外不留在例外鏈上
+    raise SessionStoreError(failure)
+
+
+def revoke_oidc_sid(oidc_sid: SecretStr) -> None:
+    """刪除這個 sid 的所有 session，並擋下進行中的登入。重複呼叫結果相同。
+
+    Raises:
+        SessionStoreError: 資料庫失敗，session 還在。
+    """
+    with _revocation_lock:
+        now = time.monotonic()
+        for key in [k for k, expires_at in _revoked_sids.items() if expires_at <= now]:
+            del _revoked_sids[key]
+        _revoked_sids[oidc_sid.get_secret_value()] = now + REVOCATION_TTL
+        _write_hiding_sql_params(
+            lambda: _delete_sessions_where(col(DashboardSession.oidc_sid) == oidc_sid.get_secret_value())
+        )
+
+
 def create_session(
     discord_user_id: str | None,
     name: str,
@@ -172,41 +227,59 @@ def create_session(
     *,
     account_id: UUID | None = None,
     via_domalyze: bool = False,
+    oidc_sid: SecretStr | None = None,
     twitch: TwitchIdentity | None = None,
 ) -> str:
     """建立新 session，登入方式由參數決定：帶 twitch 是 Twitch 登入，via_domalyze 是析域登入，其餘是 Discord 登入。
 
     cookie 帶著的舊 session（不論是不是同一個帳號）一併刪掉，換帳號時就不會留著舊帳號的 session。
+
+    Raises:
+        SessionRevoked: oidc_sid 已撤銷，什麼都沒寫入。
+        SessionStoreError: 帶 oidc_sid 時資料庫失敗。
     """
     if twitch is not None and (via_domalyze or discord_user_id is not None):
         raise ValueError("Twitch 登入的 session 不帶 Discord 身分，也不是析域登入")
     if twitch is None and discord_user_id is None and not (via_domalyze and account_id is not None):
         raise ValueError("session 需要 Discord 身分、Twitch 身分，或析域登入的析域帳號")
+    if oidc_sid is not None and not via_domalyze:
+        raise ValueError("只有析域登入的 session 帶 sid")
     login_method = "twitch" if twitch is not None else "domalyze" if via_domalyze else "discord"
-    s = sqldb.session
-    # 順手清掉已過期的 session，沒有人再用到的列才不會一直留在表裡
-    s.execute(delete(DashboardSession).where(DashboardSession.last_used_at < _now() - SESSION_TTL))  # pyright: ignore[reportArgumentType]
-    if replace_session_id:
-        s.execute(delete(DashboardSession).where(DashboardSession.session_id == replace_session_id))  # pyright: ignore[reportArgumentType]
-        _followed.pop(replace_session_id, None)
-    _prune_followed()
     session_id = secrets.token_urlsafe(32)
-    s.add(
-        DashboardSession(  # pyright: ignore[reportCallIssue] 自訂 __table_args__ 的 model，pyright 誤判為必填欄位
-            session_id=session_id,
-            discord_user_id=discord_user_id,
-            name=name,
-            avatar=avatar,
-            account_id=account_id,
-            via_domalyze=via_domalyze,
-            login_method=login_method,
-            twitch_user_id=None if twitch is None else twitch.id,
-            twitch_login=None if twitch is None else twitch.login,
-            twitch_name=None if twitch is None else twitch.name,
-            twitch_avatar=None if twitch is None else twitch.avatar,
+
+    def write() -> None:
+        s = sqldb.session
+        # 順手清掉已過期的 session，沒有人再用到的列才不會一直留在表裡
+        s.execute(delete(DashboardSession).where(DashboardSession.last_used_at < _now() - SESSION_TTL))  # pyright: ignore[reportArgumentType]
+        if replace_session_id:
+            s.execute(delete(DashboardSession).where(DashboardSession.session_id == replace_session_id))  # pyright: ignore[reportArgumentType]
+            _followed.pop(replace_session_id, None)
+        _prune_followed()
+        s.add(
+            DashboardSession(  # pyright: ignore[reportCallIssue] 自訂 __table_args__ 的 model，pyright 誤判為必填欄位
+                session_id=session_id,
+                discord_user_id=discord_user_id,
+                name=name,
+                avatar=avatar,
+                account_id=account_id,
+                via_domalyze=via_domalyze,
+                oidc_sid=None if oidc_sid is None else oidc_sid.get_secret_value(),
+                login_method=login_method,
+                twitch_user_id=None if twitch is None else twitch.id,
+                twitch_login=None if twitch is None else twitch.login,
+                twitch_name=None if twitch is None else twitch.name,
+                twitch_avatar=None if twitch is None else twitch.avatar,
+            )
         )
-    )
-    s.commit()
+        s.commit()
+
+    if oidc_sid is None:
+        write()
+    else:
+        with _revocation_lock:
+            if is_sid_revoked(oidc_sid):
+                raise SessionRevoked
+            _write_hiding_sql_params(write)
     return session_id
 
 

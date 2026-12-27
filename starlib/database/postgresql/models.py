@@ -1637,6 +1637,9 @@ class DashboardSession(TokensSchema, table=True):
     # 這個 session 帶的析域帳號（auth server 暫時不可用時以此為準）；via_domalyze 表示是析域登入建立的
     account_id: UUID | None = Field(default=None, sa_column=Column(PG_UUID(as_uuid=True)))
     via_domalyze: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default=text("false")))
+    #: 建立這個析域 session 的 ID token 的 sid，登出事件靠它找到 session；其他登入方式為 None。
+    #: repr=False：物件的 repr 會進 Sentry 的區域變數
+    oidc_sid: str | None = Field(default=None, repr=False, sa_column=Column(String, index=True))
 
 
 class WebSubConfig(TokensSchema, table=True):
