@@ -2727,7 +2727,7 @@ class TokensRepository(BaseRepository):
             refresh_token=token.refresh_token,
             client_id=client.client_id,
             client_secret=client.client_secret,
-            token_uri="https://oauth2.googleapis.com/token",
+            token_uri="https://oauth2.googleapis.com/token",  # noqa: S106  公開的 token 端點網址
             scopes=scopes or [],
             expiry=token.expires_at.astimezone(UTC).replace(tzinfo=None),
         )

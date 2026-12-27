@@ -62,19 +62,24 @@ target-version = "py314"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "UP", "B", "TID251"]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "TID251", "S"]
 ignore = [
     # FastAPI Depends、discord.Option 都必須寫在參數預設值
     "B008",
     # TODO: 既有大量 import *，改成明確 import 後再移除
     "F403",
     "F405",
+    # 不查 assert：pytest 用它寫檢查
+    "S101",
+    # 一般亂數只用在抽獎、遊戲這類非安全用途
+    "S311",
 ]
 
 [tool.ruff.lint.per-file-ignores]
 # pytest fixture 以參數注入，會被誤判為重複定義
-"tests/**" = ["F811", "TID251"]
-"e2e/**" = ["TID251"]
+# 測試目錄用假密碼、自簽憑證與子 process，整組安全規則放寬
+"tests/**" = ["F811", "TID251", "S"]
+"e2e/**" = ["TID251", "S"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "starlib.runtime._reset".msg = "只給測試重新初始化用"

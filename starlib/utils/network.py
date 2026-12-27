@@ -29,11 +29,11 @@ EXCLUDED_IPS = {"26.0.0.1", "26.255.255.255", "10.242.255.255"}
 def get_arp_list() -> list[tuple[str, str]]:
     # print("[*] 讀取 ARP 快取...")
     if platform.system() == "Windows":
-        output = subprocess.check_output("arp -a", shell=True, text=True)
+        output = subprocess.check_output("arp -a", shell=True, text=True)  # noqa: S602, S607  固定字串，沒有外部輸入；PATH 與工作目錄由部署端控制
         pattern = r"((?:26\.\d+\.\d+\.\d+|10\.242\.\d+\.\d+))\s+([\da-f\-]{17})"
     else:
         # Ubuntu/Debian 預設不裝 net-tools，arp 指令可能不存在，改用 iproute2 的 ip neigh
-        output = subprocess.check_output("ip neigh show", shell=True, text=True)
+        output = subprocess.check_output("ip neigh show", shell=True, text=True)  # noqa: S602, S607  固定字串，沒有外部輸入；PATH 與工作目錄由部署端控制
         pattern = r"((?:26\.\d+\.\d+\.\d+|10\.242\.\d+\.\d+))\s+dev\s+\S+\s+lladdr\s+([\da-f:]{17})"
 
     radmin_ips = []

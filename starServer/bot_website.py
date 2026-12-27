@@ -404,13 +404,13 @@ class WebsiteThread(BaseThread):
         if certfile.exists() and keyfile.exists():
             config = uvicorn.Config(
                 app,
-                host="0.0.0.0",
+                host="0.0.0.0",  # noqa: S104  web API 本來就要接受外部連線
                 port=14000,
                 ssl_certfile=str(certfile),
                 ssl_keyfile=str(keyfile),
             )
         else:
-            config = uvicorn.Config(app, host="0.0.0.0", port=14000)
+            config = uvicorn.Config(app, host="0.0.0.0", port=14000)  # noqa: S104  web API 本來就要接受外部連線
 
         self.server = uvicorn.Server(config)
 

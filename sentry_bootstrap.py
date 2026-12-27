@@ -476,7 +476,7 @@ def flush_safe(timeout: float = 2) -> None:
         return
     try:
         sentry_sdk.flush(timeout=timeout)
-    except Exception:
+    except Exception:  # noqa: S110  process 即將結束，回報送不出去也不能擋住退出
         pass
 
 

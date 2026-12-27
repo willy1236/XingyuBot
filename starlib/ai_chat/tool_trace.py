@@ -37,7 +37,7 @@ class ToolCall(TypedDict):
     ok: bool
 
 
-_SECRET_NAME = r"(?:api[_-]?key|token|secret|passw(?:or)?d|pwd|authorization)"
+_SECRET_NAME = r"(?:api[_-]?key|token|secret|passw(?:or)?d|pwd|authorization)"  # noqa: S105  遮蔽秘密用的 regex，不是密碼
 #: 沒用引號包的值；`\x` 跳脫序列算在值裡
 _VALUE_CHARS = r"(?:\\.|[^\s\"',&;}\\])+"
 # re.ASCII：中文緊貼著英數時，`\b` 與 `\w` 仍要把中文當分界

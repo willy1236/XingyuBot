@@ -117,7 +117,7 @@ def _oauth_client() -> AsyncOAuth2Client:
         redirect_uri=redirect_uri,
         scope=SCOPE,
         code_challenge_method="S256",
-        token_endpoint_auth_method="client_secret_basic",
+        token_endpoint_auth_method="client_secret_basic",  # noqa: S106  OAuth 認證方式名稱，不是密碼
         timeout=HTTP_TIMEOUT,
         transport=_http_transport,
     )

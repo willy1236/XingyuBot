@@ -390,7 +390,7 @@ class owner(Cog_Extension):
                 status = server.status()
                 text_lst.append(f"伺服器：`{i[0]}`：版本：{status.version.name}，目前上線人數：{status.players.online}")
                 text_lst.append(f"- {status.description.encode('iso-8859-1').decode('utf-8')}")
-            except Exception:
+            except Exception:  # noqa: S110  ARP 清單裡多數主機沒開 mc 伺服器，查詢失敗是常態
                 pass
 
         if text_lst:

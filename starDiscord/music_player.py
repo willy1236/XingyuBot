@@ -49,7 +49,7 @@ _BASE_YTDL_OPTIONS = {
     "quiet": True,
     "no_warnings": True,
     "default_search": "auto",
-    "source_address": "0.0.0.0",
+    "source_address": "0.0.0.0",  # noqa: S104  yt-dlp 對外連線的來源位址（強制 IPv4），不開監聽埠
     "extractor_retries": 3,
     "socket_timeout": 15,
     "http_headers": {
