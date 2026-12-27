@@ -1642,6 +1642,15 @@ class DashboardSession(TokensSchema, table=True):
     oidc_sid: str | None = Field(default=None, repr=False, sa_column=Column(String, index=True))
 
 
+class RevokedOidcSid(TokensSchema, table=True):
+    """auth server 已通知登出的 OIDC sid；到期前不能再用它建立 session。"""
+
+    __tablename__ = "revoked_oidc_sid"
+
+    oidc_sid: str = Field(repr=False, sa_column=Column(String, primary_key=True))
+    expires_at: datetime = Field(sa_column=Column(TIMESTAMP(True, 0), nullable=False))
+
+
 class WebSubConfig(TokensSchema, table=True):
     __tablename__ = "websub_config"
     credential_id: int = Field(foreign_key="credentials.credential.id", primary_key=True)

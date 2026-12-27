@@ -33,6 +33,7 @@ from starlib.identity.resolver import get_directory
 
 from . import config
 from .auth import avatar_url, login_page, sanitize_next, sanitize_origin
+from .config import FLOW_MAX_AGE
 from .db import run_db
 from .discord_users import fetch_discord_user
 from .errors import DashboardError
@@ -53,8 +54,6 @@ to_router = APIRouter()
 
 OIDC_COOKIE = "dashboard_oidc"
 PICK_COOKIE = "dashboard_pick"
-#: 登入流程與選擇畫面的有效時間（秒）
-FLOW_MAX_AGE = 600
 SCOPE = "openid profile"
 HTTP_TIMEOUT = 5.0
 #: ID token 時間欄位容許的時鐘誤差（秒）
@@ -226,13 +225,13 @@ def _prune_pending() -> None:
         del _pending[key]
 
 
-def _get_pending(request: Request) -> tuple[str, _Pending]:
+async def _get_pending(request: Request) -> tuple[str, _Pending]:
     key = request.cookies.get(PICK_COOKIE)
     pending = _pending.get(key) if key else None
     if key is None or pending is None or pending.expires_at <= time.monotonic():
         raise DashboardError(401, "pick_expired")
-    if is_sid_revoked(pending.oidc_sid):
-        del _pending[key]
+    if await run_db(lambda: is_sid_revoked(pending.oidc_sid)):
+        _pending.pop(key, None)
         raise DashboardError(401, "pick_expired")
     return key, pending
 
@@ -320,8 +319,6 @@ async def _handle_callback(request: Request, cookie: OidcCookie | None) -> Respo
     if params.get("error") or not code:
         return login_page(origin, "domalyze_unavailable", next)
 
-    # 待選資料從換 token 之前起算，才不會比撤銷紀錄（REVOCATION_TTL）活得久
-    started_at = time.monotonic()
     try:
         account_id, oidc_sid = await _identity_from_code(code, cookie.verifier)
         resolved = await get_directory().find_by_account_id(account_id)
@@ -343,7 +340,9 @@ async def _handle_callback(request: Request, cookie: OidcCookie | None) -> Respo
     if len(candidates) > 1:
         _prune_pending()
         key = secrets.token_urlsafe(32)
-        _pending[key] = _Pending(started_at + FLOW_MAX_AGE, account, candidates, next, origin, old_session_id, oidc_sid)
+        _pending[key] = _Pending(
+            time.monotonic() + FLOW_MAX_AGE, account, candidates, next, origin, old_session_id, oidc_sid
+        )
         response = RedirectResponse(url=f"{origin}/dashboard-login/select?{urlencode({'next': next})}")
         _set_cookie(response, PICK_COOKIE, key)
         return response
@@ -363,7 +362,7 @@ async def _handle_callback(request: Request, cookie: OidcCookie | None) -> Respo
 # ====== 選擇畫面 ======
 @router.get("/login/candidates")
 async def login_candidates(request: Request):
-    _, pending = _get_pending(request)
+    _, pending = await _get_pending(request)
     return {"candidates": [c.to_json() for c in pending.candidates]}
 
 
@@ -373,7 +372,7 @@ class SelectBody(BaseModel):
 
 @router.post("/login/select")
 async def login_select(request: Request, body: SelectBody):
-    key, pending = _get_pending(request)
+    key, pending = await _get_pending(request)
     candidate = next((c for c in pending.candidates if str(c.discord_id) == body.discord_user_id), None)
     if candidate is None:
         raise DashboardError(400, "invalid_candidate")

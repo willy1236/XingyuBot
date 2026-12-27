@@ -62,9 +62,9 @@ async def fetch_signing_key(jwks_url: str, kid: str) -> Key:
 def _authorized(request: Request) -> bool:
     expected_token = get_settings().DASHBOARD_SECURITY_EVENT_TOKEN
     scheme, _, presented_token = request.headers.get("authorization", "").partition(" ")
-    if not expected_token or scheme.lower() != "bearer":
+    if expected_token is None or not expected_token.get_secret_value() or scheme.lower() != "bearer":
         return False
-    return hmac.compare_digest(presented_token.encode(), expected_token.encode())
+    return hmac.compare_digest(presented_token.encode(), expected_token.get_secret_value().encode())
 
 
 def _reject(status: int, reason: str) -> Response:
