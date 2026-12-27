@@ -10,50 +10,22 @@ from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import pytest
-from authlib.integrations.httpx_client._compat import httpx2 as httpx
 from fastapi.testclient import TestClient
 from sqlmodel import select
 
 from starlib import sclient
 from starlib.database import DashboardSession
 from starlib.identity import Account, LinkedPassport, ResolvedAccount
-from starServer.dashboard import auth, config, domalyze_login, session
+from starlib.settings import get_settings
+from starServer.dashboard import auth, domalyze_login, session
+from tests.accounts.oidc_helpers import point_settings_at
 from tests.helpers.accounts import OTHER_ID, FakeBot, account
+from tests.helpers.auth_server import fake_auth_server
 from tests.helpers.dashboard_auth import FRONTEND, USER_ID, make_app, make_session, set_cookies
 
 pytestmark = pytest.mark.usefixtures("dashboard_env")
 
-ISSUER = "https://auth.test"
 HEADERS = {"Origin": FRONTEND}
-
-
-class FakeHydra:
-    def __init__(self):
-        self.account_id = uuid4()
-        self.discovery_fail = False
-        self.token_requests: list[httpx.Request] = []
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if path == "/.well-known/openid-configuration":
-            if self.discovery_fail:
-                return httpx.Response(503)
-            return httpx.Response(
-                200,
-                json={
-                    "issuer": ISSUER,
-                    "authorization_endpoint": f"{ISSUER}/oauth2/auth",
-                    "token_endpoint": f"{ISSUER}/oauth2/token",
-                    "userinfo_endpoint": f"{ISSUER}/userinfo",
-                },
-            )
-        if path == "/oauth2/token":
-            self.token_requests.append(request)
-            return httpx.Response(200, json={"access_token": "at", "token_type": "bearer", "expires_in": 3600})
-        if path == "/userinfo":
-            assert request.headers["authorization"] == "Bearer at"
-            return httpx.Response(200, json={"sub": str(self.account_id)})
-        return httpx.Response(404)
 
 
 class Clock:
@@ -74,16 +46,15 @@ def clock(monkeypatch) -> Clock:
 
 
 @pytest.fixture
-def hydra(monkeypatch, dashboard_env, repo, clock) -> FakeHydra:
-    fake = FakeHydra()
-    monkeypatch.setattr(
-        config, "oidc_settings", lambda: (ISSUER, "xingyu-website", "s3cret", "https://api.test/oauth/domalyze")
-    )
-    monkeypatch.setattr(domalyze_login, "_http_transport", httpx.MockTransport(fake))
-    monkeypatch.setattr(domalyze_login, "_discovery", None)
+def hydra(monkeypatch, dashboard_env, repo, clock):
+    fake = fake_auth_server()
+    fake.reset()
+    point_settings_at(monkeypatch, fake)
     monkeypatch.setattr(domalyze_login, "_pending", {})
     monkeypatch.setattr(sclient, "bot", FakeBot({int(USER_ID): ("Some One", "abc"), int(OTHER_ID): ("Other", None)}))
-    return fake
+    yield fake
+    monkeypatch.undo()
+    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -105,11 +76,16 @@ def start(client: TestClient, next="/dashboard/guilds/1", origin="https://www.do
     return client.get("/to/dashboard-domalyze-login", params={"next": next, "origin": origin})
 
 
+def authorize(client: TestClient) -> str:
+    """走登入入口拿到 cookie 與 state；授權請求帶 nonce 時照 Hydra 放進 ID token。"""
+    query = parse_qs(urlparse(start(client).headers["location"]).query)
+    fake_auth_server().nonce = query.get("nonce", [None])[0]
+    return query["state"][0]
+
+
 def callback(client: TestClient, **params):
     """先走入口拿到 cookie 與 state，再帶 params 回到 /oauth/domalyze（預設成功授權）。"""
-    res = start(client)
-    state = parse_qs(urlparse(res.headers["location"]).query)["state"][0]
-    return client.get("/oauth/domalyze", params={"code": "c", "state": state, **params})
+    return client.get("/oauth/domalyze", params={"code": "c", "state": authorize(client), **params})
 
 
 def login_page(res) -> tuple[str, dict]:
@@ -135,7 +111,7 @@ class TestEntry:
         res = start(new_client())
         assert res.status_code == 307
         url = urlparse(res.headers["location"])
-        assert f"{url.scheme}://{url.netloc}{url.path}" == f"{ISSUER}/oauth2/auth"
+        assert f"{url.scheme}://{url.netloc}{url.path}" == f"{hydra.issuer}/oauth2/auth"
         q = parse_qs(url.query)
         assert q["client_id"] == ["xingyu-website"]
         assert q["redirect_uri"] == ["https://api.test/oauth/domalyze"]
@@ -180,7 +156,8 @@ class TestCallback:
         c = new_client()
         res = start(c)
         verifier = oidc_cookie(res)["verifier"]
-        state = parse_qs(urlparse(res.headers["location"]).query)["state"][0]
+        query = parse_qs(urlparse(res.headers["location"]).query)
+        state, hydra.nonce = query["state"][0], query.get("nonce", [None])[0]
         c.get("/oauth/domalyze", params={"code": "c", "state": state})
         [req] = hydra.token_requests
         assert req.headers["authorization"] == "Basic " + base64.b64encode(b"xingyu-website:s3cret").decode()

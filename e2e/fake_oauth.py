@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
+
+from tests.helpers.auth_server import id_token, public_jwks, rsa_key
 
 
 @dataclass
@@ -55,8 +58,12 @@ def provider(redirect_uri: str, user: dict) -> Iterator[Provider]:
                         "authorization_endpoint": f"{fake.url}/authorize",
                         "token_endpoint": f"{fake.url}/token",
                         "userinfo_endpoint": f"{fake.url}/userinfo",
+                        "jwks_uri": f"{fake.url}/.well-known/jwks.json",
+                        "id_token_signing_alg_values_supported": ["RS256"],
                     }
                 )
+            elif request.path == "/.well-known/jwks.json":
+                self.json_response(public_jwks(rsa_key()))
             elif request.path in ("/users/@me", "/users", "/userinfo"):
                 if self.headers.get("Authorization") != "Bearer fake-login-token":
                     self.json_response({"error": "invalid_token"}, 401)
@@ -74,14 +81,18 @@ def provider(redirect_uri: str, user: dict) -> Iterator[Provider]:
             if fake.outcome == "fail" or values.get("code") != ["fake-code"]:
                 self.json_response({"error": "invalid_grant"}, 400)
             else:
-                self.json_response(
-                    {
-                        "access_token": "fake-login-token",
-                        "refresh_token": "fake-refresh-token",
-                        "token_type": "Bearer",
-                        "expires_in": 3600,
-                    }
-                )
+                body = {
+                    "access_token": "fake-login-token",
+                    "refresh_token": "fake-refresh-token",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                }
+                # OIDC（userinfo 有 sub）才發 ID token
+                if "sub" in fake.user:
+                    client_id = fake.authorize[-1]["client_id"][0]
+                    nonce = fake.authorize[-1].get("nonce", [None])[0]
+                    body["id_token"] = id_token(fake.url, client_id, fake.user["sub"], str(uuid4()), nonce)
+                self.json_response(body)
 
         def log_message(self, *_args) -> None:
             pass
