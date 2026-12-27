@@ -113,6 +113,13 @@ async def _receive(request: Request) -> Response:
             return _reject(400, "events")
         if SESSION_REVOKED not in events:
             return Response(status_code=202)
+        issued_at, token_id = token_claims["iat"], token_claims["jti"]
+        if not isinstance(issued_at, int | float) or isinstance(issued_at, bool):
+            return _reject(400, "iat")
+        if not isinstance(token_id, str) or not token_id:
+            return _reject(400, "jti")
+        if not isinstance(events[SESSION_REVOKED], dict):
+            return _reject(400, "events")
         subject = token_claims["sub_id"]
         if subject["format"] != "opaque" or not isinstance(subject["id"], str) or not subject["id"]:
             return _reject(400, "sub_id")

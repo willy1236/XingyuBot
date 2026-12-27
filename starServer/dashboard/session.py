@@ -260,6 +260,7 @@ def create_session(
     twitch: TwitchIdentity | None = None,
 ) -> str:
     """建立新 session，登入方式由參數決定：帶 twitch 是 Twitch 登入，via_domalyze 是析域登入，其餘是 Discord 登入。
+    via_domalyze 與 oidc_sid 一起給。
 
     cookie 帶著的舊 session（不論是不是同一個帳號）一併刪掉，換帳號時就不會留著舊帳號的 session。
 
@@ -271,8 +272,8 @@ def create_session(
         raise ValueError("Twitch 登入的 session 不帶 Discord 身分，也不是析域登入")
     if twitch is None and discord_user_id is None and not (via_domalyze and account_id is not None):
         raise ValueError("session 需要 Discord 身分、Twitch 身分，或析域登入的析域帳號")
-    if oidc_sid is not None and not via_domalyze:
-        raise ValueError("只有析域登入的 session 帶 sid")
+    if via_domalyze != (oidc_sid is not None):
+        raise ValueError("析域登入的 session 一定帶 sid，其他登入方式不帶")
     login_method = "twitch" if twitch is not None else "domalyze" if via_domalyze else "discord"
     session_id = secrets.token_urlsafe(32)
 
