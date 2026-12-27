@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 
 class DiscordOAuth(OAuth2Base):
     auth_url = "https://discord.com/api/oauth2/authorize"
-    token_url = "https://discord.com/api/oauth2/token"
+    token_url = "https://discord.com/api/oauth2/token"  # noqa: S105  公開的 token 端點網址
     api_url = "https://discord.com/api/v10"
     revoke_url = "https://discord.com/api/oauth2/token/revoke"
     platform_type = PlatformType.Discord
@@ -24,7 +24,7 @@ class DiscordOAuth(OAuth2Base):
         data = await self.api_get("/users/@me/connections")
         return [UserConnection(**i) for i in data]
 
-    async def revoke_token(self, token: str, token_type_hint: str = "access_token") -> None:
+    async def revoke_token(self, token: str, token_type_hint: str = "access_token") -> None:  # noqa: S107  RFC 7009 的 token 種類名稱，不是密碼
         """向 Discord 撤銷授權。撤銷 access token 或 refresh token 任一個，整份授權都會失效。
 
         Raises:

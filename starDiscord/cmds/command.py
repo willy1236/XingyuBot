@@ -631,7 +631,7 @@ class command(Cog_Extension):
             if role:
                 await ctx.author.add_roles(role)
         except Exception:
-            pass
+            log.warning("加入政黨時指派身分組失敗", exc_info=True)
 
         await ctx.respond(f"{ctx.author.mention} 已加入政黨 {dbdata.party_name}")
 
@@ -649,7 +649,7 @@ class command(Cog_Extension):
             if role:
                 await ctx.author.remove_roles(role)
         except Exception:
-            pass
+            log.warning("退出政黨時移除身分組失敗", exc_info=True)
 
         await ctx.respond(f"{ctx.author.mention} 已退出政黨 {dbdata.party_name}")
 
@@ -725,7 +725,7 @@ class command(Cog_Extension):
                     old_role = user_dc.guild.get_role(user_registration.role_id)
                     await user_dc.remove_roles(old_role)
                 except Exception:
-                    pass
+                    log.warning("改戶籍時移除舊身分組失敗", exc_info=True)
 
         role = user_dc.guild.get_role(registration.role_id)
         if role:

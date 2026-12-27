@@ -34,7 +34,7 @@ class TwitchAPI(APICaller):
     """
 
     base_url = "https://api.twitch.tv/helix"
-    _TOKEN_URL = "https://id.twitch.tv/oauth2/token"
+    _TOKEN_URL = "https://id.twitch.tv/oauth2/token"  # noqa: S105  公開的 token 端點網址
 
     def _request(self, method: str, endpoint: str, base_url: str | None = None, **kwargs):
         # 第一次送出請求才取 token：建構時不得連網
@@ -645,7 +645,7 @@ class CLIInterface:
         redacted_cmd = [self.rettiwt_path, "-k", "[Filtered]", *args]
         timed_out = False
         try:
-            r = subprocess.run(
+            r = subprocess.run(  # noqa: S603  參數以清單傳入，外部值先以 fullmatch 限定為 \w、\d，經 cmd.exe（.cmd）也無特殊字元
                 [self.rettiwt_path, "-k", self.rettiwt_api_key, *args],
                 capture_output=True,
                 encoding="utf-8",
