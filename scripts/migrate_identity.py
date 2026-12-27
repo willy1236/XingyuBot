@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
+from sqlalchemy import Uuid, column, exists, func, literal, select, table, text
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -197,9 +197,9 @@ def _load_legacy_users(session) -> list[UserResult]:
     ).scalar()
     if not is_legacy:
         raise MigrationAborted("users.music_playlist.user_id 已不是 integer，看起來已經轉換過")
-    for table in ("discord_identity", "linked_account", "drive_share"):
-        if session.execute(text(f"SELECT exists(SELECT 1 FROM users.{table})")).scalar():
-            raise MigrationAborted(f"users.{table} 已有資料，轉換前應為空表")
+    for name in ("discord_identity", "linked_account", "drive_share"):
+        if session.execute(select(exists(select(literal(1)).select_from(table(name, schema="users"))))).scalar():
+            raise MigrationAborted(f"users.{name} 已有資料，轉換前應為空表")
 
     params = {"discord": PlatformType.Discord, "platforms": list(LINKED_PLATFORMS)}
     for problem, query in LEGACY_CHECKS.items():
@@ -288,12 +288,13 @@ def _verify_after_merge(session, before: dict[str, int], after: dict[str, int], 
     for key in ("playlists", "songs", "sources"):
         if after[key] != before[key]:
             raise MigrationAborted(f"合併後 {key} 筆數不符：{before[key]} → {after[key]}")
-    for table in ("music_playlist", "netbird_binding", "linked_account", "drive_share"):
+    for name in ("music_playlist", "netbird_binding", "linked_account", "drive_share"):
+        legacy = table(name, column("user_id", Uuid), schema="users")
         left = session.execute(
-            text(f"SELECT count(*) FROM users.{table} WHERE user_id = ANY(:ids)"), {"ids": staging_ids}
+            select(func.count()).select_from(legacy).where(legacy.c.user_id.in_(staging_ids))
         ).scalar()
         if left:
-            raise MigrationAborted(f"合併後 users.{table} 仍有 {left} 筆掛在暫用 ID")
+            raise MigrationAborted(f"合併後 users.{name} 仍有 {left} 筆掛在暫用 ID")
 
 
 def _counts(session, queries: dict[str, str]) -> dict[str, int]:
