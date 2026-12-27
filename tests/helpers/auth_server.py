@@ -28,15 +28,24 @@ ID_KID = "test-id-key"
 SET_KID = "test-set-key"
 
 
+# functools.cache 依呼叫寫法分鍵（`f()` 與 `f(預設值)` 是兩筆），所以由外層補齊參數後一律以位置參數查快取
 @cache
-def rsa_key(kid: str = ID_KID, name: str = "id") -> RSAKey:
-    """`name` 不同就是不同的私鑰；`kid` 相同、`name` 不同的用來做簽章錯誤的 token。"""
+def _rsa_key(kid: str, name: str) -> RSAKey:
     return RSAKey.generate_key(2048, parameters={"kid": kid, "use": "sig", "alg": "RS256"})
 
 
 @cache
-def ec_key(kid: str = SET_KID, name: str = "set") -> ECKey:
+def _ec_key(kid: str, name: str) -> ECKey:
     return ECKey.generate_key("P-256", parameters={"kid": kid, "use": "sig", "alg": "ES256"})
+
+
+def rsa_key(kid: str = ID_KID, name: str = "id") -> RSAKey:
+    """`name` 不同就是不同的私鑰；`kid` 相同、`name` 不同的用來做簽章錯誤的 token。"""
+    return _rsa_key(kid, name)
+
+
+def ec_key(kid: str = SET_KID, name: str = "set") -> ECKey:
+    return _ec_key(kid, name)
 
 
 def _b64(data: bytes) -> str:
