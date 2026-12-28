@@ -7,6 +7,9 @@ Discord 登入的 session 只跟著帳號升級或降級；析域登入的 sessi
 連結增減最慢 60 秒生效；Twitch 登入的 session 不附帶析域帳號，不做帳號跟隨。
 
 require_session 只放行有 Discord 身分的 session（伺服器與個人區端點），require_any_session 只要求已登入。
+
+析域登入的 session 帶登入時的 OIDC sid，auth server 送來登出事件時以 `revoke_oidc_sid` 刪除。撤銷過的 sid 在資料庫
+保留 REVOCATION_TTL，登入進行中收到撤銷時 `create_session` 拒絕建立。sid 一律以 SecretStr 傳遞：Sentry 會收區域變數的 repr。
 """
 
 import asyncio
@@ -14,22 +17,28 @@ import dataclasses
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi.requests import Request
-from sqlalchemy import and_, delete, select, update
+from pydantic import SecretStr
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 from sqlmodel import col
 
 from starlib import sqldb, website_stats
-from starlib.database import DashboardSession, TwitchBotJoinChannel
+from starlib.database import DashboardSession, RevokedOidcSid, TwitchBotJoinChannel
 from starlib.identity import Account, DirectoryUnavailable
 from starlib.identity.resolver import get_directory
 from starlib.twitch_audit import AuditActor
 from starlib.utils import nowtz
 
+from .config import FLOW_MAX_AGE
 from .db import run_db
 from .errors import DashboardError
 
@@ -39,6 +48,17 @@ SESSION_COOKIE = "dashboard_session"
 SESSION_TTL = timedelta(days=30)
 #: 帳號跟隨的重新確認間隔，也是 auth server 不可用後暫停查詢的時間（秒）
 FOLLOW_INTERVAL = 60.0
+#: 撤銷過的 sid 記多久：要比事件送達後還能用它建立 session 的時間長，即授權碼有效時間（auth server 的 Hydra 預設
+#: 10 分鐘，與 FLOW_MAX_AGE 相同）加選擇畫面有效時間，再留一段同長度的餘裕
+REVOCATION_TTL = timedelta(seconds=3 * FLOW_MAX_AGE)
+
+
+class SessionRevoked(Exception):
+    """要建立的 session 所屬的 sid 已經撤銷。"""
+
+
+class SessionStoreError(Exception):
+    """帶 sid 的資料庫寫入失敗；只帶原例外的類別名稱，原訊息含 SQL 參數。"""
 
 
 @dataclass(frozen=True)
@@ -135,7 +155,7 @@ def _info(row: DashboardSession) -> SessionInfo:
 
 
 def _touch(session_id: str) -> SessionInfo | None:
-    """查到未過期的 session 就更新最後使用時間並回傳；過期的順手刪掉。"""
+    """查到未過期的 session 就更新最後使用時間並回傳；過期的順手刪掉。讀出後被別處刪除的視為不存在。"""
     s = sqldb.session
     row = s.get(DashboardSession, session_id, populate_existing=True)
     if row is None:
@@ -147,8 +167,12 @@ def _touch(session_id: str) -> SessionInfo | None:
         return None
     row.last_used_at = now
     s.add(row)
-    s.commit()
-    return _info(row)
+    try:
+        s.commit()
+        return _info(row)  # commit 後讀屬性會重新查這一列
+    except StaleDataError, ObjectDeletedError:
+        s.rollback()
+        return None
 
 
 def lookup_session(session_id: str | None) -> SessionInfo | None:
@@ -164,6 +188,66 @@ def lookup_session(session_id: str | None) -> SessionInfo | None:
     return _info(row)
 
 
+# ====== sid 撤銷 ======
+def _hiding_sql_params[T](query: Callable[[], T]) -> T:
+    """執行參數含 sid 的資料庫操作，失敗改拋 SessionStoreError。"""
+    try:
+        return query()
+    except SQLAlchemyError as exc:
+        failure = type(exc).__name__
+    # 在 except 之外拋出：原例外不留在例外鏈上
+    raise SessionStoreError(failure)
+
+
+def _lock_sid(s: Session, oidc_sid: SecretStr) -> None:
+    """鎖住這個 sid 直到目前交易結束。
+
+    建立與撤銷都要先拿這個鎖再讀寫，否則撤銷可能落在「檢查通過」與「寫入」之間，兩邊都漏掉。
+    列還不存在時沒有列可鎖，所以用 advisory lock。
+    """
+    s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(oidc_sid.get_secret_value(), 0))))
+
+
+def _revocation_recorded(s: Session, oidc_sid: SecretStr) -> bool:
+    query = select(RevokedOidcSid.expires_at).where(  # pyright: ignore[reportArgumentType, reportCallIssue]
+        col(RevokedOidcSid.oidc_sid) == oidc_sid.get_secret_value(), col(RevokedOidcSid.expires_at) > _now()
+    )
+    return s.execute(query).first() is not None
+
+
+def _delete_expired_revocations(s: Session) -> None:
+    s.execute(delete(RevokedOidcSid).where(col(RevokedOidcSid.expires_at) <= _now()))
+
+
+def is_sid_revoked(oidc_sid: SecretStr) -> bool:
+    """Raises:
+    SessionStoreError: 資料庫失敗。
+    """
+    return _hiding_sql_params(lambda: _revocation_recorded(sqldb.session, oidc_sid))
+
+
+def revoke_oidc_sid(oidc_sid: SecretStr) -> None:
+    """記下撤銷並刪除這個 sid 的所有 session，同一個交易提交。重複呼叫結果相同。
+
+    Raises:
+        SessionStoreError: 資料庫失敗，撤銷沒有記下、session 還在。
+    """
+
+    def record(s: Session) -> None:
+        _lock_sid(s, oidc_sid)
+        _delete_expired_revocations(s)
+        expires_at = _now() + REVOCATION_TTL
+        s.execute(
+            pg_insert(RevokedOidcSid)
+            .values(oidc_sid=oidc_sid.get_secret_value(), expires_at=expires_at)
+            .on_conflict_do_update(index_elements=["oidc_sid"], set_={"expires_at": expires_at})
+        )
+
+    _hiding_sql_params(
+        lambda: _delete_sessions_where(col(DashboardSession.oidc_sid) == oidc_sid.get_secret_value(), before=record)
+    )
+
+
 def create_session(
     discord_user_id: str | None,
     name: str,
@@ -172,46 +256,71 @@ def create_session(
     *,
     account_id: UUID | None = None,
     via_domalyze: bool = False,
+    oidc_sid: SecretStr | None = None,
     twitch: TwitchIdentity | None = None,
 ) -> str:
     """建立新 session，登入方式由參數決定：帶 twitch 是 Twitch 登入，via_domalyze 是析域登入，其餘是 Discord 登入。
+    via_domalyze 與 oidc_sid 一起給。
 
     cookie 帶著的舊 session（不論是不是同一個帳號）一併刪掉，換帳號時就不會留著舊帳號的 session。
+
+    Raises:
+        SessionRevoked: oidc_sid 已撤銷，什麼都沒寫入。
+        SessionStoreError: 帶 oidc_sid 時資料庫失敗。
     """
     if twitch is not None and (via_domalyze or discord_user_id is not None):
         raise ValueError("Twitch 登入的 session 不帶 Discord 身分，也不是析域登入")
     if twitch is None and discord_user_id is None and not (via_domalyze and account_id is not None):
         raise ValueError("session 需要 Discord 身分、Twitch 身分，或析域登入的析域帳號")
+    if via_domalyze != (oidc_sid is not None):
+        raise ValueError("析域登入的 session 一定帶 sid，其他登入方式不帶")
     login_method = "twitch" if twitch is not None else "domalyze" if via_domalyze else "discord"
-    s = sqldb.session
-    # 順手清掉已過期的 session，沒有人再用到的列才不會一直留在表裡
-    s.execute(delete(DashboardSession).where(DashboardSession.last_used_at < _now() - SESSION_TTL))  # pyright: ignore[reportArgumentType]
-    if replace_session_id:
-        s.execute(delete(DashboardSession).where(DashboardSession.session_id == replace_session_id))  # pyright: ignore[reportArgumentType]
-        _followed.pop(replace_session_id, None)
-    _prune_followed()
     session_id = secrets.token_urlsafe(32)
-    s.add(
-        DashboardSession(  # pyright: ignore[reportCallIssue] 自訂 __table_args__ 的 model，pyright 誤判為必填欄位
-            session_id=session_id,
-            discord_user_id=discord_user_id,
-            name=name,
-            avatar=avatar,
-            account_id=account_id,
-            via_domalyze=via_domalyze,
-            login_method=login_method,
-            twitch_user_id=None if twitch is None else twitch.id,
-            twitch_login=None if twitch is None else twitch.login,
-            twitch_name=None if twitch is None else twitch.name,
-            twitch_avatar=None if twitch is None else twitch.avatar,
+
+    def write() -> bool:
+        """回傳 False 表示 sid 已撤銷，什麼都沒寫入。"""
+        s = sqldb.session
+        if oidc_sid is not None:
+            _lock_sid(s, oidc_sid)
+            if _revocation_recorded(s, oidc_sid):
+                s.rollback()
+                return False
+        _delete_expired_revocations(s)
+        # 順手清掉已過期的 session，沒有人再用到的列才不會一直留在表裡
+        s.execute(delete(DashboardSession).where(DashboardSession.last_used_at < _now() - SESSION_TTL))  # pyright: ignore[reportArgumentType]
+        if replace_session_id:
+            s.execute(delete(DashboardSession).where(DashboardSession.session_id == replace_session_id))  # pyright: ignore[reportArgumentType]
+            _followed.pop(replace_session_id, None)
+        _prune_followed()
+        s.add(
+            DashboardSession(  # pyright: ignore[reportCallIssue] 自訂 __table_args__ 的 model，pyright 誤判為必填欄位
+                session_id=session_id,
+                discord_user_id=discord_user_id,
+                name=name,
+                avatar=avatar,
+                account_id=account_id,
+                via_domalyze=via_domalyze,
+                oidc_sid=None if oidc_sid is None else oidc_sid.get_secret_value(),
+                login_method=login_method,
+                twitch_user_id=None if twitch is None else twitch.id,
+                twitch_login=None if twitch is None else twitch.login,
+                twitch_name=None if twitch is None else twitch.name,
+                twitch_avatar=None if twitch is None else twitch.avatar,
+            )
         )
-    )
-    s.commit()
+        s.commit()
+        return True
+
+    if not (write() if oidc_sid is None else _hiding_sql_params(write)):
+        raise SessionRevoked
     return session_id
 
 
-def _delete_sessions_where(condition) -> None:
+def _delete_sessions_where(condition, *, before: Callable[[Session], None] | None = None) -> None:
+    """刪除符合條件的 session 並清掉它們的記憶體紀錄後提交；`before` 的寫入併在同一個交易。"""
     s = sqldb.session
+    if before is not None:
+        before(s)
     deleted = s.execute(
         delete(DashboardSession).where(condition).returning(DashboardSession.session_id)  # pyright: ignore[reportArgumentType, reportCallIssue]
     ).scalars()
@@ -322,10 +431,7 @@ async def remember_account(session_id: str, account: Account) -> None:
 
 
 def _delete_session(session_id: str) -> None:
-    s = sqldb.session
-    s.execute(delete(DashboardSession).where(DashboardSession.session_id == session_id))  # pyright: ignore[reportArgumentType]
-    s.commit()
-    _followed.pop(session_id, None)
+    _delete_sessions_where(DashboardSession.session_id == session_id)
 
 
 def _save_account_id(session_id: str, account_id: UUID | None) -> None:

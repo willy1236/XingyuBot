@@ -3,7 +3,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -73,6 +73,8 @@ class AppSettings(BaseSettings):
     DASHBOARD_OIDC_CLIENT_SECRET: str | None = None
     DASHBOARD_OIDC_REDIRECT_URI: str | None = None
     DASHBOARD_OIDC_ISSUER: str = "https://auth.domalyze.net"
+    # auth server 投遞帳號事件（POST /security-events）用的 Bearer token；沒設定一律回 401，auth server 會持續重試
+    DASHBOARD_SECURITY_EVENT_TOKEN: SecretStr | None = None
 
     # SENTRY_* 由 sentry_bootstrap 在載入設定前直接讀環境變數，不放在這裡
 
