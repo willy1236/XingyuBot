@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from e2e.args import TIMEOUT_ACTION, TIMEOUT_PAGE, Args, StartupError
 from e2e.context import SESSION_COOKIE, Ctx, Failure
 from e2e.fakes import OWNER_IDS
-from e2e.redis_env import prepare_redis
+from e2e.redis_env import isolated_redis_url, prepare_redis
 
 #: 要收覆蓋的伺服器端目錄
 COVERED_DIRS = ("starServer", "starlib", "starDiscord")
@@ -90,6 +90,8 @@ def _run_isolated(scenario) -> Result:
 
     started = time.monotonic()
     env = {**os.environ, **scenario.env, "PYTHONUTF8": "1"}
+    if env.get("REDIS_URL"):
+        env["REDIS_URL"] = isolated_redis_url(env["REDIS_URL"])
     try:
         done = subprocess.run(
             [sys.executable, "-m", "e2e.isolated", scenario.name],

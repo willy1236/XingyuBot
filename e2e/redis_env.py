@@ -1,11 +1,19 @@
 """E2E 的 Redis 只讀取專用設定，並在啟動產品之前清空該測試資料庫。"""
 
 import os
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from redis import Redis, RedisError
 
 from e2e.args import StartupError
+
+
+def isolated_redis_url(url: str) -> str:
+    """子行程情境用下一個 db：同一個 db 裡，主行程的 bot 會和它搶同一個 consumer group 的事件。"""
+    parts = urlsplit(url)
+    path = parts.path.strip("/")
+    db = int(path) if path.isdigit() else 0
+    return urlunsplit(parts._replace(path=f"/{(db + 1) % 16}"))
 
 
 def prepare_redis() -> Redis | None:
