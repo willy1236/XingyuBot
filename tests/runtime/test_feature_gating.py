@@ -163,7 +163,8 @@ def test_startup_logs_one_warning_listing_what_was_disabled_and_the_bot_still_co
             CredentialType.Bearer_Token,
             lambda cid: AccessToken(credential_id=cid, access_token="steam-token", expires_at=None),
         )
-        run = h.launch("main", h.child_env(db, **sentry.env()), fake="discord-login")
+        # harness 預設的 Redis 指到關閉的 port，連線失敗會回報 Sentry，有沒有趕在結束前送出看時間；這裡不設定 Redis
+        run = h.launch("main", h.child_env(db, REDIS_URL="", **sentry.env()), fake="discord-login")
 
         online = next((line for line in run.output.splitlines() if line.startswith("MARKER discord-login ")), None)
         assert online, f"缺非必須憑證時 bot 沒有上線\n{run.tail()}"
