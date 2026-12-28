@@ -23,12 +23,14 @@ def _entrant(number, account, name, game):
         "name": name,
         "sizeLabel": "",
         "url": f"{SITE}/teams/{1000 + number}",
-        "members": [{
-            "accountId": str(account),
-            "displayName": name,
-            "isCaptain": False,
-            "gameAccount": game,
-        }],
+        "members": [
+            {
+                "accountId": str(account),
+                "displayName": name,
+                "isCaptain": False,
+                "gameAccount": game,
+            }
+        ],
     }
 
 
@@ -41,15 +43,19 @@ def _world():
     feed = world.site.feed
     for event in feed["events"]:
         event.update(mode="team", assigned=False)
-    feed["events"].extend([
-        {"id": 3, "name": "單人賓果", "mode": "solo", "assigned": False, "discordRoleId": ROLE},
-        {"id": 4, "name": "雙人接力", "mode": "team", "assigned": False, "discordRoleId": None},
-        {"id": 5, "name": "小隊挑戰", "mode": "team", "assigned": True, "discordRoleId": None},
-    ])
-    feed["teams"].extend([
-        _entrant(1, ME_ACCOUNT, "小樹", "TreeCraft"),
-        _entrant(2, OTHER_ACCOUNT, "小雲", "CloudCraft"),
-    ])
+    feed["events"].extend(
+        [
+            {"id": 3, "name": "單人賓果", "mode": "solo", "assigned": False, "discordRoleId": ROLE},
+            {"id": 4, "name": "雙人接力", "mode": "team", "assigned": False, "discordRoleId": None},
+            {"id": 5, "name": "小隊挑戰", "mode": "team", "assigned": True, "discordRoleId": None},
+        ]
+    )
+    feed["teams"].extend(
+        [
+            _entrant(1, ME_ACCOUNT, "小樹", "TreeCraft"),
+            _entrant(2, OTHER_ACCOUNT, "小雲", "CloudCraft"),
+        ]
+    )
     feed["individuals"] = [
         _individual(1, OTHER_ACCOUNT, "等候中的小海", None),
         _individual(4, ME_ACCOUNT, "小樹", "TreeRelay"),

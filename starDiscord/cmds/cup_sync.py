@@ -58,11 +58,7 @@ class CupSync(discord.Cog):
 
     @staticmethod
     def _members(guild: discord.Guild) -> dict[str, set[str]]:
-        return {
-            str(member.id): {str(role.id) for role in member.roles}
-            for member in guild.members
-            if not member.bot
-        }
+        return {str(member.id): {str(role.id) for role in member.roles} for member in guild.members if not member.bot}
 
     async def _apply(
         self,
@@ -138,13 +134,15 @@ class CupSync(discord.Cog):
             self._join_desired = desired
             self._join_feed_expires = monotonic() + INTERVAL_SECONDS * 2
             try:
-                await self.site.post_report({
-                    "roles": roles,
-                    "members": [
-                        {"discordId": member_id, "roleIds": sorted(role_ids)}
-                        for member_id, role_ids in members.items()
-                    ],
-                })
+                await self.site.post_report(
+                    {
+                        "roles": roles,
+                        "members": [
+                            {"discordId": member_id, "roleIds": sorted(role_ids)}
+                            for member_id, role_ids in members.items()
+                        ],
+                    }
+                )
             except CupSiteUnavailable:
                 log.warning("賽事網站暫時連不上，Discord 身分組回報未送達")
 
